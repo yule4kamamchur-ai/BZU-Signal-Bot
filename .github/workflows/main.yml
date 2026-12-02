@@ -1,0 +1,156 @@
+name: BZU MULTI v17.1.1 Asset-DNA PAPER — MEXC scanner
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  scan:
+    concurrency:
+      group: bzu-mexc-hybrid-memory
+      cancel-in-progress: false
+    if: ${{ vars.BZU_SERVER_MODE != 'WORKER' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    env:
+      PYTHONUNBUFFERED: '1'
+      MEXC_SCAN_INTERVAL_SEC: ${{ vars.MEXC_SCAN_INTERVAL_SEC || '120' }}
+      MEXC_FUTURES_BASE: 'https://api.mexc.com'
+      BZU_ALLOW_M1_ENTRY: ${{ vars.BZU_ALLOW_M1_ENTRY || 'true' }}
+      BZU_PORTFOLIO_RISK_PCT: ${{ vars.BZU_PORTFOLIO_RISK_PCT || vars.BZU_RISK_PCT || '3' }}
+      MEXC_TAKER_FEE_RATE: ${{ vars.MEXC_TAKER_FEE_RATE || '0.0002' }}
+      MEXC_MAKER_FEE_RATE: ${{ vars.MEXC_MAKER_FEE_RATE || '0.0002' }}
+      MEXC_SLIPPAGE_RATE: ${{ vars.MEXC_SLIPPAGE_RATE || '0.0001' }}
+      BZU_DEPOSIT_USDT: ${{ vars.BZU_DEPOSIT_USDT || '100' }}
+      BZU_RISK_PCT: ${{ vars.BZU_RISK_PCT || '3' }}
+      BZU_MAX_LEVERAGE: ${{ vars.BZU_MAX_LEVERAGE || '5' }}
+      BZU_H1_DEPOSIT_USDT: '100'
+      BZU_H1_RISK_PCT: '3'
+      BZU_ALPHA_EXECUTION_V161: ${{ vars.BZU_ALPHA_EXECUTION_V161 || 'true' }}
+      BZU_EXECUTION_SHADOW_V162: ${{ vars.BZU_EXECUTION_SHADOW_V162 || 'false' }}
+      BZU_SLOT_SHADOW_V1622: ${{ vars.BZU_SLOT_SHADOW_V1622 || 'false' }}
+      BZU_V164_PAPER: ${{ vars.BZU_V164_PAPER || 'true' }}
+      BZU_V164_FLOW: ${{ vars.BZU_V164_FLOW || 'true' }}
+      BZU_V165_EQUITY_RISK: ${{ vars.BZU_V165_EQUITY_RISK || 'true' }}
+      BZU_V168_STRUCTURAL_PILOT: ${{ vars.BZU_V168_STRUCTURAL_PILOT || 'true' }}
+      BZU_V171_ASSET_DNA: ${{ vars.BZU_V171_ASSET_DNA || 'true' }}
+      BZU_V171_STRICT_RISK: ${{ vars.BZU_V171_STRICT_RISK || 'false' }}
+      BZU_V170_CONFLUENCE: ${{ vars.BZU_V170_CONFLUENCE || 'true' }}
+      BZU_V168_PAPER: ${{ vars.BZU_V168_PAPER || 'true' }}
+      BZU_V168_H1_DRAIN: ${{ vars.BZU_V168_H1_DRAIN || 'true' }}
+      BZU_V167_PAPER: ${{ vars.BZU_V167_PAPER || 'false' }}
+      BZU_V166_PAPER: ${{ vars.BZU_V166_PAPER || 'true' }}
+      BZU_V165_PAPER: ${{ vars.BZU_V165_PAPER || 'false' }}
+      BZU_V165_RISK5_PAPER: ${{ vars.BZU_V165_RISK5_PAPER || 'false' }}
+      BZU_V160_RESEARCH: ${{ vars.BZU_V160_RESEARCH || 'false' }}
+    outputs:
+      data_status: ${{ steps.scan.outputs.data_status }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 1
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - name: Validate and scan MEXC only
+        id: scan
+        env:
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          python -m py_compile mexc_multi_scanner.py mexc_hybrid.py mexc_lifecycle.py mexc_geometry.py mexc_direction.py mexc_opportunity.py mexc_evidence.py mexc_replay_v154.py mexc_h1_trend.py mexc_geometry_research.py mexc_range_research.py mexc_portfolio_intelligence.py mexc_trend_research.py mexc_alpha_selection_v161.py mexc_execution_shadow_v162.py mexc_slot_opportunity_v1622.py mexc_adaptive_alpha_v163.py mexc_ledger_compact_v163.py mexc_parallel_v164.py mexc_regime_v164.py mexc_microstructure_v164.py mexc_equity_v165.py mexc_cost_v165.py mexc_core_v165.py mexc_supertrend_v166.py mexc_profit_v167.py mexc_profit_v168.py mexc_entry_v1683.py mexc_potential_v1684.py mexc_setups_v1684.py mexc_profit_main_v1682.py mexc_smc_v1686.py mexc_early_v1687.py mexc_shadow_quota_v1685.py mexc_asset_dna_v171.py mexc_decision_v1688.py mexc_confluence_v170.py replay_profit_v167.py
+          python mexc_multi_scanner.py --notify
+          python - <<'PYCODE'
+          import json, os
+          h=json.load(open('multi_scanner_state.json'))['health']
+          status=h['status']
+          with open(os.environ['GITHUB_OUTPUT'],'a') as f: f.write(f'data_status={status}\n')
+          with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as f:
+              f.write(f"### MEXC data: {status}\nAPI: {h.get('api_base')} · fresh quotes: {h.get('fresh_quotes',0)}/7 · analysed: {h.get('fresh_analysis_count',0)}/7\nHTTP errors: {h.get('api_http_statuses',{})}\n")
+          if status=='FAILED_DATA': print('::warning::Market data unavailable. Publishing failure heartbeat before marking run failed.')
+          PYCODE
+      - name: Persist small MEXC state only
+        id: persist
+        if: ${{ steps.scan.outcome == 'success' }}
+        env:
+          BOT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -f multi_scanner_state.json multi_scanner_memory.json
+          if ! git diff --cached --quiet; then
+            git commit -m 'Update MEXC hybrid state [skip ci]'
+            for attempt in 1 2 3; do
+              if git push origin "HEAD:${BOT_BRANCH}"; then exit 0; fi
+              base=$(git rev-parse HEAD^)
+              git fetch --depth=1 origin "$BOT_BRANCH"
+              remote=$(git rev-parse FETCH_HEAD)
+              if ! git diff --quiet "$base" "$remote" -- multi_scanner_state.json multi_scanner_memory.json; then
+                echo '::error::Another MEXC writer changed the state; refusing overwrite.'
+                exit 1
+              fi
+              git rebase --onto "$remote" "$base" HEAD
+            done
+            exit 1
+          fi
+      - name: Preserve state on failure
+        if: ${{ always() && steps.persist.outcome != 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: mexc-recovery-${{ github.run_id }}
+          path: |
+            multi_scanner_state.json
+            multi_scanner_memory.json
+          if-no-files-found: warn
+      - name: Prepare dashboard files
+        env:
+          BOT_BRANCH: ${{ github.event.repository.default_branch }}
+          REPO_PRIVATE: ${{ github.event.repository.private }}
+        if: ${{ steps.persist.outcome == 'success' }}
+        run: |
+          mkdir -p pages-artifact
+          cp index.html live_terminal.css multi_scanner.js multi_scanner_state.json pages-artifact/
+          # Public repo only; no token, no private file access from browser.
+          python - <<'PY'
+          import os, html
+          from pathlib import Path
+          from urllib.parse import quote
+          if os.environ.get('REPO_PRIVATE','true').lower() == 'false':
+              src = 'https://raw.githubusercontent.com/' + os.environ['GITHUB_REPOSITORY'] + '/' + quote(os.environ['BOT_BRANCH'],safe='') + '/multi_scanner_state.json'
+              p = Path('pages-artifact/index.html')
+              p.write_text(p.read_text().replace('name="bzu-state-source" content=""', 'name="bzu-state-source" content="'+html.escape(src,quote=True)+'"'))
+          PY
+      - name: Upload dashboard
+        if: ${{ steps.persist.outcome == 'success' }}
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: pages-artifact
+  deploy-pages:
+    concurrency:
+      group: bzu-mexc-pages-only
+      cancel-in-progress: false
+    needs: scan
+    if: ${{ needs.scan.result == 'success' && vars.BZU_SERVER_MODE != 'WORKER' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Publish dashboard
+        id: deployment
+        uses: actions/deploy-pages@v4
+      - name: Verify market data after publication
+        env:
+          DATA_STATUS: ${{ needs.scan.outputs.data_status }}
+        run: |
+          case "$DATA_STATUS" in
+            OK) echo 'Market data OK' ;;
+            DEGRADED) echo '::warning::Partial market data; inspect scan summary' ;;
+            *) echo '::error::Market data unavailable; dashboard diagnostics published. Inspect scan summary.'; exit 1 ;;
+          esac

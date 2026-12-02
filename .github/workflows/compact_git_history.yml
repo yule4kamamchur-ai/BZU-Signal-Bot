@@ -1,0 +1,87 @@
+name: Compact Git History (Preserve Trading State)
+on:
+  workflow_dispatch:
+    inputs:
+      dry_run:
+        description: 'Лише перевірка без змін (true = безпечний тест, false = очистити історію)'
+        type: boolean
+        required: true
+        default: true
+
+permissions:
+  contents: write
+
+jobs:
+  compact:
+    # Та сама черга, що й у main.yml: гарантує відсутність конфлікту зі сканером
+    concurrency:
+      group: bzu-mexc-hybrid-memory
+      cancel-in-progress: false
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Checkout latest snapshot only
+        uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 1
+
+      - name: Verify trading state files and compact history
+        env:
+          BOT_BRANCH: ${{ github.event.repository.default_branch }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+
+          # 1. Обов'язкова перевірка цілісності пам'яті та стану бота перед будь-якими діями
+          python3 - <<'PYCODE'
+          import json, os
+          for fn in ('multi_scanner_memory.json', 'multi_scanner_state.json'):
+              if not os.path.isfile(fn):
+                  raise SystemExit(f"CRITICAL: відсутній файл {fn}, операцію скасовано.")
+              with open(fn, encoding='utf-8') as f:
+                  data = json.load(f)
+              if not isinstance(data, dict) or not data:
+                  raise SystemExit(f"CRITICAL: пошкоджений або порожній {fn}, операцію скасовано.")
+              sz_mb = os.path.getsize(fn) / (1024 * 1024)
+              print(f"OK: {fn} ({sz_mb:.2f} MB) — валідний JSON")
+          PYCODE
+
+          TOTAL_SIZE=$(du -sh --exclude=.git . | cut -f1)
+          OLD_SHA=$(git rev-parse HEAD)
+          echo "Поточна гілка: ${BOT_BRANCH}"
+          echo "Поточний коміт: ${OLD_SHA}"
+          echo "Розмір актуальних файлів (без .git): ${TOTAL_SIZE}"
+
+          if [ "${DRY_RUN}" = "true" ]; then
+            {
+              echo "### DRY RUN — перевірка пройдена успішно"
+              echo "- Гілка: \`${BOT_BRANCH}\`"
+              echo "- Поточний коміт: \`${OLD_SHA}\`"
+              echo "- Розмір актуальних файлів: **${TOTAL_SIZE}**"
+              echo "- \`multi_scanner_memory.json\` та \`multi_scanner_state.json\` перевірені (валідні)."
+              echo "- Історія Git **не змінювалася**. Щоб очистити історію, запустіть з \`dry_run: false\`."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+
+          # 2. Створення одного чистого коміту з усіма поточними файлами (0% втрат даних)
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+
+          git checkout --orphan temp-compact-history
+          git add -A
+          git commit -m "Compact git history (preserve full trading state) [skip ci]"
+
+          # 3. Безпечний force-with-lease: перезапише лише якщо ніхто не пушив паралельно
+          git push --force-with-lease="refs/heads/${BOT_BRANCH}:${OLD_SHA}" origin "HEAD:refs/heads/${BOT_BRANCH}"
+          NEW_SHA=$(git rev-parse HEAD)
+
+          {
+            echo "### Історію Git успішно очищено"
+            echo "- Гілка: \`${BOT_BRANCH}\`"
+            echo "- Старий коміт: \`${OLD_SHA}\`"
+            echo "- Новий чистий коміт: \`${NEW_SHA}\`"
+            echo "- Розмір актуальних файлів: **${TOTAL_SIZE}**"
+            echo "- Усі файли бота, \`multi_scanner_memory.json\` та \`multi_scanner_state.json\` збережені повністю."
+          } >> "$GITHUB_STEP_SUMMARY"

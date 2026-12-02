@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="uk">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0b0d14">
+<title>BZU MULTI · MEXC v17.1.1 Asset-DNA — Торговий термінал</title>
+<link rel="stylesheet" href="./live_terminal.css?v=16.0">
+<script defer src="https://cdn.jsdelivr.net/npm/lightweight-charts@5.0.9/dist/lightweight-charts.standalone.production.js"></script>
+<meta name="bzu-state-source" content="">
+<script defer src="./multi_scanner.js?v=17.1.1-dna"></script>
+</head>
+<body class="bzu-multi-clean">
+<header class="masthead ms-masthead">
+  <div class="brand">
+    <span class="brand-mark">B</span>
+    <div>
+      <h1>BZU <span>MULTI</span></h1>
+      <p id="ms-updated" class="muted">MEXC Live · UKOIL · XPT · SOL · LINK · LTC · APT · ORDI</p>
+    </div>
+  </div>
+  <div class="ms-header-right">
+    <button type="button" id="ms-sound-btn" class="ms-sound-btn" aria-pressed="false">🔕 Звук: вимк.</button>
+    <span id="ms-btc-pill" class="ms-btc-pill">BTC Макро: очікуємо…</span>
+    <div class="ms-calc-inputs" hidden style="display:none" aria-label="Локальний калькулятор (не змінює серверний журнал)">
+      <label>Депозит USDT<input id="ms-deposit" type="number" value="100" min="10" step="10"></label>
+      <label>Ризик %<input id="ms-risk" type="number" value="5" min="0.5" max="20" step="0.5"></label>
+      <label>Плече ×<input id="ms-lev" type="number" value="5" min="1" max="50" step="1"></label>
+    </div>
+  </div>
+</header>
+
+<section id="ms-dual-slots" class="ms-dual-slots" aria-label="Активні слоти угод">
+  <div id="ms-slot-oil" class="ms-slot-card ms-slot-free" role="button" tabindex="0">
+    <div class="ms-slot-top">
+      <span class="ms-slot-label">НАФТА (UKOIL · MEXC)</span>
+      <span id="ms-slot-oil-badge" class="ms-slot-badge">ВІЛЬНО</span>
+    </div>
+    <div id="ms-slot-oil-title" class="ms-slot-title">Немає відкритої угоди по нафті</div>
+    <div id="ms-slot-oil-sub" class="ms-slot-sub">V168 · спільний ризик 5 USDT</div>
+    <div id="ms-slot-oil-alert" class="ms-action-banner" hidden></div>
+  </div>
+  <div id="ms-slot-cm" class="ms-slot-card ms-slot-free" role="button" tabindex="0">
+    <div class="ms-slot-top">
+      <span class="ms-slot-label">КРИПТА (MEXC)</span>
+      <span id="ms-slot-cm-badge" class="ms-slot-badge">ВІЛЬНО</span>
+    </div>
+    <div id="ms-slot-cm-title" class="ms-slot-title">Немає відкритої угоди по крипті</div>
+    <div id="ms-slot-cm-sub" class="ms-slot-sub">V168 · спільний ризик 5 USDT</div>
+    <div id="ms-slot-cm-alert" class="ms-action-banner" hidden></div>
+  </div>
+  <div id="ms-slot-metal" class="ms-slot-card ms-slot-free" role="button" tabindex="0">
+    <div class="ms-slot-top"><span class="ms-slot-label">МЕТАЛ (XPT · MEXC)</span><span id="ms-slot-metal-badge" class="ms-slot-badge">ВІЛЬНО</span></div>
+    <div id="ms-slot-metal-title" class="ms-slot-title">Немає відкритої угоди по металу</div>
+    <div id="ms-slot-metal-sub" class="ms-slot-sub">V168 · спільний ризик 5 USDT</div>
+    <div id="ms-slot-metal-alert" class="ms-action-banner" hidden></div>
+  </div>
+</section>
+<div class="ms-main-status">
+  <p id="ms-portfolio" class="ms-portfolio" aria-live="polite">Портфель: очікуємо серверний бюджет…</p>
+  <span class="ms-paper-tag">V168_PROFIT_5_7 · PAPER</span>
+</div>
+
+<section id="multi-scanner-section" class="panel ms-panel" aria-label="BZU MULTI Сканер">
+  <div class="ms-grid">
+    <div class="ms-left-col">
+      <article id="ms-highlight" class="ms-highlight">
+        <div class="ms-empty">Завантажуємо дані BZU MULTI…</div>
+      </article>
+      <div class="ms-chart-box">
+        <div class="ms-chart-bar">
+          <strong id="ms-chart-title">Графік активу · M15</strong>
+          <div class="chart-tools">
+            <button type="button" id="ms-mode-tv" aria-pressed="true">TradingView</button>
+            <button type="button" id="ms-mode-bzu" aria-pressed="false">Рівні входу</button>
+            <button type="button" id="ms-tf-1m" aria-pressed="false">M1</button>
+            <button type="button" id="ms-tf-5m" aria-pressed="false">M5</button>
+            <button type="button" id="ms-tf-15m" aria-pressed="true">M15</button>
+          </div>
+        </div>
+        <div id="ms-chart-tv" class="ms-chart-canvas"></div>
+        <div id="ms-chart" class="ms-chart-canvas" hidden></div>
+        <div id="ms-chart-note" class="ms-chart-legend" aria-live="polite" hidden></div>
+        <div id="ms-chart-legend" class="ms-chart-legend" hidden>
+          <span style="color:#f97316">● Вхід</span>
+          <span style="color:#ef4444">● SL</span>
+          <span style="color:#38bdf8" id="ms-legend-tp1" hidden>● TP1</span>
+          <span style="color:#22c55e" id="ms-legend-tp">● TP</span>
+          <span style="color:#eab308">● Б/У</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="ms-right-col">
+      <div class="ms-scanner-heading"><h2>Ринкові сигнали</h2><span id="ms-signal-summary" aria-live="polite">Очікуємо аналіз</span></div>
+      <div class="ms-table-wrap">
+        <table class="ms-table">
+          <thead>
+            <tr>
+              <th>Актив</th>
+              <th class="ms-num">Ціна / 24г</th>
+              <th>Напрямок</th>
+              <th>Рішення бота</th>
+            </tr>
+          </thead>
+          <tbody id="ms-rows">
+            <tr><td colspan="4" class="ms-empty">Очікуємо дані MEXC…</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="ms-status-help">Оберіть актив для перегляду графіка. Ціна входу, SL і TP показуються лише для підтвердженого сигналу або відкритої PAPER-позиції.</p>
+    </div>
+  </div>
+</section>
+
+<section id="ms-daily-summary" class="panel ms-daily-bar" aria-label="Підсумок угод за сьогодні (клік — історія угод)">
+  <div id="ms-daily-oil-btn" class="ms-daily-cell ms-daily-clickable" role="button" tabindex="0" data-slot-filter="OIL" title="Натисніть, щоб відкрити історію угод по нафті">
+    <small>СЬОГОДНІ · НАФТА (UKOIL) <span class="ms-hist-link">Історія ↗</span></small>
+    <strong id="ms-day-oil">0 уг. · +0.00 R (0.00 USDT)</strong>
+    <small id="ms-day-oil-sub" class="muted">V168 · MEXC</small>
+  </div>
+  <div id="ms-daily-cm-btn" class="ms-daily-cell ms-daily-clickable" role="button" tabindex="0" data-slot-filter="CRYPTO" title="Натисніть, щоб відкрити історію угод по крипті">
+    <small>СЬОГОДНІ · КРИПТА <span class="ms-hist-link">Історія ↗</span></small>
+    <strong id="ms-day-cm">0 уг. · +0.00 R (0.00 USDT)</strong>
+    <small id="ms-day-cm-sub" class="muted">V168 · MEXC</small>
+  </div>
+  <div id="ms-daily-metal-btn" class="ms-daily-cell ms-daily-clickable" role="button" tabindex="0" data-slot-filter="METAL" title="Історія металу">
+    <small>СЬОГОДНІ · МЕТАЛ (XPT) <span class="ms-hist-link">Історія ↗</span></small>
+    <strong id="ms-day-metal">0 уг. · +0.00 R (0.00 USDT)</strong><small class="muted">V168 · MEXC</small>
+  </div>
+  <div id="ms-daily-total-btn" class="ms-daily-cell ms-daily-total ms-daily-clickable" role="button" tabindex="0" data-slot-filter="ALL" title="Натисніть, щоб відкрити повну історію закритих угод">
+    <small>РАЗОМ ЗА СЬОГОДНІ <span class="ms-hist-link">Усі угоди ↗</span></small>
+    <strong id="ms-day-total">0 уг. · +0.00 R (0.00 USDT)</strong>
+    <small class="muted">Клік → деталі кожної угоди та причина закриття</small>
+  </div>
+</section>
+
+<details id="ms-research-details" class="panel ms-research-details">
+  <summary>
+    <span class="ms-research-title">Дослідження та технічна статистика (не сигнали)</span>
+    
+  </summary>
+  <p class="ms-research-note">Експериментальні результати не додаються до основного V168_PROFIT_5_7. Показники оновлюються за серверними сканами.</p>
+  <p id="ms-research-summary" class="ms-research-summary">Окремі PAPER-рахунки · очікуємо дані</p>
+  <div class="ms-research-grid">
+    <section class="ms-research-card ms-research-wide"><h3>Legacy · лише завершення старих угод</h3><div id="ms-legacy-drain"></div></section>
+    <section class="ms-research-card ms-research-wide"><h3>Технічні дані вибраного активу</h3><div id="ms-signal-debug"></div></section>
+    <section class="ms-research-card" aria-label="Shadow research"><h3>Shadow · альтернативні модельні угоди</h3>
+      <p class="ms-research-note">Фонове тестування альтернативних входів та виходів. Не займає торгових слотів, не змінює основний баланс.</p><p id="ms-opportunity" class="ms-portfolio" aria-live="polite">Opportunity Intelligence: очікуємо статистику…</p>
+      <p id="ms-geometry-research" class="ms-portfolio" aria-live="polite">SHADOW геометрія: очікуємо нові MARKET-входи…</p>
+    </section>
+    <section class="ms-research-card" aria-label="H1 Trend separate PAPER"><h3>H1 Donchian Trend · незалежний дослідницький PAPER</h3><p id="ms-h1-summary" class="ms-portfolio" aria-live="polite">Очікуємо H1…</p><div id="ms-h1-rows"></div><p class="ms-portfolio">30 закритих H1 · SL 2.5 ATR · трейл 3.5 ATR · без фіксованого TP. Окремий гіпотетичний рахунок, не підсумовується з M1/M5. Витрати оцінені, funding може бути неповним.</p></section>
+    <section class="ms-research-card ms-research-wide" aria-label="Independent PAPER portfolios"><h3>v17.1.1 Asset-DNA · Паралельні PAPER-портфелі</h3><p class="ms-research-note">V168_PROFIT_5_7 (основний PAPER, ідентифікатор збережено): Asset-DNA · нафта — тренд, платина — ретести, альткоїни — відкладений вхід за ліквідністю і структурний H1 SL 1,2–3,0%. Ризик до 5 USDT; для крипти 4,50–5 USDT, для нафти/платини доступний структурний обсяг. Чистий орієнтир: нафта/платина від 7 USDT, крипта від 8 USDT. Другий актив — лише після підтвердженого захисту першого та за наявності маржі. Слабкі маршрути — Shadow; флет допускає зняття ліквідності або підтверджене локальне розширення. Runner: +1,5R → захист +0,4R після модельних витрат, далі SuperTrend без фіксованої цінової стелі. 24 відтворені сетапи: Shadow. V167_PROFIT: контроль попередньої версії. ST_M15: незмінні контрольні портфелі. Окремі модельні рахунки по 100 USDT. Не підсумовувати з основним або H1. Мікроструктура — знімки REST, не безперервний потік. EQ5 — лише експеримент, максимум 5% спільного ризику, не основний депозит.</p><div id="ms-v164-accounts" aria-live="polite">Очікуємо перший скан v17.1.1 Asset-DNA…</div><p id="ms-v164-latency" class="ms-portfolio"></p></section>
+    <section class="ms-research-card ms-research-wide" aria-label="Independent portfolio research"><h3>Дослідницький портфель H1 / M15</h3><p class="ms-portfolio">Кожний рядок — незалежний гіпотетичний PAPER-рахунок. MIXED завершує старі угоди без нових входів. Інші експерименти мають окремі модельні бюджети. Не торгові рекомендації.</p><div id="ms-research-portfolios" aria-live="polite"></div></section>
+  </div>
+</details>
+
+<div id="ms-history-modal" class="ms-modal-backdrop" hidden aria-hidden="true" role="dialog" aria-modal="true" aria-labelledby="ms-history-title">
+  <div class="ms-modal">
+    <div class="ms-modal-head">
+      <div>
+        <h2 id="ms-history-title">Історія закритих угод · BZU MULTI</h2>
+        <p class="muted" id="ms-history-subtitle">Детальний журнал результатів (USDT) та причин закриття</p>
+      </div>
+      <button type="button" id="ms-history-close" class="ms-modal-close" aria-label="Закрити історію">✕</button>
+    </div>
+    <div class="ms-history-toolbar">
+      <div class="ms-filter-group" role="group" aria-label="Фільтр по слоту">
+        <button type="button" class="ms-filter-btn" data-hslot="ALL" aria-pressed="true">Усі слоти</button>
+        <button type="button" class="ms-filter-btn" data-hslot="OIL" aria-pressed="false">Нафта (UKOIL)</button>
+        <button type="button" class="ms-filter-btn" data-hslot="CRYPTO" aria-pressed="false">Крипта</button>
+        <button type="button" class="ms-filter-btn" data-hslot="METAL" aria-pressed="false">Метал</button>
+      </div>
+      <div class="ms-filter-group" role="group" aria-label="Фільтр по періоду">
+        <button type="button" class="ms-filter-btn" data-hperiod="TODAY" aria-pressed="true">Сьогодні</button>
+        <button type="button" class="ms-filter-btn" data-hperiod="ALL" aria-pressed="false">Уся історія</button>
+      </div>
+    </div>
+    <div id="ms-history-kpis" class="ms-history-kpis"></div>
+    <div class="ms-history-table-wrap">
+      <table class="ms-hist-table">
+        <thead>
+          <tr>
+            <th>Закрито (Київ)</th>
+            <th>Актив / Сетап</th>
+            <th class="ms-num">Вхід → Вихід</th>
+            <th class="ms-num">Результат</th>
+            <th>Причина закриття</th>
+          </tr>
+        </thead>
+        <tbody id="ms-history-rows">
+          <tr><td colspan="5" class="ms-empty">Немає закритих угод за вибраний період.</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<footer>
+  <span>BZU MULTI v17.1.1 Asset-DNA Professional Profit PAPER · MEXC Live WebSocket</span>
+  <span>LONG / SHORT · M5 × 2 · Local transition · Portfolio risk</span>
+  <span>PAPER · SIGNAL TERMINAL</span>
+</footer>
+</body>
+</html>

@@ -1,0 +1,7 @@
+const vm=require('node:vm'),fs=require('node:fs'),assert=require('node:assert/strict');
+const source=fs.readFileSync('multi_scanner.js','utf8').replace(/\}\)\(\);\s*$/,`globalThis.__test={renderDualSlotsAndDaily,setData:(d)=>{latestData=d}}; })();`);
+const els={};const node=()=>({textContent:'',children:[],hidden:false,className:'',classList:{toggle(){},add(){},remove(){}},appendChild(x){this.children.push(x)}});const el=id=>els[id]||(els[id]=node());
+const ctx={document:{readyState:'loading',addEventListener(){},querySelector(){return null},getElementById:el,createElement:node},console,Date};vm.createContext(ctx);vm.runInContext(source,ctx);const t=ctx.__test;
+const sample={mode:'PAPER_SEPARATE_ACCOUNT',equity_usdt:102,realised_usdt:1.2,trades:3,pf:1.2,wr_pct:66.7,scan_mdd_usdt:1.8,open_count:1,open_positions:[{symbol:'LINK_USDT',side:1,phase:'OPEN',entry:9,stop:8.9,tp:9.3,pnl_usd:.8}]};
+t.setData({parallel_v164:{accounts:{CONTROL:sample,REGIME_FLOW:{mode:'ERROR'}},latency:{expected_sec:120,median_sec:124,p95_sec:151,over_180_sec:0},flow:{LINK_USDT:{trade_imbalance:.1}},samples:5}});t.renderDualSlotsAndDaily();
+const text=el('ms-v164-accounts').children.map(x=>x.textContent).join('\n');assert.match(text,/CONTROL.*102\.00.*66\.7%/);assert.match(text,/REGIME_FLOW/);assert.match(text,/LINK_USDT.*LONG.*9\.3/);assert.match(el('ms-v164-latency').textContent,/120.*124.*151.*1\/1/);console.log('4 v16.4 dashboard assertions passed');
