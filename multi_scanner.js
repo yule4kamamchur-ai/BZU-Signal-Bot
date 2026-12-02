@@ -256,10 +256,15 @@
   const runnerRelease1713={RELEASED:'Ризиковий бюджет звільнено',STOP_NOT_NET_PROTECTED:'Стоп ще не покриває витрати',STALE_QUOTE_OR_BARS:'Очікуємо актуальну ціну / свічки',FUNDING_UNCERTAIN:'Funding не підтверджено',EXECUTION_QUALITY:'Якість виконання не підтверджено',STOP_NOT_EFFECTIVE:'Стоп ще не діє'};
   function runnerInfo1713(item) {
     const r=item.v1713_runner_state;if(!item.v171_runner||!r||item.phase==='PENDING_LIMIT')return '';
-    const z=r.next_target;const target=z?`${fmtPrice(z.low,item.tick)}${z.high!==z.low?' – '+fmtPrice(z.high,item.tick):''} · ${z.projected?'ATR-сценарій (не рівень)':z.kind}`:r.initial_target_reached?'Немає підтвердженої цілі':'Початковий орієнтир';
+    const z=r.next_target;
+    const range=z?`${fmtPrice(z.low,item.tick)}${z.high!==z.low?' – '+fmtPrice(z.high,item.tick):''}`:'';
+    const weak=['WEAKENING','REVERSAL_RISK','EXHAUSTED'].includes(r.impulse);
+    const target=!r.initial_target_reached?'Початковий орієнтир':z&&!z.projected?range:'Не підтверджена';
+    const targetNote=!r.initial_target_reached?'Перший орієнтир ще попереду':z?.projected?`Лише за продовження руху: ${range}. Розрахунковий діапазон, не TP.`:z?(weak?'Структурна зона, якщо тренд відновиться':'Структурна зона · не фіксований TP'):'Очікуємо нову структурну зону';
     const usd=x=>x==null?'—':Number(x).toFixed(2)+' USDT';
-    const cls=['WEAKENING','REVERSAL_RISK','EXHAUSTED'].includes(r.impulse)?'ms-dn':'ms-up';
-    return `<div class="ms-sizing-bar"><div><small>ІМПУЛЬС</small><strong class="${cls}">${escapeHtml(runnerStates1713[r.impulse]||'—')}</strong>${r.exit_pending?'<small>Очікуємо свіжу ціну для виходу</small>':''}</div><div><small>НАСТУПНА ЦІЛЬ</small><strong>${escapeHtml(target)}</strong><small>${r.initial_target_reached?'Перший орієнтир досягнуто ✓':'Перший орієнтир ще попереду'}</small></div><div><small>МАКС. ЧИСТИЙ ПОТЕНЦІАЛ (МОДЕЛЬ)</small><strong>${usd(r.peak_net_usd)}</strong></div><div><small>ЗАХИЩЕНО ЗА SL (МОДЕЛЬ)</small><strong>${usd(r.protected_net_usd)} · ${Number(r.retention_actual_pct||0).toFixed(0)}%</strong><small>${r.retention_shortfall?'Ціна вже відкотилася; повний захист недоступний':r.retention_target_pct?'Ціль захисту '+r.retention_target_pct+'%':'Початковий захист'}</small></div></div><p class="ms-portfolio">${escapeHtml(runnerRelease1713[item.v1713_release_status]||'Ризиковий бюджет: перевірка')} · стан на ${escapeHtml(kyivChartTime(Number(r.asof_ts),true))}</p>`;
+    const cls=weak?'ms-dn':r.impulse==='DATA_INSUFFICIENT'?'ms-flat':'ms-up';
+    const protection=r.retention_shortfall?'Ціна вже відкотилася; повний захист недоступний':r.retention_target_pct?'Ціль захисту '+r.retention_target_pct+'%':'Початковий захист';
+    return `<div class="ms-sizing-bar ms-runner-grid"><div><small>ІМПУЛЬС</small><strong class="${cls}">${escapeHtml(runnerStates1713[r.impulse]||'—')}</strong>${r.exit_pending?'<small>Очікуємо свіжу ціну для виходу</small>':''}</div><div><small>НАСТУПНА ЦІЛЬ</small><strong>${escapeHtml(target)}</strong><small>${escapeHtml(targetNote)}</small>${r.initial_target_reached?'<small>Перший орієнтир досягнуто ✓</small>':''}</div><div><small>МАКС. ДОСЯГНУТИЙ ПРИБУТОК</small><strong>${usd(r.peak_net_usd)}</strong><small>Модельний, після резерву витрат</small></div><div><small>ЗАХИЩЕНО ЗА SL</small><strong>${usd(r.protected_net_usd)} · ${Number(r.retention_actual_pct||0).toFixed(0)}%</strong><small>${escapeHtml(protection)}</small></div></div><p class="ms-portfolio">${escapeHtml(runnerRelease1713[item.v1713_release_status]||'Ризиковий бюджет: перевірка')} · стан на ${escapeHtml(kyivChartTime(Number(r.decision_ts||r.asof_ts),true))}</p>`;
   }
   function renderLevelsChart(item) {
     const tvBox = $('ms-chart-tv');
@@ -335,7 +340,7 @@
     const beP = showLevels ? posNum(item.be_trigger) : null;
     if (legend) legend.hidden = !showLevels;
     const targetLegend = $('ms-legend-tp');
-    if(targetLegend) targetLegend.textContent = item.v171_runner ? (runnerState?.initial_target_reached ? '● Орієнтир досягнуто · наступна ціль' : '● Орієнтир Runner') : '● TP';
+    if(targetLegend) targetLegend.textContent = item.v171_runner ? (runnerState?.initial_target_reached ? (runnerState.next_target&&!runnerState.next_target.projected?'● Орієнтир досягнуто · структурна зона':'● Орієнтир досягнуто') : '● Орієнтир Runner') : '● TP';
 
     if (entryP !== null) {
       priceLines.push(candleSeries.createPriceLine({
@@ -361,9 +366,9 @@
         price: tpP, color: runnerState?.initial_target_reached ? 'rgba(148,163,184,0.45)' : 'rgba(34, 197, 94, 0.55)', lineWidth: 1, lineStyle: 2, axisLabelVisible: true, title: runnerState?.initial_target_reached ? 'Досягнуто' : '',
       }));
     }
-    if (showLevels && runnerState?.initial_target_reached && runnerState.next_target) {
+    if (showLevels && runnerState?.initial_target_reached && runnerState.next_target && !runnerState.next_target.projected) {
       const z=runnerState.next_target;
-      for (const p of [...new Set([Number(z.low),Number(z.high)])]) if (Number.isFinite(p) && p>0) priceLines.push(candleSeries.createPriceLine({price:p,color:z.projected?'rgba(56,189,248,0.7)':'rgba(34,197,94,0.8)',lineWidth:1,lineStyle:2,axisLabelVisible:true,title:z.projected?'ATR сценарій':'Наступна ціль'}));
+      for (const p of [...new Set([Number(z.low),Number(z.high)])]) if (Number.isFinite(p) && p>0) priceLines.push(candleSeries.createPriceLine({price:p,color:'rgba(34,197,94,0.8)',lineWidth:1,lineStyle:2,axisLabelVisible:true,title:'Наступна ціль'}));
     }
     if (beP !== null) {
       priceLines.push(candleSeries.createPriceLine({
@@ -379,11 +384,12 @@
       const add=(ms,position,color,shape,text)=>{const time=Math.floor(Number(ms)/1000/step)*step;if(bars.some(b=>b.time===time))markers.push({time,position,color,shape,size:0.7,text});};
       if(item.status==='IN_TRADE'&&item.phase!=='PENDING_LIMIT'&&opened>0){
         add(opened,isLong?'belowBar':'aboveBar','#f97316',isLong?'arrowUp':'arrowDown','');
+        if(item.v171_runner&&Number(item.stop_effective_ts)>opened)add(item.stop_effective_ts,isLong?'belowBar':'aboveBar','#f59e0b','circle','SL активовано');
         if(runnerState?.initial_target_known_ts)add(runnerState.initial_target_known_ts-1,isLong?'aboveBar':'belowBar','#22c55e','circle','Орієнтир ✓');
         if(runnerState?.impulse==='EXHAUSTED')add((runnerState.impulse_signal_ts||runnerState.asof_ts)-1,isLong?'aboveBar':'belowBar','#ef4444','circle','Імпульс завершено');
       }
       const closed=(latestData?.closed_history||[]).filter(h=>h.symbol===item.symbol&&h.v1713_policy).sort((a,b)=>b.closed_ts-a.closed_ts).slice(0,3);
-      for(const h of closed){add(h.closed_ts,Number(h.side)===1?'aboveBar':'belowBar',Number(h.net_usd)>=0?'#22c55e':'#ef4444','square',`${h.reason==='V1713_IMPULSE_EXHAUSTED'?'Завершення імпульсу':'Вихід'} ${fmtPrice(h.exit,item.tick)} · ${Number(h.net_usd).toFixed(2)}$`);}
+      for(const h of closed){add(h.v1714_exit_evidence?.bar_start_ts??h.closed_ts,Number(h.side)===1?'aboveBar':'belowBar',Number(h.net_usd)>=0?'#22c55e':'#ef4444','square',`${h.reason==='V1713_IMPULSE_EXHAUSTED'?'Завершення імпульсу':'Вихід'} ${fmtPrice(h.exit,item.tick)} · ${Number(h.net_usd).toFixed(2)}$`);}
       if(markers.length)window.LightweightCharts.createSeriesMarkers(candleSeries,markers.sort((a,b)=>a.time-b.time));
     }
     const wsTs = Number(livePriceTs[item.symbol] || 0);
@@ -397,7 +403,7 @@
       const lastEnd = (bars[bars.length-1].time + step) * 1000;
       let msg = 'Київ · закриті свічки до '+kyivChartTime(lastEnd,true)+'.';
       if (item.status === 'IN_TRADE' && item.phase !== 'PENDING_LIMIT' && opened > 0) {
-        msg += ' Вхід '+kyivChartTime(opened,true)+'. SL діє з '+kyivChartTime(Number(item.stop_effective_ts || opened),true)+'.';
+        msg += ' Вхід '+kyivChartTime(opened,true)+'. SL діє з '+kyivChartTime(Number(item.stop_effective_ts || opened),true)+'. Лінія не є історією стопа.';
       }
       note.textContent = msg + (chartQuoteLine ? ' Сіра лінія — поточна ціна ('+(fresh(wsTs)&&posNum(livePrices[item.symbol])!==null?'WS':'REST')+').' : '');
     }
@@ -1134,13 +1140,17 @@
           : 'ms-reason-loss';
       const sideCls = Number(r.side || 1) === 1 ? 'ms-up' : 'ms-dn';
       const setupTxt = r.setup_ua || r.setup || '—';
+      const ev=r.v1714_exit_evidence;
+      const stopAudit=r.stop_effective_ts&&r.final_stop!=null?`<small>SL ${fmtPrice(r.final_stop,tick)} · з ${escapeHtml(kyivChartTime(Number(r.stop_effective_ts),true))}</small>`:'';
+      const touchAudit=ev?.source==='M1_OHLC'||ev?.source==='M1_CLOSE'?`<small>M1 ${escapeHtml(kyivChartTime(Number(ev.bar_start_ts),true))} · ${ev.source==='M1_CLOSE'?'закриття '+fmtPrice(ev.close,tick):'мін. '+fmtPrice(ev.low,tick)+' / макс. '+fmtPrice(ev.high,tick)}</small>`:ev?.quote_ts?`<small>Котирування ${fmtPrice(ev.quote,tick)} · ${escapeHtml(kyivChartTime(Number(ev.quote_ts),true))}</small>`:'';
+      const processedAudit=ev?.processed_at_ts?`<small>Оброблено ${escapeHtml(kyivChartTime(Number(ev.processed_at_ts),true))}</small>`:'';
       return `
         <tr>
           <td><strong>${r.closed_kyiv || '—'}</strong>${r.opened_kyiv ? `<small>відкр. ${r.opened_kyiv}</small>` : ''}</td>
           <td><strong>${r.label || r.symbol}</strong> · <span class="${sideCls}">${r.side_ua || (r.side === 1 ? 'LONG ↑' : 'SHORT ↓')}</span><small>${setupTxt}${r.tp1_hit ? ` · ⚡ TP1 ${Math.round(100*Number(r.partial_pct ?? .5))}%` : ''}</small></td>
           <td class="ms-num">${fmtPrice(r.entry, tick)} → ${fmtPrice(r.exit, tick)}</td>
           <td class="ms-num ${resCls}"><strong>${fmtSigned(usd)} USDT</strong><small>${fmtSigned(nr)} R</small></td>
-          <td><span class="ms-reason-pill ${pillCls}">${reasonTxt}</span></td>
+          <td><span class="ms-reason-pill ${pillCls}">${reasonTxt}</span>${stopAudit}${touchAudit}${processedAudit}</td>
         </tr>
       `;
     }).join('');

@@ -44,7 +44,7 @@ from zoneinfo import ZoneInfo
 
 MEXC_BASE = (os.getenv("MEXC_FUTURES_BASE") or "https://api.mexc.com").rstrip("/")
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
-SCANNER_VERSION = "Atlas v17.1.3 Asset-DNA Liquidity-Displaced PAPER"
+SCANNER_VERSION = "Atlas v17.1.4 Asset-DNA Liquidity-Displaced PAPER"
 SHADOW_IN_ACTIVE_HISTORY = False
 
 FAMILY_RISK_MULT = {
@@ -1068,6 +1068,7 @@ def _advance_single_slot(
                     "alignment_tier":active.get("alignment_tier"),"risk_multiplier":active.get("risk_multiplier"),
                     "funding_regime":active.get("funding_regime"),"risk_usd":risk_usd,
                     "gross_r":round(gross,4),"cost_r_estimate":round(cost,4),"net_r":net_r,"net_usd":net_usd,"cost_status":fund_status,"funding_r":round(fund_r,4),
+                    **({"final_stop":active.get("stop"),"stop_effective_ts":active.get("stop_effective_ts"),**{k:active[k] for k in ("v1714_exit_evidence","v1714_stop_change","v1714_partial_stop_touch") if k in active}} if active.get("v171_runner") else {}),
                     "reason":result["reason"],"reason_ua":close_reason_ua(result["reason"]),"quality":result["quality"] if not active.get("ambiguous_ohlc") else "AMBIGUOUS_OHLC",
                     "closed_ts":result["closed_ts"],"closed_kyiv":datetime.fromtimestamp(result["closed_ts"]/1000,tz=timezone.utc).astimezone(KYIV_TZ).strftime("%d.%m %H:%M")})
                 if close_day==today and (active.get("model_schema")==MODEL_SCHEMA or v167):

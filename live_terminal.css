@@ -1951,3 +1951,10 @@ body.bzu-multi-clean {
   font-weight: 700;
   border: none;
 }
+
+/* v17.1.4 Runner: long Ukrainian labels must never overflow adjacent cards. */
+.ms-sizing-bar.ms-runner-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: stretch; }
+.ms-sizing-bar.ms-runner-grid > div { min-width: 0; box-sizing: border-box; }
+.ms-sizing-bar.ms-runner-grid small, .ms-sizing-bar.ms-runner-grid strong { white-space: normal; overflow-wrap: anywhere; line-height: 1.35; display: block; }
+.ms-sizing-bar.ms-runner-grid strong { margin-bottom: 4px; }
+@media (max-width: 400px) { .ms-sizing-bar.ms-runner-grid { grid-template-columns: minmax(0, 1fr); } }

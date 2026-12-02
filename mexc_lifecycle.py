@@ -122,6 +122,8 @@ def advance(active, item, now, *, round_price, legacy_cursor=0):
             return ('TAKE_PROFIT', tp)
         return None
 
+    # A delayed scan cannot activate a new Runner stop inside already elapsed bars.
+    decision_bar = None
     for ts, c in sorted(bars.items()):
         end = ts + step
         if end <= cursor or end > now:
@@ -139,6 +141,11 @@ def advance(active, item, now, *, round_price, legacy_cursor=0):
             quality = 'DATA_GAP'
             continue
         if partial:
+            if runner and adaptive and not pending and ts < int(active.get('stop_effective_ts', 0)) < end:
+                # Intraminute low/high cannot establish whether a touch preceded activation.
+                # Only the close (or a later executable quote) is admissible here.
+                if (l <= stop if side == 1 else h >= stop) and side*(cl-stop)>0:
+                    active['v1714_partial_stop_touch'] = dict(bar_start_ts=ts,bar_end_ts=end,stop=stop,stop_effective_ts=active['stop_effective_ts'],low=l,high=h,close=cl,observed_ts=now)
             if quality == 'OBSERVED_M1':
                 could_touch = (l <= stop or h >= tp or h >= entry + .9 * risk) if side == 1 else (h >= stop or l <= tp or l <= entry - .9 * risk)
                 if pending:
@@ -169,6 +176,8 @@ def advance(active, item, now, *, round_price, legacy_cursor=0):
         hit = cross(l, h, o, end)
         cursor = end
         if hit:
+            if runner and adaptive:
+                active['v1714_exit_evidence'] = dict(source='M1_CLOSE' if partial else 'M1_OHLC',bar_start_ts=ts,bar_end_ts=end,open=o,high=h,low=l,close=cl,applied_stop=stop,stop_effective_ts=active.get('stop_effective_ts'),processed_at_ts=now)
             # For new partial policy a direct target hit includes the already-crossed TP1.
             if hit[0]=='TAKE_PROFIT' and active.get('idea_review_enabled') and tp1_enabled and not active.get('tp1_hit') and tp1_price is not None and side*(tp-tp1_price)>0:
                 _trigger_tp1(end)
@@ -188,7 +197,7 @@ def advance(active, item, now, *, round_price, legacy_cursor=0):
         if runner:
             if not partial and step==60000:
                 if adaptive:
-                    stop=adaptive_protect(active,stop,peak,cl,end,tick,trends,ctx,quality)
+                    decision_bar = (end,cl)
                 else:
                     stop=runner_protect(active,stop,peak,cl,end,tick,trends)
         elif active.get('alpha_exit_policy') in ('V166_STATIC','V167_TREND','V167_REVERSAL'):
@@ -246,6 +255,28 @@ def advance(active, item, now, *, round_price, legacy_cursor=0):
         quality = 'DATA_GAP'
         active['data_gap'] = True
 
+    # All available closed bars have been checked against the previously active
+    # stop. A new adaptive stop is decided only now, never at an earlier candle
+    # during catch-up. Use an executable quote newer than the last full M1;
+    # exact close-time simulation can instead use that observed close.
+    if runner and adaptive and not pending and decision_bar is not None:
+        end,cl=decision_bar
+        fresh_decision_quote=quote_ok and quote_ts>=cursor and quote_ts>=end and quote_ts>start
+        if fresh_decision_quote and side*(quote-stop)<=0:
+            active['v1714_exit_evidence']=dict(source='QUOTE',quote=quote,quote_ts=quote_ts,applied_stop=stop,stop_effective_ts=active.get('stop_effective_ts'),processed_at_ts=now)
+            if quote_ts>cursor and quality=='OBSERVED_M1':quality='QUOTE_EXIT_UNOBSERVED_INTRABAR'
+            return finish('BE_STOP' if active.get('be_armed') else 'STOP',quote,quote_ts)
+        if end==now//step*step and (fresh_decision_quote or now==end):
+            price=quote if fresh_decision_quote else cl
+            old_stop=stop
+            stop=adaptive_protect(active,stop,peak,price,end,tick,trends,ctx,quality)
+            rs=active['v1713_runner_state']
+            rs.update(decision_ts=now,decision_bar_end_ts=end,decision_quote_ts=quote_ts if fresh_decision_quote else None)
+            if side*(stop-old_stop)>tick*.5:
+                active.update(stop_effective_ts=now,v1714_stop_change=dict(previous_stop=old_stop,new_stop=stop,decision_ts=now,bar_end_ts=end,quote_ts=quote_ts if fresh_decision_quote else None,reference_price=price))
+                if active.get('action_alert'):
+                    active['action_alert'].update(ts=now,detail_ua='Новий SL діє з поточного сканування, не з минулої свічки. Модельний прибуток не гарантований.')
+
     if pending:
         if now >= expires:
             return finish('LIMIT_EXPIRED', entry, expires)
@@ -258,6 +289,8 @@ def advance(active, item, now, *, round_price, legacy_cursor=0):
                     return finish('STOP', quote, quote_ts)
     elif quote_ok and quote_ts >= cursor and quote_ts > start:
         if side * (quote - stop) <= 0:
+            if runner and adaptive:
+                active['v1714_exit_evidence']=dict(source='QUOTE',quote=quote,quote_ts=quote_ts,applied_stop=stop,stop_effective_ts=active.get('stop_effective_ts'),processed_at_ts=now)
             if quote_ts > cursor and quality == 'OBSERVED_M1':
                 quality = 'QUOTE_EXIT_UNOBSERVED_INTRABAR'
             return finish('BE_STOP' if active.get('be_armed') else 'STOP', quote, quote_ts)
@@ -268,6 +301,7 @@ def advance(active, item, now, *, round_price, legacy_cursor=0):
                 cursor=quote_ts
                 if quote_ts>known and quality=='OBSERVED_M1':quality='QUOTE_EXIT_UNOBSERVED_INTRABAR'
                 retention.update(exit_pending=False,exit_signal_ts=retention.get('impulse_signal_ts',known),exit_quote_ts=quote_ts)
+                active['v1714_exit_evidence']=dict(source='IMPULSE_QUOTE',quote=quote,quote_ts=quote_ts,applied_stop=stop,stop_effective_ts=active.get('stop_effective_ts'),processed_at_ts=now)
                 return finish('V1713_IMPULSE_EXHAUSTED',quote,quote_ts)
         if not runner and side * (quote - tp) >= 0:
             if quote_ts > cursor and quality == 'OBSERVED_M1':
