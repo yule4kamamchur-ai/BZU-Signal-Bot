@@ -86,7 +86,11 @@ def exposure(a,now):
     loss=max(0.,qty*(s*(e-stop)+price_cost(a,stop,fund)+accrued))
     # To release risk require fresh executable quote, complete settled-funding data,
     # observed chronological bars and a stop actually effective before/as of now.
-    protected=(a.get('v168_checked_ts')==now and a.get('funding_status')==GOOD_FUND and not a.get('data_gap') and a.get('quality')=='OBSERVED_M1' and a.get('be_armed') and int(a.get('stop_effective_ts',now+1))<=now)
+    from mexc_runner_v1713 import release_ready,enabled as retention_enabled
+    observed=a.get('quality')=='OBSERVED_M1' or release_ready(a,now)
+    protected=(a.get('v168_checked_ts')==now and a.get('funding_status')==GOOD_FUND and not a.get('data_gap') and observed and a.get('be_armed') and int(a.get('stop_effective_ts',now+1))<=now)
+    if a.get('v171_runner') and retention_enabled():
+        a['v1713_release_status']=('RELEASED' if protected and loss<=1e-8 else 'STOP_NOT_NET_PROTECTED' if not a.get('be_armed') or loss>1e-8 else 'STALE_QUOTE_OR_BARS' if a.get('v168_checked_ts')!=now else 'FUNDING_UNCERTAIN' if a.get('funding_status')!=GOOD_FUND else 'EXECUTION_QUALITY' if not observed or a.get('data_gap') else 'STOP_NOT_EFFECTIVE')
     return (loss if protected else max(base,loss)),n,margin
 
 def reservations(book,now):
@@ -325,7 +329,7 @@ def probe_advance(sc,book,data,now):
             continue
         fund,status=funding_accrual(a,item,res['closed_ts']);e=a['entry'];d=a['risk'];x=res['exit']
         net=a['side']*(x-e)/d-cost_r(a,x,partial=False)-fund
-        out.append({**{f:a.get(f) for f in ('symbol','side','family','regime','model_schema','v167_route','signal_event_key','signal_id','opened_ts','placed_ts','alpha_exit_policy','entry','initial_stop','risk','tp','v168_tp_band','v168_barrier_count','v168_barrier_class','v1684_policy','v1684_predicted_tp','v1684_raw_tp','v1684_reject_reason','setup_timeframe','v1685_features','v1686_zone','v1686_target_zone','v171_runner','v171_asset_class','v171_entry','spread_cost_rate')},'source':'SHADOW','route':a['order_type'],'exit':x,'reason':res['reason'],'net_r':net,'quality':'AMBIGUOUS_OHLC' if a.get('ambiguous_ohlc') else res['quality'],'cost_status':status,'closed_ts':res['closed_ts']})
+        out.append({**{f:a.get(f) for f in ('symbol','side','family','regime','model_schema','v167_route','signal_event_key','signal_id','opened_ts','placed_ts','alpha_exit_policy','entry','initial_stop','risk','tp','v168_tp_band','v168_barrier_count','v168_barrier_class','v1684_policy','v1684_predicted_tp','v1684_raw_tp','v1684_reject_reason','setup_timeframe','v1685_features','v1686_zone','v1686_target_zone','v171_runner','v171_asset_class','v171_entry','v1713_policy','v1713_migrated','spread_cost_rate')},'source':'SHADOW','route':a['order_type'],'exit':x,'reason':res['reason'],'net_r':net,'quality':'AMBIGUOUS_OHLC' if a.get('ambiguous_ohlc') else res['quality'],'cost_status':status,'closed_ts':res['closed_ts']})
     del out[:-1800]
 
 def probe_start(book,c,now):
@@ -338,7 +342,7 @@ def probe_start(book,c,now):
     if not quota.can_add(pending,ev,spent=len(prior)):return
     if c.get('v167_route') in RESEARCH_ROUTES and sum(a.get('v167_route') in RESEARCH_ROUTES for a in pending.values())>=100:return
     seen[identity]=now
-    fields=('symbol','side','entry','stop','tp','risk','tick','order_type','signal_id','signal_event_key','family','regime','model_schema','alpha_exit_policy','v167_route','fee_rate','slippage_rate','entry_fee_rate','exit_fee_rate','entry_slip_rate','exit_slip_rate','spread_cost_rate','geometry_policy','trail_start_r','trail_atr_m5','alpha_limit_strict','funding_rate','v168_tp_band','v168_barrier_count','v168_barrier_class','v1684_policy','v1684_predicted_tp','v1684_raw_tp','v1684_reject_reason','setup_timeframe','v1685_features','v1686_zone','v1686_target_zone','v171_runner','v171_asset_class','v171_entry')
+    fields=('symbol','side','entry','stop','tp','risk','tick','order_type','signal_id','signal_event_key','family','regime','model_schema','alpha_exit_policy','v167_route','fee_rate','slippage_rate','entry_fee_rate','exit_fee_rate','entry_slip_rate','exit_slip_rate','spread_cost_rate','geometry_policy','trail_start_r','trail_atr_m5','alpha_limit_strict','funding_rate','v168_tp_band','v168_barrier_count','v168_barrier_class','v1684_policy','v1684_predicted_tp','v1684_raw_tp','v1684_reject_reason','setup_timeframe','v1685_features','v1686_zone','v1686_target_zone','v171_runner','v171_asset_class','v171_entry','v1713_policy')
     a={f:c[f] for f in fields if f in c};limit=c['order_type']=='LIMIT'
     a.update(v168_funding_reserve_rate=funding_rate_reserve(c),phase='PENDING_LIMIT' if limit else 'OPEN',opened_ts=None if limit else now,placed_ts=now,initial_stop=c['stop'],processed_until_ts=now,stop_effective_ts=now,trail_start_ts=now,expires_ts=now+int(c.get('limit_ttl_min') or 8)*60000,quality='OBSERVED_M1',peak_r=0.,be_armed=False,tp1_enabled=False,idea_review_enabled=False,time_stop_enabled=False)
     pending[k]=a
@@ -397,7 +401,7 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True):
         if book.get(k+'_active'):
             sc._advance_single_slot(k,sc._slot_group(base['cluster']),{'instruments':[deepcopy(base)]},book,now_ms=now,advance_only=True)
             a=book.get(k+'_active')
-            if a and base.get('quote_valid') and 0<=now-base.get('quote_ts',0)<=60000 and 0<=now-int(a.get('processed_until_ts',0))<=120000:a['v168_checked_ts']=now
+            if a and base.get('quote_valid') and 0<=now-base.get('quote_ts',0)<=60000 and 0<=now-int(a.get('processed_until_ts',0))<=120000 and (not a.get('v1713_policy') or base.get('quote_ts',0)>=int(a.get('stop_effective_ts') or 0)):a['v168_checked_ts']=now
     probe_advance(sc,book,data,now)
     # Rebuild the dedup index from recent real attempts before administrative pruning.
     # This also protects migrated books whose seen index is missing/incomplete.
@@ -577,7 +581,7 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True):
     hist=rows(book,'_history');vals=[h['net_usd'] for h in hist];arc=book.get('archived',{});net=sum(vals)+arc.get('net',0);n=len(vals)+arc.get('trades',0);wins=sum(v>0 for v in vals)+arc.get('wins',0);gp=sum(v for v in vals if v>0)+arc.get('gross_profit',0);gl=-sum(v for v in vals if v<0)+arc.get('gross_loss',0)
     active=positions(book);eq=100+net+sum(a.get('pnl_usd',0) for a in active);book['peak']=max(book.get('peak',100),eq);book['mdd']=max(book.get('mdd',0),book['peak']-eq);used,nom,margin=reservations(book,now);cap=budget(book);cut=now-7*DAY;covered=book.get('archived_last_closed_ts',0)<cut
     for a in active:diag.setdefault(a['symbol'],{}).update(disposition='PENDING_LIMIT' if a['phase']=='PENDING_LIMIT' else 'IN_TRADE',route=a.get('v167_route'),expected=a.get('v167_expected'))
-    summary=dict(mode='PAPER_SEPARATE_ACCOUNT',started_ts=book['started_ts'],asof_ts=now,cycles=book['cycles'],initial_deposit=100.,equity_usdt=eq,realised_usdt=net,trades=n,wins=wins,wr_pct=100*wins/n if n else None,pf=gp/gl if gl else None,scan_mdd_usdt=book['mdd'],reserved_usdt=used,risk_budget_usdt=MAX_RISK,risk_policy='V168_SINGLE_RISK',reserved_notional_usdt=nom,margin_used_usdt=margin,notional_cap_usdt=cap['notional_usd'],over_cap=used>MAX_RISK+1e-6 or margin>cap['deposit_usdt']+1e-6,open_count=len(active),open_positions=[{**{k:a.get(k) for k in ('symbol','side','entry','stop','tp','phase','pnl_usd','v167_route','v167_expected','v168_tp_band','v168_barrier_count','v171_runner','v171_asset_class','v171_entry','v171_locked')},'planned_loss_usd':exposure(a,now)[0],'net_tp_usd':a['sizing']['v168_net_tp_usd']} for a in active],recent_closed=sorted(hist,key=lambda h:h['closed_ts'],reverse=True)[:3],weekly_closed_usdt=sum(h['net_usd'] for h in hist if h['closed_ts']>=cut) if covered else None,weekly_full=covered and book['started_ts']<=cut,v168=diag,shadow_open=len(book.get('v168_probes',{})),shadow_closed=len(book.get('v168_probe_history',[])),allow_new=allow_new,admissions=book.get('admissions',0),extra_spread_bps=4)
+    summary=dict(mode='PAPER_SEPARATE_ACCOUNT',started_ts=book['started_ts'],asof_ts=now,cycles=book['cycles'],initial_deposit=100.,equity_usdt=eq,realised_usdt=net,trades=n,wins=wins,wr_pct=100*wins/n if n else None,pf=gp/gl if gl else None,scan_mdd_usdt=book['mdd'],reserved_usdt=used,risk_budget_usdt=MAX_RISK,risk_policy='V168_SINGLE_RISK',reserved_notional_usdt=nom,margin_used_usdt=margin,notional_cap_usdt=cap['notional_usd'],over_cap=used>MAX_RISK+1e-6 or margin>cap['deposit_usdt']+1e-6,open_count=len(active),open_positions=[{**{k:a.get(k) for k in ('symbol','side','entry','stop','tp','phase','pnl_usd','v167_route','v167_expected','v168_tp_band','v168_barrier_count','v171_runner','v171_asset_class','v171_entry','v171_locked','v1713_runner_state','v1713_release_status','v1713_policy')},'planned_loss_usd':exposure(a,now)[0],'net_tp_usd':a['sizing']['v168_net_tp_usd']} for a in active],recent_closed=sorted(hist,key=lambda h:h['closed_ts'],reverse=True)[:3],weekly_closed_usdt=sum(h['net_usd'] for h in hist if h['closed_ts']>=cut) if covered else None,weekly_full=covered and book['started_ts']<=cut,v168=diag,shadow_open=len(book.get('v168_probes',{})),shadow_closed=len(book.get('v168_probe_history',[])),allow_new=allow_new,admissions=book.get('admissions',0),extra_spread_bps=4)
     summary['potential_calibration']=potential.calibration(hist+book.get('v168_probe_history',[]),now)
     summary['potential_policy']='V1711_ASSET_DNA_PAPER' if dna.enabled() else 'V170_UNIFIED_CONFLUENCE_PAPER' if confluence.enabled() else 'V1688_CONDITIONED_STRUCTURE_PAPER'
     summary['structural_pilot_enabled']=decision.enabled()

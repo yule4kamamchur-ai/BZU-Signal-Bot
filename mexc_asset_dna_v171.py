@@ -35,7 +35,7 @@ def evidence(c,history,now):
         if not h.get('symbol') or asset_class(h.get('symbol'))!=cls or h.get('side')!=side or h.get('v167_route')!=route:continue
         end=h.get('closed_ts');start=h.get('placed_ts') or h.get('opened_ts');v=h.get('net_r');key=h.get('signal_event_key') or h.get('trade_id')
         if not key or not isinstance(end,int) or not isinstance(start,int) or not start<end<now or now-end>21*86400000 or h.get('quality') not in ('OBSERVED_M1','AMBIGUOUS_LIMIT_FILL') or h.get('cost_status')!='FUNDING_SETTLED_RATE_MARK_PROXY' or not isinstance(v,(int,float)) or not math.isfinite(v):continue
-        new_policy=h.get('alpha_exit_policy')==POLICY and str(h.get('model_schema') or '').startswith(SCHEMA_PREFIX)
+        new_policy=h.get('alpha_exit_policy')==POLICY and str(h.get('model_schema') or '').startswith(SCHEMA_PREFIX) and h.get('v1713_policy')==c.get('v1713_policy') and not h.get('v1713_migrated')
         destinations=[]
         if new_policy:
             if h.get('symbol')==c['symbol'] and h.get('route')==c['order_type']:
@@ -95,7 +95,9 @@ def displaced(c,series,zones,now):
     return out,'V171_NO_DISPLACED_STRUCTURE' if not out else 'V171_DISPLACED_LIMIT'
 
 def tag(c):
-    return {**c,'v171_asset_class':asset_class(c['symbol']),'alpha_exit_policy':POLICY,'v171_runner':True,'model_schema':schema(c,c['v168_tp_band'])}
+    out={**c,'v171_asset_class':asset_class(c['symbol']),'alpha_exit_policy':POLICY,'v171_runner':True,'model_schema':schema(c,c['v168_tp_band'])}
+    if os.getenv('BZU_V1713_RETENTION','false').lower() in ('true','1','yes'):out['v1713_policy']='V1713_ADAPTIVE_RETENTION'
+    return out
 
 def admission(c,z,history,now,htf=None,local=None):
     ev=evidence(c,history,now);cls=asset_class(c['symbol']);preferred=c['v167_route'] in PREF[cls]

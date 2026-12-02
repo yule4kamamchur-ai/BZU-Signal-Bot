@@ -20,6 +20,9 @@ def advance(active, item, now, *, round_price, legacy_cursor=0):
     if runner:
         from mexc_asset_dna_v171 import trend_series, protect as runner_protect
         trends=trend_series(item,now)
+        from mexc_runner_v1713 import enabled as retention_enabled, Context, protect as adaptive_protect
+        adaptive=retention_enabled()
+        ctx=Context(item,now) if adaptive else None
     pending = active.get('phase') == 'PENDING_LIMIT'
     start = int(active.get('placed_ts' if pending else 'opened_ts', now))
     if 'processed_until_ts' not in active:
@@ -184,7 +187,10 @@ def advance(active, item, now, *, round_price, legacy_cursor=0):
         # Confirmed structural M5 trailing (post-bar update).
         if runner:
             if not partial and step==60000:
-                stop=runner_protect(active,stop,peak,cl,end,tick,trends)
+                if adaptive:
+                    stop=adaptive_protect(active,stop,peak,cl,end,tick,trends,ctx,quality)
+                else:
+                    stop=runner_protect(active,stop,peak,cl,end,tick,trends)
         elif active.get('alpha_exit_policy') in ('V166_STATIC','V167_TREND','V167_REVERSAL'):
             pass  # Preserve the tested fixed stop/target hypothesis.
         elif active.get('geometry_policy') == POLICY:
@@ -255,6 +261,14 @@ def advance(active, item, now, *, round_price, legacy_cursor=0):
             if quote_ts > cursor and quality == 'OBSERVED_M1':
                 quality = 'QUOTE_EXIT_UNOBSERVED_INTRABAR'
             return finish('BE_STOP' if active.get('be_armed') else 'STOP', quote, quote_ts)
+        if runner and adaptive:
+            retention=active.get('v1713_runner_state') or {}
+            known=retention.get('asof_ts',0)
+            if retention.get('exit_pending') and 0<=quote_ts-known<=120000:
+                cursor=quote_ts
+                if quote_ts>known and quality=='OBSERVED_M1':quality='QUOTE_EXIT_UNOBSERVED_INTRABAR'
+                retention.update(exit_pending=False,exit_signal_ts=retention.get('impulse_signal_ts',known),exit_quote_ts=quote_ts)
+                return finish('V1713_IMPULSE_EXHAUSTED',quote,quote_ts)
         if not runner and side * (quote - tp) >= 0:
             if quote_ts > cursor and quality == 'OBSERVED_M1':
                 quality = 'QUOTE_EXIT_UNOBSERVED_INTRABAR'

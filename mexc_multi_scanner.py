@@ -44,7 +44,7 @@ from zoneinfo import ZoneInfo
 
 MEXC_BASE = (os.getenv("MEXC_FUTURES_BASE") or "https://api.mexc.com").rstrip("/")
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
-SCANNER_VERSION = "Atlas v17.1.2 Asset-DNA Liquidity-Displaced PAPER"
+SCANNER_VERSION = "Atlas v17.1.3 Asset-DNA Liquidity-Displaced PAPER"
 SHADOW_IN_ACTIVE_HISTORY = False
 
 FAMILY_RISK_MULT = {
@@ -65,6 +65,7 @@ CLOSE_REASON_UA = {
     "TP1_BE_STOP": "TP1 (50%) + Б/У залишку",
     "BE_STOP": "Беззбиток / Структурний трейлінг",
     "PROFIT_LOCK_STOP": "Profit-Lock / Runner",
+    "V1713_IMPULSE_EXHAUSTED": "Runner: завершення імпульсу підтверджено",
     "STOP": "Стоп-лосс",
     "THESIS_DECAY": "Згасання торгової ідеї",
     "STALE_EXIT": "Дострокове закриття (Тайм-стоп Alpha Decay)",
@@ -1057,7 +1058,7 @@ def _advance_single_slot(
                 history=memory.setdefault(hist_key,[])
                 execution_audit={}
                 if active.get("alpha_limit_strict"):
-                    execution_audit={"initial_stop":active.get("initial_stop"),**({"tp":active["tp"],"risk":risk,**{k:active[k] for k in ("v168_tp_band","v168_barrier_count","v168_barrier_class","v1684_policy","v1684_predicted_tp","v1684_raw_tp","setup_timeframe","v1685_features","v1686_zone","v1686_target_zone","v1688_projection","target_kind","v167_expected","v171_runner","v171_asset_class","v171_entry","v171_locked") if k in active}} if active.get("alpha_profile")=="V168_PROFIT_5_7" else {}),**{k:(active.get("sizing") or {}).get(k) for k in ("position_usdt","contracts","contract_size","contract_step","portfolio_reserved_risk_usd")}}
+                    execution_audit={"initial_stop":active.get("initial_stop"),**({"tp":active["tp"],"risk":risk,**{k:active[k] for k in ("v168_tp_band","v168_barrier_count","v168_barrier_class","v1684_policy","v1684_predicted_tp","v1684_raw_tp","setup_timeframe","v1685_features","v1686_zone","v1686_target_zone","v1688_projection","target_kind","v167_expected","v171_runner","v171_asset_class","v171_entry","v171_locked","v1713_policy","v1713_migrated","v1713_runner_state") if k in active}} if active.get("alpha_profile")=="V168_PROFIT_5_7" else {}),**{k:(active.get("sizing") or {}).get(k) for k in ("position_usdt","contracts","contract_size","contract_step","portfolio_reserved_risk_usd")}}
                 history.append({**execution_audit,**{k:active[k] for k in ("alpha_profile","alpha_exit_policy","alpha_limit_strict",*( ("v167_route","v167_expected","placed_ts") if v167 else () )) if k in active},"symbol":active["symbol"],"label":active["label"],"cluster_ua":active["cluster_ua"],
                     "side":side,"side_ua":active["side_ua"],"setup":active["setup"],"setup_ua":active.get("setup_ua"),"family":active.get("family"),"regime":active.get("regime"),
                     "trade_id":active.get("trade_id"),"signal_event_key":active.get("signal_event_key"),"route":active.get("order_type"),"geometry_policy":active.get("geometry_policy"),"model_schema":active.get("model_schema"),
@@ -1139,7 +1140,7 @@ def _advance_single_slot(
                     }
                 active = {
                     "phase": "PENDING_LIMIT" if pending else "OPEN",
-                    **{k:pick[k] for k in ("alpha_profile","alpha_exit_policy","alpha_limit_strict","v167_route","v167_expected","v168_tp_band","v168_barrier_count","v168_barrier_class","v1684_policy","v1684_predicted_tp","v1684_raw_tp","setup_timeframe","v1685_features","v1686_zone","v1686_target_zone","v1688_projection","target_kind","v171_runner","v171_asset_class","v171_entry") if k in pick},
+                    **{k:pick[k] for k in ("alpha_profile","alpha_exit_policy","alpha_limit_strict","v167_route","v167_expected","v168_tp_band","v168_barrier_count","v168_barrier_class","v1684_policy","v1684_predicted_tp","v1684_raw_tp","setup_timeframe","v1685_features","v1686_zone","v1686_target_zone","v1688_projection","target_kind","v171_runner","v171_asset_class","v171_entry","v1713_policy") if k in pick},
                     "placed_ts":now_ms,"processed_until_ts":now_ms,"expires_ts":now_ms+int(pick.get("limit_ttl_min") or 8)*60000,
                     "stop_effective_ts":now_ms,"quality":"OBSERVED_M1",
                     "alignment_tier":pick.get("alignment_tier"),"risk_multiplier":pick.get("risk_multiplier"),
