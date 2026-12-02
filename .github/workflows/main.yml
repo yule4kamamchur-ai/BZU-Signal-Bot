@@ -1,4 +1,4 @@
-name: BZU MULTI v17.1.1 Asset-DNA PAPER — MEXC scanner
+name: BZU MULTI v17.1.3 Asset-DNA PAPER — MEXC scanner
 on:
   workflow_dispatch:
 permissions:
@@ -33,6 +33,7 @@ jobs:
       BZU_V165_EQUITY_RISK: ${{ vars.BZU_V165_EQUITY_RISK || 'true' }}
       BZU_V168_STRUCTURAL_PILOT: ${{ vars.BZU_V168_STRUCTURAL_PILOT || 'true' }}
       BZU_V171_ASSET_DNA: ${{ vars.BZU_V171_ASSET_DNA || 'true' }}
+      BZU_V1713_RETENTION: ${{ vars.BZU_V1713_RETENTION || 'true' }}
       BZU_V171_STRICT_RISK: ${{ vars.BZU_V171_STRICT_RISK || 'false' }}
       BZU_V170_CONFLUENCE: ${{ vars.BZU_V170_CONFLUENCE || 'true' }}
       BZU_V168_PAPER: ${{ vars.BZU_V168_PAPER || 'true' }}
@@ -58,7 +59,7 @@ jobs:
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: |
-          python -m py_compile mexc_multi_scanner.py mexc_hybrid.py mexc_lifecycle.py mexc_geometry.py mexc_direction.py mexc_opportunity.py mexc_evidence.py mexc_replay_v154.py mexc_h1_trend.py mexc_geometry_research.py mexc_range_research.py mexc_portfolio_intelligence.py mexc_trend_research.py mexc_alpha_selection_v161.py mexc_execution_shadow_v162.py mexc_slot_opportunity_v1622.py mexc_adaptive_alpha_v163.py mexc_ledger_compact_v163.py mexc_parallel_v164.py mexc_regime_v164.py mexc_microstructure_v164.py mexc_equity_v165.py mexc_cost_v165.py mexc_core_v165.py mexc_supertrend_v166.py mexc_profit_v167.py mexc_profit_v168.py mexc_entry_v1683.py mexc_potential_v1684.py mexc_setups_v1684.py mexc_profit_main_v1682.py mexc_smc_v1686.py mexc_early_v1687.py mexc_shadow_quota_v1685.py mexc_asset_dna_v171.py mexc_decision_v1688.py mexc_confluence_v170.py replay_profit_v167.py
+          python -m py_compile mexc_multi_scanner.py mexc_hybrid.py mexc_lifecycle.py mexc_geometry.py mexc_direction.py mexc_opportunity.py mexc_evidence.py mexc_replay_v154.py mexc_h1_trend.py mexc_geometry_research.py mexc_range_research.py mexc_portfolio_intelligence.py mexc_trend_research.py mexc_alpha_selection_v161.py mexc_execution_shadow_v162.py mexc_slot_opportunity_v1622.py mexc_adaptive_alpha_v163.py mexc_ledger_compact_v163.py mexc_parallel_v164.py mexc_regime_v164.py mexc_microstructure_v164.py mexc_equity_v165.py mexc_cost_v165.py mexc_core_v165.py mexc_supertrend_v166.py mexc_profit_v167.py mexc_profit_v168.py mexc_entry_v1683.py mexc_potential_v1684.py mexc_setups_v1684.py mexc_profit_main_v1682.py mexc_smc_v1686.py mexc_early_v1687.py mexc_shadow_quota_v1685.py mexc_asset_dna_v171.py mexc_runner_v1713.py mexc_decision_v1688.py mexc_confluence_v170.py replay_profit_v167.py
           python mexc_multi_scanner.py --notify
           python - <<'PYCODE'
           import json, os
