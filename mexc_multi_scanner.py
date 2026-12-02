@@ -1305,32 +1305,79 @@ def update_cm_paper_slot(state: dict[str, Any], memory: dict[str, Any], *, now_m
 def format_telegram_signal(item: dict[str, Any], btc_macro: dict[str, Any], ranked: list[dict[str, Any]]) -> str:
     tick = item.get("tick") or 0.01
     side_emoji = "🟢" if item["side"] == 1 else "🔴"
+    side_word = "LONG ↑" if item["side"] == 1 else "SHORT ↓"
     order_ua = "ЛІМІТ (PAPER)" if item["order_type"] == "LIMIT" else "РИНКОВИЙ (PAPER)"
     s = item.get("sizing") or {}
+    cur_s = format_price(item.get("price") or item["entry"], tick)
     entry_s = format_price(item["entry"], tick)
     stop_s = format_price(item["stop"], tick)
     tp_s = format_price(item["tp"], tick)
 
     lines = [
-        f"{side_emoji} <b>BZU MULTI · {item['label']}</b>",
-        f"Кластер: <b>{item['cluster_ua']}</b> · {item['fee_tag']} · Рейтинг: <b>{item['score']}/100</b>",
+        f"{side_emoji} <b>УВАГА · ВІДКРИВАЄМО {side_word} · BZU MULTI · {item['label']}</b>",
+        f"Кластер: <b>{item['cluster_ua']}</b> · Тип: <b>{order_ua}</b>",
         "",
-        f"Напрямок: <b>{item['side_ua']}</b> · Тип: <b>{order_ua}</b>",
-        "Статус: ЛІМІТКА ОЧІКУЄ (не відкрита)" if item.get("phase")=="PENDING_LIMIT" else "Статус: PAPER / модельний вхід",
-        f"Сетап: {item['setup_ua']}",
+        f"Ціна зараз: <code>{cur_s}</code>",
         f"Вхід: <code>{entry_s}</code>",
-        f"Стоп: <code>{stop_s}</code> (−{s.get('sl_pct', 0):.2f}%)",
-        f"{'Орієнтир Runner (не ордер TP)' if item.get('v171_runner') else 'Тейк'}: <code>{tp_s}</code> (+{s.get('tp_pct', 0):.2f}% · <b>R:R {item['rr']:.2f}</b>)",
+        f"Стоп (SL): <code>{stop_s}</code> (−{s.get('sl_pct', 0):.2f}%)",
+        f"{'Орієнтир Runner (без стелі TP)' if item.get('v171_runner') else 'Тейк (TP)'}: <code>{tp_s}</code> (+{s.get('tp_pct', 0):.2f}% · <b>R:R {float(item.get('rr') or 0):.2f}</b>)",
+        f"Сетап: {item.get('setup_ua') or item.get('setup') or '—'}",
         "",
-        f"💼 <b>Розрахунок позиції (депозит ${s.get('deposit_usdt', 100):.0f}, ризик ${s.get('portfolio_reserved_risk_usd', s.get('risk_usd',3)):.2f}):</b>",
-        f"• Обсяг позиції: <b>${s.get('position_usdt', 0):.0f}</b> (плече ~{s.get('effective_leverage', 0):.2f}×)",
-        f"• {'Орієнтир Runner' if item.get('v171_runner') else 'Потенціал на TP'} після модельних витрат: <b>+${s.get('v168_net_tp_usd',s.get('target_profit_usd',0)):.2f}</b>",
-        "",
-        f"🧭 Макро BTC: <b>{btc_macro['label_ua']}</b> (${btc_macro.get('price', 0):,.0f})",
+        f"💼 <b>Позиція (депозит ${s.get('deposit_usdt', 100):.0f}, ризик ${s.get('portfolio_reserved_risk_usd', s.get('risk_usd',3)):.2f}):</b>",
+        f"• Обсяг: <b>${s.get('position_usdt', 0):.0f}</b> (плече ~{s.get('effective_leverage', 0):.2f}×)",
+        f"• {'Орієнтир Runner' if item.get('v171_runner') else 'Потенціал на TP'} після витрат: <b>+${s.get('v168_net_tp_usd',s.get('target_profit_usd',0)):.2f}</b>",
+        f"🔗 <a href=\"{item['mexc_url']}\">Відкрити {item['symbol']} на MEXC</a>",
     ]
-    top3 = [f"{r['short']} ({r['status_ua']}, {r['score']})" for r in ranked[:3]]
-    lines.append("📊 Топ-3 радара: " + " · ".join(top3))
-    lines.append(f"🔗 <a href=\"{item['mexc_url']}\">Відкрити {item['symbol']} на MEXC</a>")
+    return "\n".join(lines)
+
+
+def format_telegram_stop_changed(item: dict[str, Any], old_stop: float, new_stop: float) -> str:
+    tick = item.get("tick") or 0.01
+    side_word = "LONG ↑" if item.get("side") == 1 else "SHORT ↓"
+    old_s = format_price(old_stop, tick)
+    new_s = format_price(new_stop, tick)
+    cur_s = format_price(item.get("price") or item.get("entry"), tick)
+    reason = (
+        "Profit-Lock / Runner (захист прибутку)" if item.get("v171_locked")
+        else "Беззбиток / Структурний трейлінг" if item.get("be_armed")
+        else "Тайм-стоп (підтягнуто SL)" if item.get("stale_tightened")
+        else (item.get("trail_reason") or "Захисне перенесення SL")
+    )
+    lines = [
+        f"🛡 <b>УВАГА · СТОП-ЛОСС ЗМІНЕНО · {item['label']}</b>",
+        f"Напрямок: <b>{side_word}</b>",
+        "",
+        f"Був SL: <code>{old_s}</code>",
+        f"Новий SL: <code>{new_s}</code>",
+        f"Ціна зараз: <code>{cur_s}</code>",
+        f"Підстава: {reason}",
+        f"🔗 <a href=\"{item['mexc_url']}\">Відкрити {item['symbol']} на MEXC</a>",
+    ]
+    return "\n".join(lines)
+
+
+def format_telegram_closed(h: dict[str, Any]) -> str:
+    sym = h.get("symbol", "")
+    tick = h.get("tick") or (0.01 if ("OIL" in sym or "XPT" in sym) else 0.001)
+    net_usd = float(h.get("net_usd") or 0.0)
+    net_r = float(h.get("net_r") or 0.0)
+    emoji = "✅" if net_usd > 0 else "❌" if net_usd < 0 else "⚪"
+    outcome = "ПЛЮС" if net_usd > 0 else "МІНУС" if net_usd < 0 else "Б/У"
+    side_word = "LONG ↑" if h.get("side") == 1 else "SHORT ↓"
+    entry_s = format_price(h.get("entry"), tick)
+    exit_s = format_price(h.get("exit"), tick)
+    label = h.get("label") or sym
+    reason_ua = h.get("reason_ua") or close_reason_ua(h.get("reason"))
+    mexc_url = h.get("mexc_url") or f"https://www.mexc.com/futures/{sym}"
+    lines = [
+        f"{emoji} <b>УГОДУ ЗАКРИТО ({outcome}) · {label}</b>",
+        f"Напрямок: <b>{side_word}</b>",
+        "",
+        f"Вхід → Вихід: <code>{entry_s}</code> → <code>{exit_s}</code>",
+        f"Результат: <b>{net_usd:+.2f} USDT ({net_r:+.2f} R)</b>",
+        f"Причина: {reason_ua}",
+        f"🔗 <a href=\"{mexc_url}\">Відкрити {sym} на MEXC</a>",
+    ]
     return "\n".join(lines)
 
 
@@ -1602,9 +1649,14 @@ def _atomic_write(path: Path, payload: dict[str, Any]) -> None:
 
 
 def maybe_notify(state: dict[str, Any], memory_path: Path, *, cooldown_sec: int = 2700) -> list[str]:
+    """Event-driven Telegram notifications strictly tied to trade lifecycle:
+    1) Trade actually OPEN (never PENDING_LIMIT, never WATCH/WAIT, never time-repeated)
+    2) Stop-loss changed on an OPEN trade
+    3) Trade closed (with final USDT/R result)
+    """
     token = os.getenv("TELEGRAM_TOKEN", "")
     chat_id = os.getenv("TELEGRAM_CHAT_ID", "")
-    if not token or not chat_id or (state.get("main_profile") and state.get("main_status")!="OK"):
+    if not token or not chat_id or (state.get("main_profile") and state.get("main_status") != "OK"):
         return []
     mem: dict[str, Any] = {}
     if memory_path.is_file():
@@ -1612,23 +1664,75 @@ def maybe_notify(state: dict[str, Any], memory_path: Path, *, cooldown_sec: int 
             mem = json.loads(memory_path.read_text(encoding="utf-8"))
         except (OSError, ValueError) as exc:
             raise RuntimeError("Cannot safely read scanner memory for notification") from exc
-    sent_map: dict[str, int] = mem.get("sent", {})
-    now_sec = int(state.get("last_attempt_ts",state["updated_ts"])) // 1000
+
+    profile = state.get("main_profile") or "LEGACY"
+    now_ms = int(state.get("last_attempt_ts", state["updated_ts"]))
+    now_sec = now_ms // 1000
+    legacy_sent: dict[str, int] = mem.get("sent", {})
+    tg_trades: dict[str, dict[str, Any]] = mem.setdefault("tg_trade_state", {})
+    tg_closed: dict[str, int] = mem.setdefault("tg_closed_sent", {})
     notified: list[str] = []
-    for item in state["instruments"]:
-        if item["status"] != "IN_TRADE":
+
+    def _trade_key(obj: dict[str, Any]) -> str:
+        ident = obj.get("signal_id") or obj.get("trade_id") or f"{obj.get('symbol')}:{obj.get('side')}:{obj.get('setup')}"
+        return f"{profile}:{ident}:{obj.get('opened_ts') or ''}"
+
+    active_open_keys: set[str] = set()
+    for item in state.get("instruments", []):
+        if item.get("status") != "IN_TRADE" or item.get("phase") == "PENDING_LIMIT":
             continue
-        sig_key = (item["signal_id"]+":"+str(item.get("phase","OPEN"))) if item.get("signal_id") else f"{item['symbol']}:{item['side']}:{item['setup']}"
-        if state.get("main_profile"): sig_key=state["main_profile"]+":"+sig_key
-        last_sent = int(sent_map.get(sig_key, 0))
-        if (item.get("signal_id") and last_sent) or now_sec - last_sent < cooldown_sec:
+        t_key = _trade_key(item)
+        active_open_keys.add(t_key)
+        tick = float(item.get("tick") or 0.01)
+        cur_stop = float(item["stop"])
+
+        if t_key not in tg_trades:
+            # Seamless upgrade: if OPEN was already sent in legacy `sent`, register silently without re-sending.
+            old_open_key = (f"{profile}:" if state.get("main_profile") else "") + (
+                (item["signal_id"] + ":OPEN") if item.get("signal_id") else f"{item['symbol']}:{item['side']}:{item['setup']}"
+            )
+            if old_open_key in legacy_sent:
+                tg_trades[t_key] = {"open_sent": True, "last_stop": cur_stop, "ts": now_sec}
+                continue
+            msg = format_telegram_signal(item, state.get("btc_macro") or {}, state.get("instruments", []))
+            if send_telegram_message(msg, token, chat_id):
+                tg_trades[t_key] = {"open_sent": True, "last_stop": cur_stop, "ts": now_sec}
+                notified.append(item["symbol"])
+        else:
+            prev_stop = float(tg_trades[t_key].get("last_stop", cur_stop))
+            if abs(cur_stop - prev_stop) > tick * 0.25:
+                msg = format_telegram_stop_changed(item, prev_stop, cur_stop)
+                if send_telegram_message(msg, token, chat_id):
+                    tg_trades[t_key]["last_stop"] = cur_stop
+                    tg_trades[t_key]["ts"] = now_sec
+                    notified.append(f"{item['symbol']}:SL")
+
+    for h in sorted(state.get("closed_history") or [], key=lambda x: int(x.get("closed_ts") or 0)):
+        closed_ts = h.get("closed_ts")
+        if not isinstance(closed_ts, int):
             continue
-        msg = format_telegram_signal(item, state["btc_macro"], state["instruments"])
+        t_key = _trade_key(h)
+        c_key = f"{t_key}:{closed_ts}"
+        if c_key in tg_closed:
+            tg_trades.pop(t_key, None)
+            continue
+        # Notify only if we tracked this trade as open OR it closed within the last 10 minutes (avoids old history spam on upgrade).
+        if t_key not in tg_trades and not (0 <= now_ms - closed_ts <= 600_000):
+            continue
+        msg = format_telegram_closed(h)
         if send_telegram_message(msg, token, chat_id):
-            sent_map[sig_key] = now_sec
-            notified.append(item["symbol"])
-    # Prune old keys (> 24h)
-    mem["sent"] = {k: v for k, v in sent_map.items() if now_sec - int(v) < 86400}
+            tg_closed[c_key] = now_sec
+            tg_trades.pop(t_key, None)
+            notified.append(f"{h.get('symbol')}:CLOSE")
+
+    # Keep tg_trade_state clean (remove stale entries no longer open for >24h) and cap tg_closed_sent at 200.
+    mem["tg_trade_state"] = {
+        k: v for k, v in tg_trades.items()
+        if k in active_open_keys or now_sec - int(v.get("ts") or 0) < 86400
+    }
+    if len(tg_closed) > 200:
+        mem["tg_closed_sent"] = dict(sorted(tg_closed.items(), key=lambda kv: int(kv[1]))[-200:])
+    mem["sent"] = {k: v for k, v in legacy_sent.items() if now_sec - int(v) < 86400}
     _atomic_write(memory_path, mem)
     return notified
 
