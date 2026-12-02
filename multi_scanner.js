@@ -1,4 +1,4 @@
-/* BZU MULTI · Live WebSocket MEXC Prices + Clean TradingView / Entry-Levels Chart */
+/* Atlas · Live WebSocket MEXC Prices + Clean TradingView / Entry-Levels Chart */
 (function () {
   'use strict';
 
@@ -416,7 +416,7 @@
     const card = $('ms-highlight');
     if (!card) return;
     if (!item) {
-      card.innerHTML = '<div class="ms-empty">Очікуємо перший цикл BZU MULTI…</div>';
+      card.innerHTML = '<div class="ms-empty">Очікуємо перший цикл Atlas…</div>';
       return;
     }
     const price = posNum(livePrices[item.symbol]) ?? item.price;
@@ -483,7 +483,7 @@
     if (!tbody) return;
     const list = data.instruments || [];
     if (!list.length) {
-      tbody.innerHTML = '<tr><td colspan="4" class="ms-empty">Дані BZU MULTI ще не згенеровані.</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="4" class="ms-empty">Дані Atlas ще не згенеровані.</td></tr>';
       return;
     }
 

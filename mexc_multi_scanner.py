@@ -44,7 +44,7 @@ from zoneinfo import ZoneInfo
 
 MEXC_BASE = (os.getenv("MEXC_FUTURES_BASE") or "https://api.mexc.com").rstrip("/")
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
-SCANNER_VERSION = "BZU MULTI v17.1.1 Asset-DNA Liquidity-Displaced PAPER"
+SCANNER_VERSION = "Atlas v17.1.2 Asset-DNA Liquidity-Displaced PAPER"
 SHADOW_IN_ACTIVE_HISTORY = False
 
 FAMILY_RISK_MULT = {
@@ -1314,7 +1314,7 @@ def format_telegram_signal(item: dict[str, Any], btc_macro: dict[str, Any], rank
     tp_s = format_price(item["tp"], tick)
 
     lines = [
-        f"{side_emoji} <b>УВАГА · ВІДКРИВАЄМО {side_word} · BZU MULTI · {item['label']}</b>",
+        f"{side_emoji} <b>УВАГА · ВІДКРИВАЄМО {side_word} · Atlas · {item['label']}</b>",
         f"Кластер: <b>{item['cluster_ua']}</b> · Тип: <b>{order_ua}</b>",
         "",
         f"Ціна зараз: <code>{cur_s}</code>",

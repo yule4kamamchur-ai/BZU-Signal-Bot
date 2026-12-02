@@ -121,7 +121,7 @@ class MultiScannerTests(unittest.TestCase):
         pick=state["top_pick"]
         if pick and pick.get("entry"):
             msg=ms.format_telegram_signal(pick,state["btc_macro"],state["instruments"])
-            self.assertIn("BZU MULTI",msg)
+            self.assertIn("Atlas",msg)
             self.assertIn("https://www.mexc.com/futures/",msg)
 
     def test_stale_altcoin_does_not_admit_entry(self):

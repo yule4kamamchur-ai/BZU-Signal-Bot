@@ -134,7 +134,7 @@ class StrategyTests(unittest.TestCase):
         kwargs=dict(spec=spec,ticker=dict(lastPrice=100.15,bid1=100.14,ask1=100.16),bars_1m=m1,bars_5m=series(300000,60,.03),bars_15m=series(900000,110,.04),bars_1h=series(3600000,45,.1),bars_4h=series(14400000,35,.2),tick=.01,btc_macro=dict(side=1,state='BULLISH',label_ua='up'),now_ms=T)
         row=ms.analyze_instrument(**kwargs)
         self.assertEqual(row['status'],'READY',row); self.assertEqual(row['trigger_tf'],'M1'); self.assertLess(row['stop'],row['entry']); self.assertIsNone(row['meta']['win_rate_estimate'])
-        self.assertIn('BZU MULTI',ms.format_telegram_signal(row,kwargs['btc_macro'],[row]))
+        self.assertIn('Atlas',ms.format_telegram_signal(row,kwargs['btc_macro'],[row]))
         mem={}; state=dict(instruments=[row]); ms.update_dual_paper_slots(state,mem,now_ms=T)
         self.assertTrue(state['cm_slot']['occupied']); self.assertIn('processed_until_ts',state['cm_slot']['active'])
         # Missing ticker and spread must not produce actionable orders.
