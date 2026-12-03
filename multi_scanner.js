@@ -507,25 +507,6 @@
     return Boolean(item?.v171_runner && a && a.level==='success' &&
       ['V171_PROFIT_LOCK_RUNNER','V1713_ADAPTIVE_RETENTION','V1715_POSITION_INTELLIGENCE'].includes(a.code));
   }
-  // GitHub Pages is public and read-only. The owner confirms the exact PAPER
-  // trade through their authenticated GitHub issue form; no access token in JS.
-  function manualCloseLink(item, data=latestData) {
-    const config=data?.manual_control;
-    if(config?.mode!=='GITHUB_ISSUE_OWNER'||data?.main_profile!=='V168_PROFIT_5_7'||data?.main_status!=='OK'||item?.phase!=='OPEN'||item.status!=='IN_TRADE')return null;
-    if(!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(config.repo||''))return null;
-    const a=activePositionFor(item,data);
-    const id=a?.trade_id||a?.signal_id||item.signal_id, opened=Number(a?.opened_ts||item.opened_ts);
-    if(!a||a.phase!=='OPEN'||!/^((UKOIL|XPT|SOL|LINK|LTC|APT|ORDI)_USDT)$/.test(item.symbol)||!Number.isSafeInteger(opened)||!/^\d{13}$/.test(String(opened))||!id||!/^[A-Za-z0-9_:./+-]{1,220}$/.test(id))return null;
-    const title='Atlas PAPER CLOSE '+item.symbol+' '+opened;
-    return 'https://github.com/'+config.repo+'/issues/new?title='+encodeURIComponent(title)+'&body='+encodeURIComponent('trade_id='+id);
-  }
-  function manualCloseControl(item) {
-    const url=manualCloseLink(item);
-    const a=activePositionFor(item,latestData);
-    const pending=latestData?.manual_control?.results?.find(r=>r.symbol===item.symbol&&r.opened_ts===a?.opened_ts&&r.status==='PENDING_QUOTE');
-    if(url&&pending)return `<a class="atlas-manual-close atlas-manual-pending" href="https://github.com/${escapeHtml(latestData.manual_control.repo)}/issues/${Number(pending.issue)}" target="_blank" rel="noopener noreferrer">Очікуємо свіжу ціну ↗</a>`;
-    return url?`<div class="atlas-manual-actions"><a class="atlas-manual-close" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer" title="Підтвердь закриття PAPER-позиції у GitHub. Ціна визначиться під час сканування.">Закрити вручну ↗</a><small class="atlas-manual-hint">Підтвердження в GitHub</small></div>`:'<span class="atlas-pnl-caption">PAPER · модельний P&L</span>';
-  }
   function renderHighlight(item, decision = decisionView(item, isSnapshotStale(latestData))) {
     const card = $('ms-highlight');
     if (!card) return;
@@ -574,7 +555,7 @@
         </div>
         <div class="ms-hl-actions"><a class="ms-mexc-btn" href="${escapeHtml(item.mexc_url || 'https://www.mexc.com/futures/' + item.symbol)}" target="_blank" rel="noopener">MEXC ↗</a></div>
       </div>
-      ${openClass ? `<div class="atlas-pnl-panel"><div><small>ПОТОЧНИЙ РЕЗУЛЬТАТ</small>${pnlBadge(item,pnl)}</div>${manualCloseControl(item)}</div>` : ''}
+      ${openClass ? `<div class="atlas-pnl-panel"><div><small>ПОТОЧНИЙ РЕЗУЛЬТАТ</small>${pnlBadge(item,pnl)}</div></div>` : ''}
       ${openClass ? (isSnapshotStale(latestData)||item.quote_valid===false?'<p class="ms-position-stale">Останній стан позиції · дані несвіжі</p>':'') : `<div class="ms-decision ${decision.actionable?'ms-decision-active':''}">
         <span class="ms-pill ${decision.cls}">${decision.label}</span>
         <strong>${escapeHtml(decision.reason)}</strong>

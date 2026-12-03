@@ -1885,8 +1885,8 @@ def run_cycle(output: Path, memory_path: Path, notify=False, *, fetcher=_http_js
                 logging.exception("Independent portfolio research failed: %s",profile)
                 state["portfolio_research"][profile]={"mode":"ERROR","error":type(exc).__name__}
         publish(sys.modules[__name__],state,mem)
-        from mexc_manual_v17165 import control_config
-        state['manual_control']=control_config()
+        # The Dashboard and production workflow no longer expose manual closing.
+        state['manual_control']={'mode':'DISABLED'}
         if state.get('main_status')=='OK':
             state['manual_control']['results']=state['main_summary'].get('manual_results',[])
             state['close_origin_stats']=state['main_summary'].get('close_origin_stats',{})
