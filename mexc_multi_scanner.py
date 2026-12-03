@@ -22,6 +22,7 @@ import mexc_h1_trend
 import mexc_portfolio_intelligence as portfolio_intel
 import mexc_trend_research as trend_research
 import mexc_geometry_research
+from mexc_storage_v1716 import archival_cycle
 from copy import deepcopy
 from mexc_direction import (context as direction_context, relative_strength, detect_transitions,
     closed_prefix, contiguous, trigger_age_limit, signal_event_key, delayed_guard)
@@ -44,7 +45,7 @@ from zoneinfo import ZoneInfo
 
 MEXC_BASE = (os.getenv("MEXC_FUTURES_BASE") or "https://api.mexc.com").rstrip("/")
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
-SCANNER_VERSION = "Atlas v17.1.5 Asset-DNA Liquidity-Displaced PAPER"
+SCANNER_VERSION = "Atlas v17.1.6 Asset-DNA Liquidity-Displaced PAPER"
 SHADOW_IN_ACTIVE_HISTORY = False
 
 FAMILY_RISK_MULT = {
@@ -1650,7 +1651,7 @@ def run_scan(*, fetcher=_http_json, now_ms: int | None=None, deposit=100., risk_
 
 def _atomic_write(path: Path, payload: dict[str, Any]) -> None:
     tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(payload, ensure_ascii=False, indent=2, allow_nan=False), encoding="utf-8")
+    tmp.write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":"), allow_nan=False), encoding="utf-8")
     tmp.replace(path)
 
 
@@ -1743,11 +1744,17 @@ def maybe_notify(state: dict[str, Any], memory_path: Path, *, cooldown_sec: int 
     return notified
 
 
+@archival_cycle
 def run_cycle(output: Path, memory_path: Path, notify=False, *, fetcher=_http_json):
     output.parent.mkdir(parents=True,exist_ok=True); memory_path.parent.mkdir(parents=True,exist_ok=True)
     with open(str(memory_path)+".lock","a") as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         mem=json.loads(memory_path.read_text(encoding="utf-8")) if memory_path.exists() else {}
+        from mexc_storage_v1716 import archive_diagnostics,flush_staged,compact_public,metrics,ARCHIVE,size
+        archive_dir=memory_path.parent/ARCHIVE
+        storage_started=time.monotonic()
+        archive_diagnostics(mem,archive_dir)
+        storage_pre=time.monotonic()-storage_started
         deposit=float(os.getenv("BZU_DEPOSIT_USDT","100")); risk=float(os.getenv("BZU_RISK_PCT","3")); lev=float(os.getenv("BZU_MAX_LEVERAGE","5"))
         if not all(math.isfinite(x) and x>0 for x in (deposit,risk,lev)): raise ValueError("Invalid sizing configuration")
         migrate_metal_slot(mem)
@@ -1889,6 +1896,18 @@ def run_cycle(output: Path, memory_path: Path, notify=False, *, fetcher=_http_js
         # Storage-only cleanup: no change to active positions, labels or selection.
         from mexc_ledger_compact_v163 import compact
         state.setdefault('opportunity_intelligence',{})['storage']=compact(mem,state['last_attempt_ts'])
+        storage_started=time.monotonic()
+        archive_diagnostics(mem,archive_dir)
+        flush_staged(mem,archive_dir)
+        compact_public(state)
+        state['system_storage']=metrics(mem,state)
+        state['opportunity_intelligence']['observations']=state['system_storage']['hot_observations']+state['system_storage']['archived_observations']
+        if 'samples' in state.get('parallel_v164',{}):
+            state['parallel_v164']['samples']=state['system_storage']['hot_samples']+state['system_storage']['archived_samples']
+            state['parallel_v164']['sample_bytes']=mem.get('parallel_v164',{}).get('sample_bytes',0)
+        state['health']['timings']['storage_s']=round(storage_pre+time.monotonic()-storage_started,3)
+        # Exact compact JSON size (including the size field itself).
+        for _ in range(3):state['system_storage']['dashboard_bytes']=size(state)
         # Fail before advancing the persisted ledger if public JSON is invalid.
         json.dumps(state, ensure_ascii=False, allow_nan=False)
         _atomic_write(memory_path,mem); _atomic_write(output,state)

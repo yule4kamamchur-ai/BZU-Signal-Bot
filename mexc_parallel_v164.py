@@ -39,6 +39,8 @@ def compact(book):
         if len(rows)>KEEP_TRADES:
             if str(book.get('last_summary',{}).get('route','')).startswith('SUPERTREND') or book.get('st166_book'):
                 book['archived_last_closed_ts']=max(book.get('archived_last_closed_ts',0),max((h.get('closed_ts',0) for h in rows[:-KEEP_TRADES]),default=0))
+            from mexc_storage_v1716 import stage
+            stage(book,k+'_history',rows[:-KEEP_TRADES])
             old=stats(rows[:-KEEP_TRADES]);book[k+'_history']=rows[-KEEP_TRADES:]
             a=book.setdefault('archived',{})
             for key,v in old.items():a[key]=a.get(key,0)+v

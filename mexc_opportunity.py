@@ -214,6 +214,9 @@ def shadow_step(memory,items,now):
             reason,px,end=done; v=None if px is None else side*(px-a['entry'])/a['risk']-cost_r(a,px,partial=False)
             ledger['resolved'].append({**a,'closed_ts':end,'net_r':round(v,4) if v is not None else None,'reason':reason,'source':'SHADOW','trade_id':key,'route':a['order_type']})
             pending.pop(key)
+    from mexc_storage_v1716 import stage
+    stage(ledger,'resolved',ledger['resolved'][:-4000])
+    stage(ledger,'observations_overflow',ledger['observations'][:-3000])
     ledger['resolved']=ledger['resolved'][-4000:]; ledger['observations']=ledger['observations'][-3000:]
     return ledger
 
@@ -258,6 +261,8 @@ def register(memory,items,now):
                 if key not in events:
                     events[key]=now; ledger['observations'].append({'ts':now,'symbol':item['symbol'],'side':side,'window':w,'kind':'WINDOW_DIAGNOSTIC'})
     ledger['events']={k:t for k,t in events.items() if now-t<48*3600000}
+    from mexc_storage_v1716 import stage
+    stage(ledger,'observations_overflow',ledger['observations'][:-3000])
     ledger['observations']=ledger['observations'][-3000:]
     return {'pending':len(pending),'resolved':len(ledger['resolved']),'usable_labels':sum(x.get('quality') in ('SHADOW_M1_MODEL','OBSERVED_M1') and x.get('net_r') is not None for x in ledger['resolved']),'observations':len(ledger['observations']),'shadow_quota':{'per_event':quota.PER_EVENT,'per_symbol':quota.PER_SYMBOL,'admin_cancelled_total':ledger['quota_cancelled_total']},'status':'RESEARCH_UNVALIDATED','active_learning':'PAPER_ONLY',**research_summary(ledger)}
 

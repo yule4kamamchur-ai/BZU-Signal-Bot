@@ -1965,3 +1965,32 @@ body.bzu-multi-clean {
 .ms-position-decision strong { margin: 3px 0 6px; font-size: 1.05rem; }
 .ms-position-decision p { margin: 4px 0 10px; line-height: 1.45; }
 .ms-position-decision small + small { margin-top: 6px; }
+
+/* v17.1.6: compact status card and an unmistakable active position. */
+.bzu-multi-clean .ms-highlight.ms-highlight-open {
+  background: linear-gradient(160deg, #28354b, #202a3d 74%);
+  border-color: rgba(148,163,184,.34);
+}
+.bzu-multi-clean .ms-highlight.ms-highlight-long { border-left: 3px solid #39b983; }
+.bzu-multi-clean .ms-highlight.ms-highlight-short { border-left: 3px solid #e77e83; }
+.ms-highlight-open .ms-lvl, .ms-highlight-open .ms-sizing-bar > div {
+  background: rgba(53,68,88,.62); border-color: rgba(180,195,216,.19);
+}
+.ms-highlight-open .ms-lvl small, .ms-highlight-open .ms-sizing-bar small { color:#c0cddd; }
+.ms-highlight .ms-lvl, .ms-highlight .ms-sizing-bar > div { min-width:0; }
+.ms-highlight .ms-lvl strong, .ms-highlight .ms-sizing-bar strong { overflow-wrap:anywhere; white-space:normal; }
+.ms-rr strong { font-size:1.14rem; font-weight:750; font-variant-numeric:tabular-nums; }
+.ms-position-decision { padding:10px 12px; border-left:3px solid var(--ms-decision-accent,#94a3b8); background:var(--ms-decision-bg,rgba(148,163,184,.08)); }
+.ms-position-decision strong { color:var(--ms-decision-accent,#cbd5e1); margin:3px 0; }
+.ms-position-decision p { margin:3px 0 0; color:#e2e8f0; font-size:.86rem; }
+.ms-position-hold { --ms-decision-accent:#6ee7aa; --ms-decision-bg:rgba(34,197,94,.10); }
+.ms-position-review { --ms-decision-accent:#f6c66d; --ms-decision-bg:rgba(245,158,11,.11); }
+.ms-position-protect { --ms-decision-accent:#67dce5; --ms-decision-bg:rgba(6,182,212,.11); }
+.ms-position-exit { --ms-decision-accent:#fda4a4; --ms-decision-bg:rgba(239,68,68,.11); }
+.ms-sizing-bar.ms-runner-protected { grid-template-columns:minmax(0,1fr); margin-top:8px; }
+.ms-row.ms-row-long { background:rgba(34,197,94,.105); }
+.ms-row.ms-row-short { background:rgba(239,68,68,.105); }
+.ms-row.ms-row-long td:first-child { box-shadow:inset 3px 0 #39b983; }
+.ms-row.ms-row-short td:first-child { box-shadow:inset 3px 0 #e77e83; }
+.ms-row.ms-row-long.ms-row-selected,.ms-row.ms-row-long:hover { background:rgba(34,197,94,.19); }
+.ms-row.ms-row-short.ms-row-selected,.ms-row.ms-row-short:hover { background:rgba(239,68,68,.19); }

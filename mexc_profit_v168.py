@@ -326,12 +326,15 @@ def probe_advance(sc,book,data,now):
             continue
         del pending[k]
         if res['reason'].startswith('LIMIT_'):
-            misses=book.setdefault('v168_probe_unfilled',[]);misses.append({**{f:a.get(f) for f in ('symbol','side','model_schema','v167_route','signal_event_key','signal_id','placed_ts','order_type','v168_tp_band','v168_barrier_class','v1684_policy')},'source':'SHADOW','quality':res['quality'],'ts':res['closed_ts'],'reason':res['reason']});del misses[:-1200]
+            misses=book.setdefault('v168_probe_unfilled',[]);misses.append({**{f:a.get(f) for f in ('symbol','side','model_schema','v167_route','signal_event_key','signal_id','placed_ts','order_type','v168_tp_band','v168_barrier_class','v1684_policy')},'source':'SHADOW','quality':res['quality'],'ts':res['closed_ts'],'reason':res['reason']})
+            from mexc_storage_v1716 import stage
+            stage(book,'v168_probe_unfilled',misses[:-1200]);del misses[:-1200]
             continue
         fund,status=funding_accrual(a,item,res['closed_ts']);e=a['entry'];d=a['risk'];x=res['exit']
         net=a['side']*(x-e)/d-cost_r(a,x,partial=False)-fund
         out.append({**{f:a.get(f) for f in ('symbol','side','family','regime','model_schema','v167_route','signal_event_key','signal_id','opened_ts','placed_ts','alpha_exit_policy','entry','initial_stop','risk','tp','v168_tp_band','v168_barrier_count','v168_barrier_class','v1684_policy','v1684_predicted_tp','v1684_raw_tp','v1684_reject_reason','setup_timeframe','v1685_features','v1686_zone','v1686_target_zone','v171_runner','v171_asset_class','v171_entry','v1713_policy','v1713_migrated','spread_cost_rate')},'source':'SHADOW','route':a['order_type'],'exit':x,'reason':res['reason'],'net_r':net,'quality':'AMBIGUOUS_OHLC' if a.get('ambiguous_ohlc') else res['quality'],'cost_status':status,'closed_ts':res['closed_ts']})
-    del out[:-1800]
+    from mexc_storage_v1716 import stage
+    stage(book,'v168_probe_history',out[:-1800]);del out[:-1800]
 
 def probe_start(book,c,now):
     k=c['symbol']+':'+c['model_schema']+':'+c['order_type']+':'+c.get('v168_barrier_class','0');pending=book.setdefault('v168_probes',{});seen=book.setdefault('v168_probe_seen',{})
@@ -579,7 +582,8 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True):
     for k in book['_v167_slots']:
         h=book.get(k+'_history',[])
         if len(h)>180:
-            old=h[:-180];book[k+'_history']=h[-180:];arc=book.setdefault('archived',{});vals=[x['net_usd'] for x in old]
+            old=h[:-180];from mexc_storage_v1716 import stage
+            stage(book,k+'_history',old);book[k+'_history']=h[-180:];arc=book.setdefault('archived',{});vals=[x['net_usd'] for x in old]
             for name,v in dict(net=sum(vals),trades=len(vals),wins=sum(x>0 for x in vals),gross_profit=sum(x for x in vals if x>0),gross_loss=-sum(x for x in vals if x<0)).items():arc[name]=arc.get(name,0)+v
             book['archived_last_closed_ts']=max(book.get('archived_last_closed_ts',0),max(x['closed_ts'] for x in old))
         for suffix,n in (('_unfilled',240),('_prior_daily',60)):

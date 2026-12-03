@@ -262,7 +262,8 @@ def compare_advance(sc,book,data,now):
             for name in list(pair['tracks']):pair['outcomes'][name]={'reason':'CENSORED_MISSING_DATA','net_usd':None};del pair['tracks'][name]
         if not pair['tracks']:
             root['history'].append({k:v for k,v in pair.items() if k!='tracks'});del root['active'][event]
-    root['history']=root['history'][-KEEP:]
+    from mexc_storage_v1716 import stage
+    stage(book,'v1715_exit_comparison',root['history'][:-KEEP]);root['history']=root['history'][-KEEP:]
     root['seen']={k:v for k,v in root['seen'].items() if now-v<3*86400000 or k in root['active']}
 
 def compare_summary(book):
