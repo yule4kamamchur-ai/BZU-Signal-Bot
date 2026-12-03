@@ -507,6 +507,12 @@
     return Boolean(item?.v171_runner && a && a.level==='success' &&
       ['V171_PROFIT_LOCK_RUNNER','V1713_ADAPTIVE_RETENTION','V1715_POSITION_INTELLIGENCE'].includes(a.code));
   }
+  // Direction is independent of current P&L. Only confirmed open positions
+  // receive a solid direction badge; unconfirmed ideas retain their labels.
+  function positionDirectionBadge(direction, openClass) {
+    if (!['long','short'].includes(openClass)) return escapeHtml(direction);
+    return `<span class="atlas-direction-badge atlas-direction-${openClass}">${openClass==='long'?'↗':'↘'} ${escapeHtml(direction)}</span>`;
+  }
   function renderHighlight(item, decision = decisionView(item, isSnapshotStale(latestData))) {
     const card = $('ms-highlight');
     if (!card) return;
@@ -551,7 +557,7 @@
       <div class="ms-hl-title-row">
         <div>
           <h3 class="ms-hl-sym">${escapeHtml(item.label)} <span class="ms-hl-price" id="ms-hl-live-price">${fmtPrice(price, item.tick)} USDT</span></h3>
-          <p class="ms-hl-sub"${openClass && item.setup_ua ? ` title="${escapeHtml(item.setup_ua)}"`:''}>${openClass?'':escapeHtml(item.cluster_ua || '')+' · '}<strong class="${decision.actionable?sideCls:'ms-flat'}">${escapeHtml(decision.direction)}</strong>${openClass?'':setup}</p>
+          <p class="ms-hl-sub"${openClass && item.setup_ua ? ` title="${escapeHtml(item.setup_ua)}"`:''}>${openClass?'':escapeHtml(item.cluster_ua || '')+' · '}${openClass?positionDirectionBadge(decision.direction,openClass):`<strong class="${decision.actionable?sideCls:'ms-flat'}">${escapeHtml(decision.direction)}</strong>`}${openClass?'':setup}</p>
         </div>
         <div class="ms-hl-actions"><a class="ms-mexc-btn" href="${escapeHtml(item.mexc_url || 'https://www.mexc.com/futures/' + item.symbol)}" target="_blank" rel="noopener">MEXC ↗</a></div>
       </div>
@@ -624,7 +630,7 @@
             <div data-live-price="${item.symbol}">${fmtPrice(price, item.tick)}</div>
             <small class="${chgCls}" data-live-chg="${item.symbol}">${chg >= 0 ? '+' : ''}${chg.toFixed(2)}%</small>
           </td>
-          <td role="cell" class="ms-direction-cell ${decision.directionSide===1?'ms-up':decision.directionSide===-1?'ms-dn':'ms-flat'}">${escapeHtml(decision.direction)}</td>
+          <td role="cell" class="ms-direction-cell ${decision.directionSide===1?'ms-up':decision.directionSide===-1?'ms-dn':'ms-flat'}">${openClass?positionDirectionBadge(decision.direction,openClass):escapeHtml(decision.direction)}</td>
           <td role="cell" class="ms-decision-cell">${openClass?`${pnlBadge(item,pnl)}${stale||item.quote_valid===false?'<small>Дані несвіжі</small>':''}`:`<span class="ms-pill ${decision.cls}">${decision.label}</span><small>${escapeHtml(decision.reason)}</small>`}</td>
         </tr>
       `;
