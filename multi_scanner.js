@@ -261,7 +261,7 @@
     const d=item.v1715_decision;
     if(!d)return '';
     const state=['HOLD','REVIEW','PROTECT','EXIT'].includes(d.state)?d.state:'REVIEW';
-    return `<div class="ms-position-decision ms-position-${state.toLowerCase()}"><small>РІШЕННЯ БОТА</small><strong>${escapeHtml(positionAction1715[state])}</strong><p>${escapeHtml(positionReason1715[d.reason]||'Перевіряємо структуру.')}</p></div>`;
+    return `<div class="ms-position-decision ms-position-${state.toLowerCase()}" title="${escapeHtml(positionReason1715[d.reason]||'Перевіряємо структуру.')}"><small>РІШЕННЯ БОТА</small><strong>${escapeHtml(positionAction1715[state])}</strong></div>`;
   }
   function runnerInfo1713(item) {
     const r=item.v1713_runner_state;if(!item.v171_runner||item.phase==='PENDING_LIMIT')return '';if(!r)return item.v1715_decision?positionDecision1715(item,{}):'';
@@ -275,7 +275,7 @@
     const protection=r.retention_shortfall?'Ціна вже відкотилася; повний захист недоступний':r.retention_target_pct?'Ціль захисту '+r.retention_target_pct+'%':'Початковий захист';
     const protectedHtml=`<div class="ms-sizing-bar ms-runner-grid ms-runner-protected"><div><small>ЗАХИЩЕНО ЗА SL</small><strong>${usd(r.protected_net_usd)} · ${Number(r.retention_actual_pct||0).toFixed(0)}%</strong><small>${escapeHtml(protection)}</small></div></div>`;
     const release=`<p class="ms-portfolio">${escapeHtml(runnerRelease1713[item.v1713_release_status]||'Ризиковий бюджет: перевірка')}</p>`;
-    if(item.v1715_decision)return `${positionDecision1715(item,r)}${protectedHtml}${release}`;
+    if(item.v1715_decision)return `<div class="ms-position-meta">${positionDecision1715(item,r)}${protectedHtml}</div>${release}`;
     return `<div class="ms-sizing-bar ms-runner-grid"><div><small>ІМПУЛЬС</small><strong class="${cls}">${escapeHtml(runnerStates1713[r.impulse]||'—')}</strong>${r.exit_pending?'<small>Очікуємо свіжу ціну для виходу</small>':''}</div><div><small>НАСТУПНА ЦІЛЬ</small><strong>${escapeHtml(target)}</strong><small>${escapeHtml(targetNote)}</small>${r.initial_target_reached?'<small>Перший орієнтир досягнуто ✓</small>':''}</div></div>${protectedHtml}${release}`;
   }
   function renderLevelsChart(item) {
@@ -317,7 +317,8 @@
 
     chart = window.LightweightCharts.createChart(bzuBox, {
       width,
-      height: 270,
+      height: Math.max(260, bzuBox.clientHeight || 350),
+      autoSize: true,
       layout: { background: { color: '#0d111a' }, textColor: '#94a3b8' },
       grid: {
         vertLines: { color: 'rgba(148, 163, 184, 0.06)' },
@@ -393,9 +394,9 @@
     const entryBucket = Math.floor(opened / 1000 / step) * step;
     if (typeof window.LightweightCharts.createSeriesMarkers === 'function') {
       const markers=[];const isLong=Number(item.side)===1;
-      const add=(ms,position,color,shape,text)=>{const time=Math.floor(Number(ms)/1000/step)*step;if(bars.some(b=>b.time===time))markers.push({time,position,color,shape,size:0.7,text});};
+      const add=(ms,position,color,shape,text,size=0.7)=>{const time=Math.floor(Number(ms)/1000/step)*step;if(bars.some(b=>b.time===time))markers.push({time,position,color,shape,size,text});};
       if(item.status==='IN_TRADE'&&item.phase!=='PENDING_LIMIT'&&opened>0){
-        add(opened,isLong?'belowBar':'aboveBar','#f97316',isLong?'arrowUp':'arrowDown','');
+        add(opened,isLong?'belowBar':'aboveBar','#f97316',isLong?'arrowUp':'arrowDown','',0.55);
         if(item.v171_runner&&Number(item.stop_effective_ts)>opened)add(item.stop_effective_ts,isLong?'belowBar':'aboveBar','#f59e0b','circle','SL активовано');
         if(runnerState?.initial_target_known_ts)add(runnerState.initial_target_known_ts-1,isLong?'aboveBar':'belowBar','#22c55e','circle','Орієнтир ✓');
         if(!item.v1715_decision&&runnerState?.impulse==='EXHAUSTED')add((runnerState.impulse_signal_ts||runnerState.asof_ts)-1,isLong?'aboveBar':'belowBar','#ef4444','circle','Імпульс завершено');
@@ -500,6 +501,12 @@
       el.textContent=pnlLabel(pnl);el.title=pnlTitle(pnl);
     });
   }
+  // Hide duplicated stop-update notifications, never unrelated risk warnings.
+  function hideRunnerBanner(item) {
+    const a=item?.action_alert;
+    return Boolean(item?.v171_runner && a && a.level==='success' &&
+      ['V171_PROFIT_LOCK_RUNNER','V1713_ADAPTIVE_RETENTION','V1715_POSITION_INTELLIGENCE'].includes(a.code));
+  }
   function renderHighlight(item, decision = decisionView(item, isSnapshotStale(latestData))) {
     const card = $('ms-highlight');
     if (!card) return;
@@ -517,7 +524,7 @@
     function buildActionBannerHtml(obj) {
       if (!obj) return '';
       const alert = obj.action_alert;
-      if (alert && alert.title_ua) {
+      if (alert && alert.title_ua && !hideRunnerBanner(obj)) {
         const cls = alert.level === 'success' ? 'ms-alert-success' : 'ms-alert-warn';
         return `<div class="ms-action-banner ms-hl-action-banner ${cls}">${alert.title_ua}${alert.detail_ua ? `<small>${alert.detail_ua}</small>` : ''}</div>`;
       }
@@ -543,7 +550,7 @@
       <div class="ms-hl-title-row">
         <div>
           <h3 class="ms-hl-sym">${escapeHtml(item.label)} <span class="ms-hl-price" id="ms-hl-live-price">${fmtPrice(price, item.tick)} USDT</span></h3>
-          <p class="ms-hl-sub">${escapeHtml(item.cluster_ua || '')} · <strong class="${decision.actionable?sideCls:'ms-flat'}">${escapeHtml(decision.direction)}</strong>${setup}</p>
+          <p class="ms-hl-sub"${openClass && item.setup_ua ? ` title="${escapeHtml(item.setup_ua)}"`:''}>${openClass?'':escapeHtml(item.cluster_ua || '')+' · '}<strong class="${decision.actionable?sideCls:'ms-flat'}">${escapeHtml(decision.direction)}</strong>${openClass?'':setup}</p>
         </div>
         <div class="ms-hl-actions">${openClass?pnlBadge(item,pnl):''}<a class="ms-mexc-btn" href="${escapeHtml(item.mexc_url || 'https://www.mexc.com/futures/' + item.symbol)}" target="_blank" rel="noopener">MEXC ↗</a></div>
       </div>
@@ -558,14 +565,14 @@
       <div class="ms-hl-levels">
         <div class="ms-lvl"><small>ВХІД</small><strong>${fmtPrice(item.entry, item.tick)}</strong></div>
         <div class="ms-lvl"><small>СТОП-ЛОСС${item.be_armed ? ' (Б/У)' : item.stale_tightened ? ' (ТАЙМ-СТОП)' : ''}</small><strong class="${item.be_armed ? 'ms-up' : 'ms-dn'}">${fmtPrice(item.stop, item.tick)}</strong></div>
-        <div class="ms-lvl"><small>${item.v171_runner ? (item.v1713_runner_state?.initial_target_reached ? 'ПЕРШИЙ ОРІЄНТИР ✓' : 'ПЕРШИЙ ОРІЄНТИР RUNNER') : tp1Txt ? 'TP2 · ' + tp1Txt : 'ТЕЙК-ПРОФІТ'}</small><strong class="ms-up">${fmtPrice(item.tp, item.tick)}</strong></div>
+        <div class="ms-lvl"><small>${item.v171_runner ? (item.v1713_runner_state?.initial_target_reached ? 'ПЕРШИЙ ОРІЄНТИР ✓' : 'ПЕРШИЙ ОРІЄНТИР') : tp1Txt ? 'TP2 · ' + tp1Txt : 'ТЕЙК-ПРОФІТ'}</small><strong class="ms-up">${fmtPrice(item.tp, item.tick)}</strong></div>
         <div class="ms-lvl ms-rr"><small>R:R</small><strong>${item.rr != null && Number.isFinite(Number(item.rr)) ? Number(item.rr).toFixed(2) : '—'}</strong></div>
       </div>` : ''}
       ${sz ? `
       <div class="ms-sizing-bar">
         <div><small>ПОЗИЦІЯ</small><strong>${sz.notional} USDT</strong></div>
-        <div><small>ЕФЕКТИВНЕ ПЛЕЧЕ</small><strong>${sz.effLev}×</strong>${sz.contractLev?`<small>Маржа: ${sz.contractLev}×</small>`:''}</div>
-        <div><small>${sz.netTarget?'ПОЧАТКОВИЙ РИЗИК З ВИТРАТАМИ':'ПОЧАТКОВИЙ РИЗИК'}</small><strong class="ms-dn">−${sz.riskUsd} USDT</strong></div>
+        <div${openClass&&sz.contractLev?` title="Плече контракту: ${escapeHtml(String(sz.contractLev))}×"`: ''}><small>ЕФЕКТИВНЕ ПЛЕЧЕ</small><strong>${sz.effLev}×</strong>${!openClass&&sz.contractLev?`<small>Маржа: ${sz.contractLev}×</small>`:''}</div>
+        <div><small>${sz.netTarget?'ПОЧ. РИЗИК З ВИТРАТАМИ':'ПОЧАТКОВИЙ РИЗИК'}</small><strong class="ms-dn">−${sz.riskUsd} USDT</strong></div>
         <div><small>${sz.netTarget?'ЧИСТИЙ ПОТЕНЦІАЛ TP':'ВАЛОВИЙ TP'}</small><strong class="ms-up">+${sz.profitUsd} USDT</strong></div>
       </div>` : ''}
     `;
