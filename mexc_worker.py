@@ -14,17 +14,35 @@ from pathlib import Path
 from threading import Thread
 from urllib.parse import urlsplit
 from mexc_multi_scanner import _atomic_write
+from mexc_dashboard_events_v1717 import event_index
+from threading import Lock
 
 
 def serve(root, state_path, bind, port):
     routes={'/':(root/'index.html','text/html; charset=utf-8'),'/index.html':(root/'index.html','text/html; charset=utf-8'),
         '/multi_scanner.js':(root/'multi_scanner.js','text/javascript; charset=utf-8'),'/live_terminal.css':(root/'live_terminal.css','text/css; charset=utf-8'),
         '/multi_scanner_state.json':(state_path,'application/json; charset=utf-8')}
+    # Cache by atomic snapshot inode/mtime. Polling does not repeatedly parse the full state.
+    index_cache = {"key": None, "content": None}
+    index_lock = Lock()
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self): self.respond(False)
         def do_HEAD(self): self.respond(True)
         def respond(self,head):
             path=urlsplit(self.path).path
+            if path=='/multi_scanner_events.json':
+                try:
+                    with index_lock:
+                        with state_path.open('rb') as f:
+                            st=os.fstat(f.fileno()); key=(st.st_ino,st.st_mtime_ns,st.st_size)
+                            if index_cache['key']!=key:
+                                content=json.dumps(event_index(json.load(f)),ensure_ascii=False,separators=(',',':'),allow_nan=False).encode()
+                                index_cache.update(key=key,content=content)
+                            content=index_cache['content']
+                    self.send_response(200); self.send_header('Content-Type','application/json; charset=utf-8'); self.send_header('Cache-Control','no-store, max-age=0'); self.send_header('Content-Length',str(len(content))); self.end_headers()
+                    if not head: self.wfile.write(content)
+                except (OSError,ValueError,TypeError): self.send_error(503)
+                return
             if path=='/healthz':
                 try:
                     data=json.loads(state_path.read_text()); health=data.get('health',{}); interval=int(health.get('expected_interval_sec',180))
