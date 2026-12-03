@@ -1,4 +1,4 @@
-name: BZU MULTI v17.1.5 Asset-DNA PAPER — MEXC scanner
+name: BZU MULTI v17.1.6 Asset-DNA PAPER — MEXC scanner
 on:
   workflow_dispatch:
 permissions:
@@ -60,7 +60,7 @@ jobs:
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: |
-          python -m py_compile mexc_multi_scanner.py mexc_hybrid.py mexc_lifecycle.py mexc_geometry.py mexc_direction.py mexc_opportunity.py mexc_evidence.py mexc_replay_v154.py mexc_h1_trend.py mexc_geometry_research.py mexc_range_research.py mexc_portfolio_intelligence.py mexc_trend_research.py mexc_alpha_selection_v161.py mexc_execution_shadow_v162.py mexc_slot_opportunity_v1622.py mexc_adaptive_alpha_v163.py mexc_ledger_compact_v163.py mexc_parallel_v164.py mexc_regime_v164.py mexc_microstructure_v164.py mexc_equity_v165.py mexc_cost_v165.py mexc_core_v165.py mexc_supertrend_v166.py mexc_profit_v167.py mexc_profit_v168.py mexc_entry_v1683.py mexc_potential_v1684.py mexc_setups_v1684.py mexc_profit_main_v1682.py mexc_smc_v1686.py mexc_early_v1687.py mexc_shadow_quota_v1685.py mexc_asset_dna_v171.py mexc_runner_v1713.py mexc_decision_v1688.py mexc_confluence_v170.py replay_profit_v167.py
+          python -m py_compile mexc_multi_scanner.py mexc_storage_v1716.py mexc_lifecycle.py mexc_profit_v168.py mexc_position_v1715.py
           python mexc_multi_scanner.py --notify
           python - <<'PYCODE'
           import json, os
@@ -69,6 +69,9 @@ jobs:
           with open(os.environ['GITHUB_OUTPUT'],'a') as f: f.write(f'data_status={status}\n')
           with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as f:
               f.write(f"### MEXC data: {status}\nAPI: {h.get('api_base')} · fresh quotes: {h.get('fresh_quotes',0)}/7 · analysed: {h.get('fresh_analysis_count',0)}/7\nHTTP errors: {h.get('api_http_statuses',{})}\n")
+          storage=json.load(open('multi_scanner_state.json')).get('system_storage',{})
+          with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as f:
+              f.write(f"\nStorage: hot memory {storage.get('memory_bytes',0)/1e6:.2f} MB; dashboard {storage.get('dashboard_bytes',0)/1e6:.2f} MB; cold chunks {storage.get('archive_chunks',0)}\n")
           if status=='FAILED_DATA': print('::warning::Market data unavailable. Publishing failure heartbeat before marking run failed.')
           PYCODE
       - name: Persist small MEXC state only
@@ -81,6 +84,7 @@ jobs:
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git add -f multi_scanner_state.json multi_scanner_memory.json
+          if compgen -G "research_archive/*.json.gz" > /dev/null; then git add -f research_archive/*.json.gz; fi
           if ! git diff --cached --quiet; then
             git commit -m 'Update MEXC hybrid state [skip ci]'
             for attempt in 1 2 3; do
@@ -88,7 +92,7 @@ jobs:
               base=$(git rev-parse HEAD^)
               git fetch --depth=1 origin "$BOT_BRANCH"
               remote=$(git rev-parse FETCH_HEAD)
-              if ! git diff --quiet "$base" "$remote" -- multi_scanner_state.json multi_scanner_memory.json; then
+              if ! git diff --quiet "$base" "$remote" -- multi_scanner_state.json multi_scanner_memory.json research_archive; then
                 echo '::error::Another MEXC writer changed the state; refusing overwrite.'
                 exit 1
               fi
@@ -104,6 +108,7 @@ jobs:
           path: |
             multi_scanner_state.json
             multi_scanner_memory.json
+            research_archive/*.json.gz
           if-no-files-found: warn
       - name: Prepare dashboard files
         env:
