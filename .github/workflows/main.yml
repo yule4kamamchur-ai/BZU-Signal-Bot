@@ -1,4 +1,4 @@
-name: BZU MULTI v17.1.6.6 Asset-DNA PAPER — MEXC scanner
+name: BZU MULTI v17.1.7 Asset-DNA PAPER — MEXC scanner
 on:
   workflow_dispatch:
 permissions:
@@ -62,6 +62,7 @@ jobs:
         run: |
           python -m py_compile mexc_multi_scanner.py mexc_storage_v1716.py mexc_lifecycle.py mexc_profit_v168.py mexc_position_v1715.py
           python mexc_multi_scanner.py --notify
+          python mexc_dashboard_events_v1717.py
           python - <<'PYCODE'
           import json, os
           h=json.load(open('multi_scanner_state.json'))['health']
@@ -83,7 +84,7 @@ jobs:
           set -euo pipefail
           git config user.name 'github-actions[bot]'
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          git add -f multi_scanner_state.json multi_scanner_memory.json
+          git add -f multi_scanner_state.json multi_scanner_memory.json multi_scanner_events.json
           if compgen -G "research_archive/*.json.gz" > /dev/null; then git add -f research_archive/*.json.gz; fi
           if ! git diff --cached --quiet; then
             git commit -m 'Update MEXC hybrid state [skip ci]'
@@ -92,7 +93,7 @@ jobs:
               base=$(git rev-parse HEAD^)
               git fetch --depth=1 origin "$BOT_BRANCH"
               remote=$(git rev-parse FETCH_HEAD)
-              if ! git diff --quiet "$base" "$remote" -- multi_scanner_state.json multi_scanner_memory.json research_archive; then
+              if ! git diff --quiet "$base" "$remote" -- multi_scanner_state.json multi_scanner_memory.json multi_scanner_events.json research_archive; then
                 echo '::error::Another MEXC writer changed the state; refusing overwrite.'
                 exit 1
               fi
@@ -107,6 +108,7 @@ jobs:
           name: mexc-recovery-${{ github.run_id }}
           path: |
             multi_scanner_state.json
+            multi_scanner_events.json
             multi_scanner_memory.json
             research_archive/*.json.gz
           if-no-files-found: warn
@@ -117,7 +119,7 @@ jobs:
         if: ${{ steps.persist.outcome == 'success' }}
         run: |
           mkdir -p pages-artifact
-          cp index.html live_terminal.css multi_scanner.js multi_scanner_state.json pages-artifact/
+          cp index.html live_terminal.css multi_scanner.js multi_scanner_state.json multi_scanner_events.json pages-artifact/
           # Public repo only; no token, no private file access from browser.
           python - <<'PY'
           import os, html
