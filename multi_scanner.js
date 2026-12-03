@@ -547,13 +547,15 @@
     const tp1Txt = item.tp1 && (item.tp1_enabled || item.tp1_hit) ? `TP1 (${Math.round(100*Number(item.partial_pct || .5))}%): ${fmtPrice(item.tp1, item.tick)}` : '';
     const setup = decision.actionable && item.setup_ua ? ` · ${escapeHtml(item.setup_ua)}` : '';
     card.innerHTML = `
+      ${openClass?'<div class="atlas-position-kicker">Відкрита угода</div>':''}
       <div class="ms-hl-title-row">
         <div>
           <h3 class="ms-hl-sym">${escapeHtml(item.label)} <span class="ms-hl-price" id="ms-hl-live-price">${fmtPrice(price, item.tick)} USDT</span></h3>
           <p class="ms-hl-sub"${openClass && item.setup_ua ? ` title="${escapeHtml(item.setup_ua)}"`:''}>${openClass?'':escapeHtml(item.cluster_ua || '')+' · '}<strong class="${decision.actionable?sideCls:'ms-flat'}">${escapeHtml(decision.direction)}</strong>${openClass?'':setup}</p>
         </div>
-        <div class="ms-hl-actions">${openClass?pnlBadge(item,pnl):''}<a class="ms-mexc-btn" href="${escapeHtml(item.mexc_url || 'https://www.mexc.com/futures/' + item.symbol)}" target="_blank" rel="noopener">MEXC ↗</a></div>
+        <div class="ms-hl-actions"><a class="ms-mexc-btn" href="${escapeHtml(item.mexc_url || 'https://www.mexc.com/futures/' + item.symbol)}" target="_blank" rel="noopener">MEXC ↗</a></div>
       </div>
+      ${openClass ? `<div class="atlas-pnl-panel"><div><small>ПОТОЧНИЙ РЕЗУЛЬТАТ</small>${pnlBadge(item,pnl)}</div><span class="atlas-pnl-caption">PAPER · модельний P&L</span></div>` : ''}
       ${openClass ? (isSnapshotStale(latestData)||item.quote_valid===false?'<p class="ms-position-stale">Останній стан позиції · дані несвіжі</p>':'') : `<div class="ms-decision ${decision.actionable?'ms-decision-active':''}">
         <span class="ms-pill ${decision.cls}">${decision.label}</span>
         <strong>${escapeHtml(decision.reason)}</strong>
@@ -1478,6 +1480,7 @@
     wireSoundButton();
     document.addEventListener('visibilitychange', acknowledgeTradeEvents);
     wireHistoryModal();
+    $('ms-nav-history')?.addEventListener('click', () => openHistoryModal('ALL'));
     if (!$('multi-scanner-section')) return;
     ['ms-deposit', 'ms-risk', 'ms-lev'].forEach((id) => {
       const el = $(id);
