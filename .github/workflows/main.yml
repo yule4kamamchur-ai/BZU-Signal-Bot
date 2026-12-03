@@ -1,14 +1,17 @@
-name: BZU MULTI v17.1.6 Asset-DNA PAPER — MEXC scanner
+name: BZU MULTI v17.1.6.5 Asset-DNA PAPER — MEXC scanner
 on:
   workflow_dispatch:
+  issues:
+    types: [opened]
 permissions:
   contents: write
+  issues: write
 jobs:
   scan:
     concurrency:
       group: bzu-mexc-hybrid-memory
       cancel-in-progress: false
-    if: ${{ vars.BZU_SERVER_MODE != 'WORKER' }}
+    if: ${{ vars.BZU_SERVER_MODE != 'WORKER' && (github.event_name == 'workflow_dispatch' || (github.event_name == 'issues' && github.event.issue.author_association == 'OWNER' && github.event.issue.user.id == github.event.repository.owner.id && github.event.sender.id == github.event.repository.owner.id && startsWith(github.event.issue.title, 'Atlas PAPER CLOSE '))) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 4
     env:
@@ -54,6 +57,10 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: '3.11'
+      - name: Collect authenticated PAPER close requests
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python mexc_manual_v17165.py collect "$RUNNER_TEMP/atlas_manual.json"
       - name: Validate and scan MEXC only
         id: scan
         env:
@@ -61,7 +68,7 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: |
           python -m py_compile mexc_multi_scanner.py mexc_storage_v1716.py mexc_lifecycle.py mexc_profit_v168.py mexc_position_v1715.py
-          python mexc_multi_scanner.py --notify
+          python mexc_multi_scanner.py --notify --manual-requests "$RUNNER_TEMP/atlas_manual.json"
           python - <<'PYCODE'
           import json, os
           h=json.load(open('multi_scanner_state.json'))['health']
@@ -110,6 +117,11 @@ jobs:
             multi_scanner_memory.json
             research_archive/*.json.gz
           if-no-files-found: warn
+      - name: Acknowledge committed PAPER close requests
+        if: ${{ steps.persist.outcome == 'success' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python mexc_manual_v17165.py acknowledge multi_scanner_state.json "$RUNNER_TEMP/atlas_manual.json"
       - name: Prepare dashboard files
         env:
           BOT_BRANCH: ${{ github.event.repository.default_branch }}
