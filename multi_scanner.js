@@ -613,19 +613,19 @@
       const tradeCls=openClass?'ms-row-open ms-row-'+pnl.tone:'';
       const decision = decisions.get(item.symbol);
       return `
-        <tr class="ms-row ${activeCls} ${tradeCls}" data-symbol="${escapeHtml(item.symbol)}" tabindex="0" aria-selected="${item.symbol === selectedSymbol}">
-          <td>
+        <tr role="row" class="ms-row ${activeCls} ${tradeCls}" data-symbol="${escapeHtml(item.symbol)}" tabindex="0" aria-selected="${item.symbol === selectedSymbol}">
+          <td role="cell" class="ms-signal-asset">
             <div class="ms-sym-cell">
               <strong>${escapeHtml(item.short)}</strong>
               <small class="ms-asset-kind">${escapeHtml(item.cluster_ua || '')}</small>
             </div>
           </td>
-          <td class="ms-num">
+          <td role="cell" class="ms-num ms-signal-price">
             <div data-live-price="${item.symbol}">${fmtPrice(price, item.tick)}</div>
             <small class="${chgCls}" data-live-chg="${item.symbol}">${chg >= 0 ? '+' : ''}${chg.toFixed(2)}%</small>
           </td>
-          <td class="ms-direction-cell ${decision.directionSide===1?'ms-up':decision.directionSide===-1?'ms-dn':'ms-flat'}">${escapeHtml(decision.direction)}</td>
-          <td class="ms-decision-cell">${openClass?`${pnlBadge(item,pnl)}${stale||item.quote_valid===false?'<small>Дані несвіжі</small>':''}`:`<span class="ms-pill ${decision.cls}">${decision.label}</span><small>${escapeHtml(decision.reason)}</small>`}</td>
+          <td role="cell" class="ms-direction-cell ${decision.directionSide===1?'ms-up':decision.directionSide===-1?'ms-dn':'ms-flat'}">${escapeHtml(decision.direction)}</td>
+          <td role="cell" class="ms-decision-cell">${openClass?`${pnlBadge(item,pnl)}${stale||item.quote_valid===false?'<small>Дані несвіжі</small>':''}`:`<span class="ms-pill ${decision.cls}">${decision.label}</span><small>${escapeHtml(decision.reason)}</small>`}</td>
         </tr>
       `;
     }).join('');
@@ -1505,7 +1505,6 @@
     wireSoundButton();
     document.addEventListener('visibilitychange', acknowledgeTradeEvents);
     wireHistoryModal();
-    $('ms-nav-history')?.addEventListener('click', () => openHistoryModal('ALL'));
     if (!$('multi-scanner-section')) return;
     ['ms-deposit', 'ms-risk', 'ms-lev'].forEach((id) => {
       const el = $(id);
