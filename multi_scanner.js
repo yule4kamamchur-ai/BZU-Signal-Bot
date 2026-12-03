@@ -639,6 +639,7 @@
     const debug = $('ms-signal-debug');
     if (debug) debug.innerHTML = `<p class="ms-portfolio">${escapeHtml(chosen.label)} · внутрішній бал ${escapeHtml(chosen.score ?? '—')}/100 (не ймовірність)</p><p class="ms-portfolio">${escapeHtml(chosen.reason_ua || '')}</p>${directionPanel(chosen)}`;
     if (updateChart) renderChartFor(chosen);
+    if(tradeNotices.length)paintTradePulses();
   }
 
   function renderMeta(data) {
@@ -993,25 +994,90 @@
   }
 
 
-  // === Sound Alerts (Web Audio API) & Slot Blinking ===
+  // === Smart trade event notifications (v17.1.6.3) ===
   let soundEnabled = false;
   let audioCtx = null;
-  let prevSlotState = {
-    oilOpenTs: null,
-    oilClosedTs: null,
-    oilAlertTs: null,
-    cmOpenTs: null,
-    cmClosedTs: null,
-    cmAlertTs: null,
-    initialized: false,
-  };
+  const EVENT_DURATION_MS = 12000;
+  const EVENT_CLASSES = ['entry','action','win','loss','neutral'].map(k=>'ms-event-pulse-'+k);
+  const baseDocumentTitle = document.title || 'Atlas';
+  let previousEventSnapshot = null;
+  let tradeNotices = [];
+  let noticeSerial = 0;
+  let noticeTimer = null;
+  let noticeSignature = '';
+
+  // Snapshot-only event detection. Never infer execution from a WS price or
+  // disappearance of a position. Use trade identity, not slot or symbol alone.
+  function eventTradeKey(a) {
+    if (!a?.symbol || !posNum(a.opened_ts)) return null;
+    return JSON.stringify([a.symbol,a.trade_id||[a.side,a.entry,a.placed_ts||null],Number(a.opened_ts)]);
+  }
+  function eventSnapshot(data) {
+    const ts=posNum(data?.updated_ts);
+    if(!ts || (data.main_status && data.main_status!=='OK') || ['FAILED_DATA','FAILED_CYCLE'].includes(data.health?.status))return null;
+    const active=new Map(), closed=new Map();
+    const slots=[data.oil_slot,data.cm_slot,data.metal_slot];
+    for(const slot of slots){
+      // An explicit list is authoritative, including an empty one.
+      const rows=Array.isArray(slot?.active_positions)?slot.active_positions:[slot?.active];
+      for(const a of rows){
+        if(!a || a.phase==='PENDING_LIMIT')continue;
+        const key=eventTradeKey(a);if(!key)continue;
+        active.set(key,{symbol:a.symbol,side:Number(a.side),tick:a.tick,opened:Number(a.opened_ts),entry:posNum(a.entry),stop:posNum(a.stop),stopTs:posNum(a.stop_effective_ts),alertTs:posNum(a.action_alert?.ts),alertCode:a.action_alert?.code,alertTitle:a.action_alert?.title_ua});
+      }
+    }
+    // Compact state publishes the authoritative primary portfolio history.
+    const history=Array.isArray(data.closed_history)?data.closed_history:slots.flatMap(x=>[...(x?.history||[]),x?.last_closed]);
+    for(const h of history){
+      const trade=eventTradeKey(h), when=posNum(h?.closed_ts);if(!trade||!when)continue;
+      const key=JSON.stringify([trade,when]);
+      closed.set(key,{trade,symbol:h.symbol,side:Number(h.side),opened:Number(h.opened_ts),when,usd:finiteNumber(h.net_usd),entry:posNum(h.entry),exit:posNum(h.exit),reason:h.reason_ua});
+    }
+    return {ts,active,closed};
+  }
+  function collectTradeEvents(previous,current){
+    if(!previous||!current||current.ts<=previous.ts)return [];
+    const result=[];
+    const label=a=>String(a.symbol).replace(/_USDT$/,'');
+    const side=a=>a.side===1?'LONG':a.side===-1?'SHORT':'';
+    const entry=(a,when)=>({symbol:a.symbol,kind:'entry',when,title:'Відкрито угоду',detail:side(a)+(a.entry?' · '+fmtPrice(a.entry,a.tick):''),short:label(a)+' · Вхід'});
+    for(const [key,a] of current.active){
+      const old=previous.active.get(key);
+      if(!old){
+        // Actual newly observed filled position (may be discovered after a delayed scan).
+        // A history record already closed for this identity is not a fresh open.
+        if(!Array.from(previous.closed.values()).some(h=>h.trade===key))result.push(entry(a,a.opened));
+        continue;
+      }
+      if(old.stop!==null && a.stop!==null && old.stop!==a.stop){
+        const price=fmtPrice(old.stop,a.tick)+' → '+fmtPrice(a.stop,a.tick);
+        result.push({symbol:a.symbol,kind:'action',when:a.stopTs||current.ts,title:'Стоп перенесено',detail:price,short:label(a)+' · SL '+fmtPrice(a.stop,a.tick)});
+      } else if(a.alertTs && a.alertTs>Number(old.alertTs||0) && a.alertTs>previous.ts && a.alertTitle && !['V171_PROFIT_LOCK_RUNNER','V1713_ADAPTIVE_RETENTION','V1715_POSITION_INTELLIGENCE'].includes(a.alertCode)){
+        // Preserve other genuine action alerts; a repeated Runner banner is not a stop move.
+        result.push({symbol:a.symbol,kind:'action',when:a.alertTs,title:a.alertTitle,detail:'',short:label(a)+' · Дія'});
+      }
+    }
+    for(const [key,h] of current.closed){
+      if(previous.closed.has(key))continue;
+      // A late-recorded close of a previously observed position is still real.
+      // Old history newly included in a larger export is not an event.
+      if(h.when<=previous.ts&&!previous.active.has(h.trade))continue;
+      if(h.opened>previous.ts&&!previous.active.has(h.trade)&&!current.active.has(h.trade))result.push(entry(h,h.opened));
+      const kind=h.usd===null||h.usd===0?'neutral':h.usd>0?'win':'loss';
+      const pnl=h.usd===null?'P&L —':fmtSigned(h.usd)+' USDT';
+      result.push({symbol:h.symbol,kind,when:h.when,title:'Угоду закрито',detail:pnl,short:label(h)+' · '+pnl});
+    }
+    return result.sort((a,b)=>a.when-b.when);
+  }
 
   function ensureAudio() {
     const AC = window.AudioContext || window.webkitAudioContext;
     if (!AC) return null;
-    if (!audioCtx) audioCtx = new AC();
-    if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
-    return audioCtx;
+    try {
+      if (!audioCtx) audioCtx = new AC();
+      if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+      return audioCtx;
+    } catch (_) { return null; }
   }
 
   function playNotes(notes) {
@@ -1041,62 +1107,87 @@
       playNotes([[783.99, 0.0, 0.16], [1046.5, 0.16, 0.34]]);
     } else if (kind === 'loss') {
       playNotes([[329.63, 0.0, 0.18], [261.63, 0.18, 0.30]]);
+    } else if (kind === 'neutral') {
+      playNotes([[523.25,0,0.20]]);
     } else if (kind === 'action') {
       playNotes([[659.25, 0.0, 0.14], [880.0, 0.14, 0.16], [987.77, 0.30, 0.24]]);
     }
   }
 
-  function triggerBlink(cardId, cls) {
-    const card = $(cardId);
-    if (!card) return;
-    card.classList.remove('ms-slot-blink-entry', 'ms-slot-blink-win', 'ms-slot-blink-loss', 'ms-slot-blink-action');
-    void card.offsetWidth;
-    card.classList.add(cls);
+  function paintEventPulse(el,notice,now){
+    if(!el)return;
+    const id=notice?String(notice.id):'';
+    if((el.dataset.eventNotice||'')===id)return;
+    el.classList.remove(...EVENT_CLASSES);
+    delete el.dataset.eventNotice;
+    el.style.removeProperty('--event-delay');
+    if(notice){
+      el.dataset.eventNotice=id;
+      // A rerender or selection change must not restart the 12-second window.
+      el.style.setProperty('--event-delay',`${-Math.max(0,now-notice.started)}ms`);
+      el.classList.add('ms-event-pulse-'+notice.kind);
+    }
   }
-
+  function paintTradePulses(now=Date.now()){
+    const bySymbol=new Map();
+    for(const n of tradeNotices)if(n.pulseUntil>now)bySymbol.set(n.symbol,n);
+    document.querySelectorAll('#ms-rows .ms-row').forEach(row=>paintEventPulse(row,bySymbol.get(row.dataset.symbol),now));
+    const card=$('ms-highlight'), n=bySymbol.get(selectedSymbol);
+    paintEventPulse(card,n,now);
+    paintEventPulse(card?.querySelector('.ms-runner-protected > div'),n?.kind==='action'?n:null,now);
+  }
+  function refreshTradeEvents(){
+    const now=Date.now();
+    tradeNotices=tradeNotices.filter(n=>n.visibleUntil>now||n.unread);
+    const visible=tradeNotices.filter(n=>n.visibleUntil>now||n.unread);
+    const region=$('ms-trade-events');
+    const signature=visible.map(n=>n.id).join(',');
+    if(region&&signature!==noticeSignature){
+      region.replaceChildren();
+      for(const n of visible){
+        const el=document.createElement('button');el.type='button';el.className='ms-trade-event ms-trade-event-'+n.kind;
+        const text=document.createElement('strong');text.textContent=n.symbol.replace(/_USDT$/,'')+' · '+n.title;
+        const detail=document.createElement('span');detail.textContent=n.detail;
+        el.append(text,detail);el.title='Перейти до активу';
+        el.addEventListener('click',()=>{selectedSymbol=n.symbol;renderAll(true);});region.appendChild(el);
+      }
+      noticeSignature=signature;region.hidden=visible.length===0;
+    }
+    paintTradePulses(now);
+    const unread=visible.filter(n=>n.unread), latest=visible[visible.length-1];
+    document.title=latest?`${unread.length>1?'('+unread.length+') ':''}${latest.short} | Atlas`:baseDocumentTitle;
+    if(noticeTimer!==null)clearTimeout(noticeTimer);
+    const deadlines=tradeNotices.flatMap(n=>[n.pulseUntil,n.visibleUntil]).filter(t=>t>now);
+    noticeTimer=deadlines.length?setTimeout(refreshTradeEvents,Math.max(1,Math.min(...deadlines)-now)):null;
+  }
+  function acknowledgeTradeEvents(){
+    if(document.hidden)return;
+    const now=Date.now();
+    for(const n of tradeNotices){if(n.unread){n.unread=false;n.visibleUntil=Math.max(n.visibleUntil,now+EVENT_DURATION_MS);}}
+    refreshTradeEvents();
+  }
   function checkSlotAlerts(data) {
-    if (!data) return;
-    const oilOpenTs = data.oil_slot?.active?.opened_ts || null;
-    const oilClosedTs = data.oil_slot?.last_closed?.closed_ts || null;
-    const oilClosedUsd = Number(data.oil_slot?.last_closed?.net_usd ?? data.oil_slot?.last_closed?.net_r ?? 0);
-    const oilAlertTs = data.oil_slot?.active?.action_alert?.ts || null;
-    const cmOpenTs = data.cm_slot?.active?.opened_ts || null;
-    const cmClosedTs = data.cm_slot?.last_closed?.closed_ts || null;
-    const cmClosedUsd = Number(data.cm_slot?.last_closed?.net_usd ?? data.cm_slot?.last_closed?.net_r ?? 0);
-    const cmAlertTs = data.cm_slot?.active?.action_alert?.ts || null;
-
-    const metalOpenTs=data.metal_slot?.active?.opened_ts||null,metalClosedTs=data.metal_slot?.last_closed?.closed_ts||null,metalAlertTs=data.metal_slot?.active?.action_alert?.ts||null;
-    const metalClosedUsd=Number(data.metal_slot?.last_closed?.net_usd??0);
-    if (prevSlotState.initialized) {
-      if(metalOpenTs&&metalOpenTs!==prevSlotState.metalOpenTs){triggerBlink('ms-slot-metal','ms-slot-blink-entry');playSound('entry');}
-      if(metalAlertTs&&metalAlertTs!==prevSlotState.metalAlertTs){triggerBlink('ms-slot-metal','ms-slot-blink-action');playSound('action');}
-      if(metalClosedTs&&metalClosedTs!==prevSlotState.metalClosedTs){triggerBlink('ms-slot-metal',metalClosedUsd>=0?'ms-slot-blink-win':'ms-slot-blink-loss');playSound(metalClosedUsd>=0?'win':'loss');}
-      if (oilOpenTs && oilOpenTs !== prevSlotState.oilOpenTs) {
-        triggerBlink('ms-slot-oil', 'ms-slot-blink-entry');
-        playSound('entry');
-      }
-      if (cmOpenTs && cmOpenTs !== prevSlotState.cmOpenTs) {
-        triggerBlink('ms-slot-cm', 'ms-slot-blink-entry');
-        playSound('entry');
-      }
-      if (oilAlertTs && oilAlertTs !== prevSlotState.oilAlertTs) {
-        triggerBlink('ms-slot-oil', 'ms-slot-blink-action');
-        playSound('action');
-      }
-      if (cmAlertTs && cmAlertTs !== prevSlotState.cmAlertTs) {
-        triggerBlink('ms-slot-cm', 'ms-slot-blink-action');
-        playSound('action');
-      }
-      if (oilClosedTs && oilClosedTs !== prevSlotState.oilClosedTs) {
-        triggerBlink('ms-slot-oil', oilClosedUsd >= 0 ? 'ms-slot-blink-win' : 'ms-slot-blink-loss');
-        playSound(oilClosedUsd >= 0 ? 'win' : 'loss');
-      }
-      if (cmClosedTs && cmClosedTs !== prevSlotState.cmClosedTs) {
-        triggerBlink('ms-slot-cm', cmClosedUsd >= 0 ? 'ms-slot-blink-win' : 'ms-slot-blink-loss');
-        playSound(cmClosedUsd >= 0 ? 'win' : 'loss');
+    const snapshot=eventSnapshot(data);
+    if(!snapshot||previousEventSnapshot&&snapshot.ts<=previousEventSnapshot.ts)return;
+    const events=collectTradeEvents(previousEventSnapshot,snapshot);
+    // Preserve the last observed open identity through incomplete snapshots.
+    // It is removed only when an actual journal closure is present.
+    if(previousEventSnapshot){
+      const closedTrades=new Set(Array.from(snapshot.closed.values(),h=>h.trade));
+      for(const [key,a] of previousEventSnapshot.active){
+        if(!snapshot.active.has(key)&&!closedTrades.has(key)&&snapshot.active.size<64)snapshot.active.set(key,a);
       }
     }
-    prevSlotState = { oilOpenTs, oilClosedTs, oilAlertTs, cmOpenTs, cmClosedTs, cmAlertTs, metalOpenTs,metalClosedTs,metalAlertTs, initialized: true };
+    previousEventSnapshot=snapshot;
+    // First snapshot establishes a baseline; no sound for historical trades.
+    if(!events.length)return;
+    const now=Date.now();
+    for(const e of events){
+      tradeNotices.push({...e,id:++noticeSerial,started:now,pulseUntil:now+EVENT_DURATION_MS,visibleUntil:now+EVENT_DURATION_MS,unread:!!document.hidden});
+      try{playSound(e.kind);}catch(_){/* audio is optional; visual notifications remain */}
+    }
+    tradeNotices=tradeNotices.slice(-12);
+    refreshTradeEvents();
   }
 
   // === Interactive Trade History Modal ===
@@ -1385,6 +1476,7 @@
     if (jump) jump.addEventListener('click', () => { const details = $('ms-research-details'); if (details) details.open = true; });
     wireBannerClick();
     wireSoundButton();
+    document.addEventListener('visibilitychange', acknowledgeTradeEvents);
     wireHistoryModal();
     if (!$('multi-scanner-section')) return;
     ['ms-deposit', 'ms-risk', 'ms-lev'].forEach((id) => {

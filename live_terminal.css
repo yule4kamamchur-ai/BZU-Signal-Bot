@@ -2084,3 +2084,27 @@ body.bzu-multi-clean {
   .bzu-multi-clean .ms-chart-canvas { height:300px; min-height:300px !important; }
   .ms-highlight-open .ms-hl-actions { justify-content:flex-start; }
 }
+
+/* v17.1.6.3 — small, transient trade event notices, independent of P&L tint. */
+.ms-trade-events { display:flex; flex-wrap:wrap; gap:7px; margin:0 0 9px; }
+.ms-trade-events[hidden] { display:none; }
+.ms-trade-event-entry,.ms-trade-event-win,.ms-event-pulse-entry,.ms-event-pulse-win { --event-color:#54d89c; }
+.ms-trade-event-action,.ms-event-pulse-action { --event-color:#ffad43; }
+.ms-trade-event-loss,.ms-event-pulse-loss { --event-color:#f08090; }
+.ms-trade-event-neutral,.ms-event-pulse-neutral { --event-color:#aabbd1; }
+.ms-trade-event { min-width:0; flex:0 1 auto; display:flex; align-items:center; gap:4px 12px; flex-wrap:wrap; padding:7px 11px; border-radius:9px; border:1px solid color-mix(in srgb,var(--event-color) 45%,#233247); background:color-mix(in srgb,var(--event-color) 9%,#131c2e); font:inherit; font-size:.78rem; text-align:left; color:#dce6f4; cursor:pointer; overflow-wrap:anywhere; }
+.ms-trade-event strong { color:var(--event-color); font-weight:650; }
+.ms-trade-event span { font-variant-numeric:tabular-nums; }
+.ms-trade-event:focus-visible { outline:2px solid var(--event-color); outline-offset:2px; }
+@keyframes msTradeEventPulse {
+  0%,100% { outline-color:color-mix(in srgb,var(--event-color) 35%,transparent); }
+  50% { outline-color:var(--event-color); }
+}
+.ms-event-pulse-entry,.ms-event-pulse-action,.ms-event-pulse-win,.ms-event-pulse-loss,.ms-event-pulse-neutral {
+  outline:2px solid var(--event-color); outline-offset:-2px;
+  animation:msTradeEventPulse 1.5s ease-in-out 8 both;
+  animation-delay:var(--event-delay,0ms);
+}
+@media(prefers-reduced-motion:reduce) {
+  .ms-event-pulse-entry,.ms-event-pulse-action,.ms-event-pulse-win,.ms-event-pulse-loss,.ms-event-pulse-neutral { animation:none; }
+}
