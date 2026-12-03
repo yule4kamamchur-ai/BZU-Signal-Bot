@@ -457,12 +457,56 @@
     if(item?.status!=='IN_TRADE'||item.phase==='PENDING_LIMIT')return '';
     return Number(item.side)===1?'long':Number(item.side)===-1?'short':'';
   }
+  // v17.1.6.1: one shared, display-only P&L for both position and signal row.
+  const finiteNumber = v => v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v)) ? Number(v) : null;
+  function activePositionFor(item, data=latestData) {
+    if (!openPositionClass(item)) return null;
+    const slots=[data?.oil_slot,data?.cm_slot,data?.metal_slot];
+    const active=slots.flatMap(slot=>[...(slot?.active_positions||[]),slot?.active]).find(a=>
+      a && a.symbol===item.symbol && a.phase!=='PENDING_LIMIT' && Number(a.side)===Number(item.side) && Number(a.entry)===Number(item.entry));
+    return active || null;
+  }
+  function positionPnl(item, data=latestData, now=Date.now()) {
+    const act=activePositionFor(item,data);
+    const base=finiteNumber(act?.pnl_usd);
+    if (base===null) return {usd:null,tone:'neutral',source:'unavailable'};
+    let usd=base, source='snapshot';
+    const mark=posNum(act.current_price), quote=posNum(livePrices[item.symbol]);
+    const ts=Number(livePriceTs[item.symbol]||0);
+    const qty=posNum(act.sizing?.position_usdt) && posNum(act.entry) ? Number(act.sizing.position_usdt)/Number(act.entry) : null;
+    const pp=act.tp1_hit && posNum(act.tp1_fill_price) ? finiteNumber(act.partial_pct) : 0;
+    const outRate=Number(act.exit_fee_rate??act.fee_rate??0)+Number(act.exit_slip_rate??act.slippage_rate??0)+Number(act.spread_cost_rate??0);
+    // Preserve server mark (including settled funding/entry costs); update only the
+    // remaining exposure at a fresh, post-snapshot ticker. Never use candidate risk.
+    if (!isSnapshotStale(data) && mark && quote && qty && pp!==null && pp>=0 && pp<=1 && Number.isFinite(outRate) && outRate>=0 && ts>=Number(data?.updated_ts||0) && now-ts>=0 && now-ts<=60000) {
+      usd=base+qty*(1-pp)*(Number(act.side)-outRate)*(quote-mark);
+      source='live';
+    }
+    const cents=Math.round(usd*100)/100;
+    return {usd:cents,tone:cents>0?'profit':cents<0?'loss':'neutral',source:isSnapshotStale(data)?'stale':source};
+  }
+  function pnlLabel(pnl) {return 'В УГОДІ · '+(pnl.usd===null?'P&L —':(pnl.source==='live'?'≈ ':'')+fmtSigned(pnl.usd)+' USDT');}
+  function pnlTitle(pnl) {return pnl.source==='live'?'Поточна модельна оцінка за WS, з витратами останнього скану':pnl.source==='stale'?'Останній доступний P&L; аналіз застарів':pnl.source==='snapshot'?'Модельний чистий P&L за останнім сканом':'Немає підтвердженої оцінки P&L';}
+  function pnlBadge(item,pnl) {return `<span class="ms-pill ms-trade-pnl ms-pnl-${pnl.tone}" data-position-pnl="${escapeHtml(item.symbol)}" title="${escapeHtml(pnlTitle(pnl))}">${escapeHtml(pnlLabel(pnl))}</span>`;}
+  function patchPositionPnl(item) {
+    if (!openPositionClass(item)) return;
+    const pnl=positionPnl(item), tones=['profit','loss','neutral'];
+    const row=document.querySelector(`[data-symbol="${item.symbol}"]`);
+    if(row){row.classList.remove(...tones.map(t=>'ms-row-'+t));row.classList.add('ms-row-'+pnl.tone);}
+    const card=$('ms-highlight');
+    if(card && item.symbol===selectedSymbol){card.classList.remove(...tones.map(t=>'ms-highlight-'+t));card.classList.add('ms-highlight-'+pnl.tone);}
+    document.querySelectorAll(`[data-position-pnl="${item.symbol}"]`).forEach(el=>{
+      el.classList.remove(...tones.map(t=>'ms-pnl-'+t));el.classList.add('ms-pnl-'+pnl.tone);
+      el.textContent=pnlLabel(pnl);el.title=pnlTitle(pnl);
+    });
+  }
   function renderHighlight(item, decision = decisionView(item, isSnapshotStale(latestData))) {
     const card = $('ms-highlight');
     if (!card) return;
-    card.classList?.remove('ms-highlight-open','ms-highlight-long','ms-highlight-short');
+    card.classList?.remove('ms-highlight-open','ms-highlight-long','ms-highlight-short','ms-highlight-profit','ms-highlight-loss','ms-highlight-neutral');
     const openClass=openPositionClass(item);
-    if(openClass)card.classList?.add('ms-highlight-open','ms-highlight-'+openClass);
+    const pnl=openClass?positionPnl(item):null;
+    if(openClass)card.classList?.add('ms-highlight-open','ms-highlight-'+pnl.tone);
     if (!item) {
       card.innerHTML = '<div class="ms-empty">Очікуємо перший цикл Atlas…</div>';
       return;
@@ -501,13 +545,13 @@
           <h3 class="ms-hl-sym">${escapeHtml(item.label)} <span class="ms-hl-price" id="ms-hl-live-price">${fmtPrice(price, item.tick)} USDT</span></h3>
           <p class="ms-hl-sub">${escapeHtml(item.cluster_ua || '')} · <strong class="${decision.actionable?sideCls:'ms-flat'}">${escapeHtml(decision.direction)}</strong>${setup}</p>
         </div>
-        <a class="ms-mexc-btn" href="${escapeHtml(item.mexc_url || 'https://www.mexc.com/futures/' + item.symbol)}" target="_blank" rel="noopener">MEXC ↗</a>
+        <div class="ms-hl-actions">${openClass?pnlBadge(item,pnl):''}<a class="ms-mexc-btn" href="${escapeHtml(item.mexc_url || 'https://www.mexc.com/futures/' + item.symbol)}" target="_blank" rel="noopener">MEXC ↗</a></div>
       </div>
-      <div class="ms-decision ${decision.actionable?'ms-decision-active':''}">
+      ${openClass ? (isSnapshotStale(latestData)||item.quote_valid===false?'<p class="ms-position-stale">Останній стан позиції · дані несвіжі</p>':'') : `<div class="ms-decision ${decision.actionable?'ms-decision-active':''}">
         <span class="ms-pill ${decision.cls}">${decision.label}</span>
         <strong>${escapeHtml(decision.reason)}</strong>
         ${decision.extra?`<small>${escapeHtml(decision.extra)}</small>`:''}
-      </div>
+      </div>`}
       ${decision.actionable ? hlBannerHtml : ''}
       ${decision.showLevels && !isSnapshotStale(latestData) ? runnerInfo1713(item) : ''}
       ${decision.showLevels ? `
@@ -536,7 +580,7 @@
       return;
     }
 
-    const topSym = data.top_pick ? data.top_pick.symbol : list[0].symbol;
+    const topSym = list.find(i=>openPositionClass(i))?.symbol || data.top_pick?.symbol || list[0].symbol;
     if (!selectedSymbol || !list.some((x) => x.symbol === selectedSymbol)) {
       selectedSymbol = topSym;
     }
@@ -556,7 +600,8 @@
       const chgCls = chg > 0 ? 'ms-up' : chg < 0 ? 'ms-dn' : 'ms-flat';
       const activeCls = item.symbol === selectedSymbol ? 'ms-row-selected' : '';
       const openClass=openPositionClass(item);
-      const tradeCls=openClass?'ms-row-open ms-row-'+openClass:'';
+      const pnl=openClass?positionPnl(item,data):null;
+      const tradeCls=openClass?'ms-row-open ms-row-'+pnl.tone:'';
       const decision = decisions.get(item.symbol);
       return `
         <tr class="ms-row ${activeCls} ${tradeCls}" data-symbol="${escapeHtml(item.symbol)}" tabindex="0" aria-selected="${item.symbol === selectedSymbol}">
@@ -571,7 +616,7 @@
             <small class="${chgCls}" data-live-chg="${item.symbol}">${chg >= 0 ? '+' : ''}${chg.toFixed(2)}%</small>
           </td>
           <td class="ms-direction-cell ${decision.directionSide===1?'ms-up':decision.directionSide===-1?'ms-dn':'ms-flat'}">${escapeHtml(decision.direction)}</td>
-          <td class="ms-decision-cell"><span class="ms-pill ${decision.cls}">${decision.label}</span><small>${escapeHtml(decision.reason)}</small></td>
+          <td class="ms-decision-cell">${openClass?`${pnlBadge(item,pnl)}${stale||item.quote_valid===false?'<small>Дані несвіжі</small>':''}`:`<span class="ms-pill ${decision.cls}">${decision.label}</span><small>${escapeHtml(decision.reason)}</small>`}</td>
         </tr>
       `;
     }).join('');
@@ -652,7 +697,7 @@
       if (hl) hl.textContent = `${fmtPrice(price, item.tick)} USDT`;
       tickChartPrice(sym, price);
     }
-    renderDualSlotsAndDaily(false);
+    patchPositionPnl(item);
   }
 
   function connectMexcWebSocket() {
@@ -1255,6 +1300,7 @@
     renderMeta(latestData);
     const stale = isSnapshotStale(latestData);
     if (lastDecisionStale !== stale) { lastDecisionStale = stale; renderTable(latestData, chartMode === 'levels'); }
+    else (latestData.instruments||[]).filter(i=>openPositionClass(i)).forEach(patchPositionPnl);
   }
 
   function renderAll(updateChart = false) {
