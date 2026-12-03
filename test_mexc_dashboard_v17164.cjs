@@ -13,5 +13,5 @@ assert.match(html,/Ринкові сигнали/);for(const h of ['Актив',
 const ids=[...html.matchAll(/\bid="([^"]+)"/g)].map(m=>m[1]);assert.equal(ids.length,new Set(ids).size);
 for(const id of ['ms-nav-history','ms-daily-summary','ms-chart-panel','ms-chart-tv','ms-chart','ms-trade-events','ms-sound-btn','ms-btc-pill','ms-updated','ms-rows','ms-history-modal'])assert(ids.includes(id),id);
 assert.match(source,/\$\('ms-nav-history'\)\?\.addEventListener\('click', \(\) => openHistoryModal\('ALL'\)\)/);
-assert.match(html,/17\.1\.6\.4-ui/);assert.match(css,/#ms-chart-panel \{ grid-column:1\/-1/);assert.match(css,/\.ms-highlight-profit \.atlas-pnl-panel/);assert.match(css,/\.ms-highlight-loss \.atlas-pnl-panel/);
+assert.match(html,/17\.1\.6\.[45]-ui/);assert.match(css,/#ms-chart-panel \{ grid-column:1\/-1/);assert.match(css,/\.ms-highlight-profit \.atlas-pnl-panel/);assert.match(css,/\.ms-highlight-loss \.atlas-pnl-panel/);
 console.log('v17.1.6.4: Atlas layout, actual P&L, three tones, protected amount, original table, navigation, and no duplicate IDs passed');

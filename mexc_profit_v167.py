@@ -36,6 +36,7 @@ def estimate(c,history,unfilled,now):
     """
     n=0;weight=total=0.;seen=set();schema=c['model_schema'];route=c['order_type'];arch=c['alpha_exit_policy'];side=c['side']
     for h in sorted(history,key=lambda x:x.get('closed_ts') or 0,reverse=True):
+        if h.get('close_origin')=='MANUAL' or h.get('reason')=='MANUAL_CLOSE':continue
         end=h.get('closed_ts');start=h.get('opened_ts');key=h.get('signal_event_key') or h.get('trade_id')
         if (not key or key in seen or h.get('source','PAPER')!='PAPER' or h.get('model_schema')!=schema or h.get('side')!=side or h.get('route')!=route or h.get('alpha_exit_policy')!=arch or not isinstance(end,int) or not isinstance(start,int) or not start<end<now or now-end>21*DAY):continue
         if h.get('cost_status') in ('FUNDING_HISTORY_UNAVAILABLE','FUNDING_MARK_PROXY_PARTIAL'):continue

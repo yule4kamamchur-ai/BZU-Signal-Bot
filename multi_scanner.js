@@ -507,6 +507,25 @@
     return Boolean(item?.v171_runner && a && a.level==='success' &&
       ['V171_PROFIT_LOCK_RUNNER','V1713_ADAPTIVE_RETENTION','V1715_POSITION_INTELLIGENCE'].includes(a.code));
   }
+  // GitHub Pages is public and read-only. The owner confirms the exact PAPER
+  // trade through their authenticated GitHub issue form; no access token in JS.
+  function manualCloseLink(item, data=latestData) {
+    const config=data?.manual_control;
+    if(config?.mode!=='GITHUB_ISSUE_OWNER'||data?.main_profile!=='V168_PROFIT_5_7'||data?.main_status!=='OK'||item?.phase!=='OPEN'||item.status!=='IN_TRADE')return null;
+    if(!/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(config.repo||''))return null;
+    const a=activePositionFor(item,data);
+    const id=a?.trade_id||a?.signal_id||item.signal_id, opened=Number(a?.opened_ts||item.opened_ts);
+    if(!a||a.phase!=='OPEN'||!/^((UKOIL|XPT|SOL|LINK|LTC|APT|ORDI)_USDT)$/.test(item.symbol)||!Number.isSafeInteger(opened)||!/^\d{13}$/.test(String(opened))||!id||!/^[A-Za-z0-9_:./+-]{1,220}$/.test(id))return null;
+    const title='Atlas PAPER CLOSE '+item.symbol+' '+opened;
+    return 'https://github.com/'+config.repo+'/issues/new?title='+encodeURIComponent(title)+'&body='+encodeURIComponent('trade_id='+id);
+  }
+  function manualCloseControl(item) {
+    const url=manualCloseLink(item);
+    const a=activePositionFor(item,latestData);
+    const pending=latestData?.manual_control?.results?.find(r=>r.symbol===item.symbol&&r.opened_ts===a?.opened_ts&&r.status==='PENDING_QUOTE');
+    if(url&&pending)return `<a class="atlas-manual-close atlas-manual-pending" href="https://github.com/${escapeHtml(latestData.manual_control.repo)}/issues/${Number(pending.issue)}" target="_blank" rel="noopener noreferrer">Очікуємо свіжу ціну ↗</a>`;
+    return url?`<div class="atlas-manual-actions"><a class="atlas-manual-close" href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer" title="Підтвердь закриття PAPER-позиції у GitHub. Ціна визначиться під час сканування.">Закрити вручну ↗</a><small class="atlas-manual-hint">Підтвердження в GitHub</small></div>`:'<span class="atlas-pnl-caption">PAPER · модельний P&L</span>';
+  }
   function renderHighlight(item, decision = decisionView(item, isSnapshotStale(latestData))) {
     const card = $('ms-highlight');
     if (!card) return;
@@ -555,7 +574,7 @@
         </div>
         <div class="ms-hl-actions"><a class="ms-mexc-btn" href="${escapeHtml(item.mexc_url || 'https://www.mexc.com/futures/' + item.symbol)}" target="_blank" rel="noopener">MEXC ↗</a></div>
       </div>
-      ${openClass ? `<div class="atlas-pnl-panel"><div><small>ПОТОЧНИЙ РЕЗУЛЬТАТ</small>${pnlBadge(item,pnl)}</div><span class="atlas-pnl-caption">PAPER · модельний P&L</span></div>` : ''}
+      ${openClass ? `<div class="atlas-pnl-panel"><div><small>ПОТОЧНИЙ РЕЗУЛЬТАТ</small>${pnlBadge(item,pnl)}</div>${manualCloseControl(item)}</div>` : ''}
       ${openClass ? (isSnapshotStale(latestData)||item.quote_valid===false?'<p class="ms-position-stale">Останній стан позиції · дані несвіжі</p>':'') : `<div class="ms-decision ${decision.actionable?'ms-decision-active':''}">
         <span class="ms-pill ${decision.cls}">${decision.label}</span>
         <strong>${escapeHtml(decision.reason)}</strong>
@@ -1002,6 +1021,8 @@
   const EVENT_DURATION_MS = 12000;
   const EVENT_CLASSES = ['entry','action','win','loss','neutral'].map(k=>'ms-event-pulse-'+k);
   const baseDocumentTitle = document.title || 'Atlas';
+  const baseFavicon = document.querySelector('link[rel="icon"]')?.getAttribute?.('href') || '';
+  let faviconKind = '';
   let previousEventSnapshot = null;
   let tradeNotices = [];
   let noticeSerial = 0;
@@ -1033,7 +1054,7 @@
     for(const h of history){
       const trade=eventTradeKey(h), when=posNum(h?.closed_ts);if(!trade||!when)continue;
       const key=JSON.stringify([trade,when]);
-      closed.set(key,{trade,symbol:h.symbol,side:Number(h.side),opened:Number(h.opened_ts),when,usd:finiteNumber(h.net_usd),entry:posNum(h.entry),exit:posNum(h.exit),reason:h.reason_ua});
+      closed.set(key,{trade,symbol:h.symbol,side:Number(h.side),opened:Number(h.opened_ts),when,usd:finiteNumber(h.net_usd),entry:posNum(h.entry),exit:posNum(h.exit),reason:h.reason_ua,manual:h.close_origin==='MANUAL'||h.reason==='MANUAL_CLOSE'});
     }
     return {ts,active,closed};
   }
@@ -1067,7 +1088,7 @@
       if(h.opened>previous.ts&&!previous.active.has(h.trade)&&!current.active.has(h.trade))result.push(entry(h,h.opened));
       const kind=h.usd===null||h.usd===0?'neutral':h.usd>0?'win':'loss';
       const pnl=h.usd===null?'P&L —':fmtSigned(h.usd)+' USDT';
-      result.push({symbol:h.symbol,kind,when:h.when,title:'Угоду закрито',detail:pnl,short:label(h)+' · '+pnl});
+      result.push({symbol:h.symbol,kind,when:h.when,title:h.manual?'Закрито вручну':'Угоду закрито',detail:pnl,short:label(h)+' · '+pnl});
     }
     return result.sort((a,b)=>a.when-b.when);
   }
@@ -1118,7 +1139,7 @@
 
   function paintEventPulse(el,notice,now){
     if(!el)return;
-    const id=notice?String(notice.id):'';
+    const id=notice?String(notice.id)+':'+String(notice.started):'';
     if((el.dataset.eventNotice||'')===id)return;
     el.classList.remove(...EVENT_CLASSES);
     delete el.dataset.eventNotice;
@@ -1157,7 +1178,17 @@
     }
     paintTradePulses(now);
     const unread=visible.filter(n=>n.unread), latest=visible[visible.length-1];
-    document.title=latest?`${unread.length>1?'('+unread.length+') ':''}${latest.short} | Atlas`:baseDocumentTitle;
+    const tabKind=latest?.kind||'';
+    if(tabKind!==faviconKind){
+      faviconKind=tabKind;
+      const icon=document.querySelector('link[rel="icon"]');
+      if(icon?.setAttribute&&baseFavicon){
+        const hue=({entry:'#22c55e',win:'#22c55e',action:'#ff9f0a',loss:'#ef4444',neutral:'#94a3b8'})[tabKind];
+        icon.setAttribute('href',hue?'data:image/svg+xml,'+encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="16" fill="${hue}"/><path d="M32 12L49 49H41L36 38H28L23 49H15Z" fill="white"/><circle cx="51" cy="13" r="7" fill="#fff"/></svg>`):baseFavicon);
+      }
+    }
+    const tabMark=({entry:'🟢',win:'🟢',action:'🟠',loss:'🔴',neutral:'⚪'})[tabKind]||'';
+    document.title=latest?`${tabMark} ${unread.length>1?'('+unread.length+') ':''}${latest.short} | Atlas`:baseDocumentTitle;
     if(noticeTimer!==null)clearTimeout(noticeTimer);
     const deadlines=tradeNotices.flatMap(n=>[n.pulseUntil,n.visibleUntil]).filter(t=>t>now);
     noticeTimer=deadlines.length?setTimeout(refreshTradeEvents,Math.max(1,Math.min(...deadlines)-now)):null;
@@ -1165,7 +1196,7 @@
   function acknowledgeTradeEvents(){
     if(document.hidden)return;
     const now=Date.now();
-    for(const n of tradeNotices){if(n.unread){n.unread=false;n.visibleUntil=Math.max(n.visibleUntil,now+EVENT_DURATION_MS);}}
+    for(const n of tradeNotices){if(n.unread){n.unread=false;n.started=now;n.pulseUntil=now+EVENT_DURATION_MS;n.visibleUntil=Math.max(n.visibleUntil,now+EVENT_DURATION_MS);}}
     refreshTradeEvents();
   }
   function checkSlotAlerts(data) {
@@ -1195,9 +1226,11 @@
   // === Interactive Trade History Modal ===
   let historyModalOpen = false;
   let historySlotFilter = 'ALL';
+  let historyOriginFilter = 'ALL';
   let historyPeriodFilter = 'TODAY';
 
   const REASON_UA_MAP = {
+    MANUAL_CLOSE: 'Закрито вручну',
     TAKE_PROFIT: 'Тейк-профіт (TP)',
     TP1_RUNNER_TP: 'TP1 (50%) + Runner TP',
     TP1_BE_STOP: 'TP1 (50%) + Б/У залишку',
@@ -1272,6 +1305,16 @@
       rows = rows.filter((r) => String(r.closed_kyiv || '').startsWith(todayPref));
     }
 
+    const origin=r=>(r.close_origin==='MANUAL'||r.reason==='MANUAL_CLOSE')?'MANUAL':'BOT';
+    const originStats=$('ms-origin-stats');
+    if(originStats){
+      const all=historySlotFilter==='ALL'&&historyPeriodFilter==='ALL'&&latestData?.close_origin_stats;
+      originStats.innerHTML=['MANUAL','BOT'].map(k=>{
+        const rr=rows.filter(r=>origin(r)===k), a=all?.[k]||{trades:rr.length,wins:rr.filter(r=>Number(r.net_usd)>0).length,net_usd:rr.reduce((v,r)=>v+Number(r.net_usd||0),0)};
+        return `<div class="ms-hkpi"><small>${k==='MANUAL'?'ЗАКРИТО ВРУЧНУ':'ЗАКРИТО БОТОМ'}${all?' · увесь облік':''}</small><strong>${Number(a.trades)||0} уг. · ${fmtSigned(Number(a.net_usd)||0)} USDT</strong></div>`;
+      }).join('');
+    }
+    if(historyOriginFilter!=='ALL')rows=rows.filter(r=>origin(r)===historyOriginFilter);
     const total = rows.length;
     const wins = rows.filter((r) => Number(r.net_usd || 0) > 0).length;
     const losses = rows.filter((r) => Number(r.net_usd || 0) < 0).length;
@@ -1316,7 +1359,7 @@
           <td><strong>${r.label || r.symbol}</strong> · <span class="${sideCls}">${r.side_ua || (r.side === 1 ? 'LONG ↑' : 'SHORT ↓')}</span><small>${setupTxt}${r.tp1_hit ? ` · ⚡ TP1 ${Math.round(100*Number(r.partial_pct ?? .5))}%` : ''}</small></td>
           <td class="ms-num">${fmtPrice(r.entry, tick)} → ${fmtPrice(r.exit, tick)}</td>
           <td class="ms-num ${resCls}"><strong>${fmtSigned(usd)} USDT</strong><small>${fmtSigned(nr)} R</small></td>
-          <td><span class="ms-reason-pill ${pillCls}">${reasonTxt}</span>${stopAudit}${touchAudit}${processedAudit}</td>
+          <td><span class="ms-reason-pill ${pillCls}">${escapeHtml(reasonTxt)}</span><small class="ms-close-origin">${origin(r)==='MANUAL'?'Вручну':'Бот'}</small>${stopAudit}${touchAudit}${processedAudit}</td>
         </tr>
       `;
     }).join('');
@@ -1363,6 +1406,7 @@
         renderHistoryModal();
       });
     });
+    document.querySelectorAll('[data-horigin]').forEach(btn=>{btn.addEventListener('click',()=>{historyOriginFilter=btn.getAttribute('data-horigin')||'ALL';document.querySelectorAll('[data-horigin]').forEach(b=>b.setAttribute('aria-pressed',b===btn?'true':'false'));renderHistoryModal();});});
     document.querySelectorAll('[data-hperiod]').forEach((btn) => {
       btn.addEventListener('click', () => {
         historyPeriodFilter = btn.getAttribute('data-hperiod') || 'TODAY';

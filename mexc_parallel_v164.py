@@ -60,7 +60,7 @@ def update_latency(root,state):
     return {'expected_sec':expected,'last_interval_sec':interval,'samples':n,'median_sec':rows[n//2] if n else None,
             'p95_sec':rows[max(0,math.ceil(.95*n)-1)] if n else None,'over_180_sec':sum(x>180 for x in rows),'last_scan_sec':d.get('last_scan_sec')}
 
-def update(sc,root,state,inputs,flow,allow_new=True,legacy_ledger=(),primary_profit=False):
+def update(sc,root,state,inputs,flow,allow_new=True,legacy_ledger=(),primary_profit=False,manual_requests=()):
     """root is a transactional copy owned by caller. No writes to main slots."""
     now=int(state['updated_ts']);books=root.setdefault('books',{});latency=update_latency(root,state);result={};observations={}
     # Use a fixed hypothetical $100 per account. Parent sizing defaults may be
@@ -183,7 +183,7 @@ def update(sc,root,state,inputs,flow,allow_new=True,legacy_ledger=(),primary_pro
     if primary_profit or v168_on or v168.PROFILE in books:
         try:
             book=deepcopy(books.get(v168.PROFILE,{}))
-            summary=v168.update(sc,book,state,inputs,v168.transfer_rows(books,legacy_ledger),allow_new=v168_on)
+            summary=v168.update(sc,book,state,inputs,v168.transfer_rows(books,legacy_ledger),allow_new=v168_on,**({"manual_requests":manual_requests} if primary_profit and manual_requests else {}))
             import json
             json.dumps(book,allow_nan=False);json.dumps(summary,allow_nan=False)
             books[v168.PROFILE]=book;result[v168.PROFILE]=summary

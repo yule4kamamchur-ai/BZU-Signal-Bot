@@ -61,6 +61,7 @@ FAMILY_RISK_MULT = {
 }
 
 CLOSE_REASON_UA = {
+    "MANUAL_CLOSE": "Закрито вручну",
     "TAKE_PROFIT": "Тейк-профіт (TP)",
     "TP1_RUNNER_TP": "TP1 (50%) + Runner TP",
     "TP1_BE_STOP": "TP1 (50%) + Б/У залишку",
@@ -1010,6 +1011,7 @@ def _advance_single_slot(
     admission_observer=None,
     candidate_order=None,
     advance_only=False,
+    manual_request=None,
 ) -> dict[str, Any]:
     """Advance one paper slot, then admit a new candidate within shared budget."""
     v167=bool(memory.get("_v167_slots"))
@@ -1035,6 +1037,9 @@ def _advance_single_slot(
     if isinstance(active, dict) and active.get("symbol") in by_sym:
         item=by_sym[active["symbol"]]
         result=advance(active,item,now_ms,round_price=round_price,legacy_cursor=memory.get("last_run_ts",0))
+        if result is None and manual_request is not None:
+            from mexc_manual_v17165 import manual_result
+            result=manual_result(active,item,now_ms,manual_request)
         if active.get("opened_ts") is not None and not active.get("opened_kyiv"):
             active["opened_kyiv"]=datetime.fromtimestamp(active["opened_ts"]/1000,tz=timezone.utc).astimezone(KYIV_TZ).strftime("%d.%m %H:%M")
         if result:
@@ -1061,9 +1066,9 @@ def _advance_single_slot(
                 execution_audit={}
                 if active.get("alpha_limit_strict"):
                     execution_audit={"initial_stop":active.get("initial_stop"),**({"tp":active["tp"],"risk":risk,**{k:active[k] for k in ("v168_tp_band","v168_barrier_count","v168_barrier_class","v1684_policy","v1684_predicted_tp","v1684_raw_tp","setup_timeframe","v1685_features","v1686_zone","v1686_target_zone","v1688_projection","target_kind","v167_expected","v171_runner","v171_asset_class","v171_entry","v171_locked","v1713_policy","v1713_migrated","v1713_runner_state") if k in active}} if active.get("alpha_profile")=="V168_PROFIT_5_7" else {}),**{k:(active.get("sizing") or {}).get(k) for k in ("position_usdt","contracts","contract_size","contract_step","portfolio_reserved_risk_usd")}}
-                history.append({**execution_audit,**{k:active[k] for k in ("alpha_profile","alpha_exit_policy","alpha_limit_strict",*( ("v167_route","v167_expected","placed_ts") if v167 else () )) if k in active},"symbol":active["symbol"],"label":active["label"],"cluster_ua":active["cluster_ua"],
+                history.append({"close_origin":result.get("close_origin","BOT"),**{k:result[k] for k in ("manual_request_id","manual_requested_ts","manual_actor") if k in result},**execution_audit,**{k:active[k] for k in ("alpha_profile","alpha_exit_policy","alpha_limit_strict",*( ("v167_route","v167_expected","placed_ts") if v167 else () )) if k in active},"symbol":active["symbol"],"label":active["label"],"cluster_ua":active["cluster_ua"],
                     "side":side,"side_ua":active["side_ua"],"setup":active["setup"],"setup_ua":active.get("setup_ua"),"family":active.get("family"),"regime":active.get("regime"),
-                    "trade_id":active.get("trade_id"),"signal_event_key":active.get("signal_event_key"),"route":active.get("order_type"),"geometry_policy":active.get("geometry_policy"),"model_schema":active.get("model_schema"),
+                    "trade_id":active.get("trade_id") or active.get("signal_id"),"signal_event_key":active.get("signal_event_key"),"route":active.get("order_type"),"geometry_policy":active.get("geometry_policy"),"model_schema":active.get("model_schema"),
                     "trigger_tf":active.get("trigger_tf"),"trigger_offset":active.get("trigger_offset"),"signal_known_ts":active.get("signal_known_ts"),
                     "opened_ts":active.get("opened_ts"),"opened_kyiv":active.get("opened_kyiv"),"entry":entry,"exit":exit_price,
                     "tp1_hit":bool(active.get("tp1_hit")),"tp1_fill_price":active.get("tp1_fill_price"),
@@ -1383,6 +1388,7 @@ def format_telegram_closed(h: dict[str, Any]) -> str:
         f"Вхід → Вихід: <code>{entry_s}</code> → <code>{exit_s}</code>",
         f"Результат: <b>{net_usd:+.2f} USDT ({net_r:+.2f} R)</b>",
         f"Причина: {reason_ua}",
+        "Хто закрив: " + ("Вручну" if h.get("close_origin")=="MANUAL" or h.get("reason")=="MANUAL_CLOSE" else "Бот"),
         f"🔗 <a href=\"{mexc_url}\">Відкрити {sym} на MEXC</a>",
     ]
     return "\n".join(lines)
@@ -1745,7 +1751,7 @@ def maybe_notify(state: dict[str, Any], memory_path: Path, *, cooldown_sec: int 
 
 
 @archival_cycle
-def run_cycle(output: Path, memory_path: Path, notify=False, *, fetcher=_http_json):
+def run_cycle(output: Path, memory_path: Path, notify=False, *, fetcher=_http_json, manual_requests=()):
     output.parent.mkdir(parents=True,exist_ok=True); memory_path.parent.mkdir(parents=True,exist_ok=True)
     with open(str(memory_path)+".lock","a") as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
@@ -1767,7 +1773,7 @@ def run_cycle(output: Path, memory_path: Path, notify=False, *, fetcher=_http_js
         paper_started=time.monotonic()
         try:
             book=deepcopy(mem.get(parallel_key,{}))
-            result=parallel_update(sys.modules[__name__],book,state,inputs,micro,allow_new=parallel_enabled(),primary_profit=True,legacy_ledger=mem.get("opportunity_ledger",{}).get("resolved",[]))
+            result=parallel_update(sys.modules[__name__],book,state,inputs,micro,allow_new=parallel_enabled(),primary_profit=True,legacy_ledger=mem.get("opportunity_ledger",{}).get("resolved",[]),**({"manual_requests":manual_requests} if manual_requests else {}))
             json.dumps(book,allow_nan=False);json.dumps(result,allow_nan=False)
             mem[parallel_key]=book;state['parallel_v164']=result
         except Exception as exc:
@@ -1879,6 +1885,11 @@ def run_cycle(output: Path, memory_path: Path, notify=False, *, fetcher=_http_js
                 logging.exception("Independent portfolio research failed: %s",profile)
                 state["portfolio_research"][profile]={"mode":"ERROR","error":type(exc).__name__}
         publish(sys.modules[__name__],state,mem)
+        from mexc_manual_v17165 import control_config
+        state['manual_control']=control_config()
+        if state.get('main_status')=='OK':
+            state['manual_control']['results']=state['main_summary'].get('manual_results',[])
+            state['close_origin_stats']=state['main_summary'].get('close_origin_stats',{})
         # Execution bars are internal. Keep the public snapshot small and do not duplicate long catch-up history.
         for r in state["instruments"]:
             r["chart_candles_1m"]=(r.pop("candles_1m",None) or [])[-100:]
@@ -1923,8 +1934,10 @@ def main() -> int:
     parser.add_argument("--output",type=Path,default=Path("multi_scanner_state.json"))
     parser.add_argument("--memory",type=Path,default=Path("multi_scanner_memory.json"))
     parser.add_argument("--notify",action="store_true")
+    parser.add_argument("--manual-requests",type=Path,default=None)
     args=parser.parse_args()
-    run_cycle(args.output,args.memory,args.notify)
+    requests=json.loads(args.manual_requests.read_text()) if args.manual_requests else []
+    run_cycle(args.output,args.memory,args.notify,manual_requests=requests)
     return 0
 
 

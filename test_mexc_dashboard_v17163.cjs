@@ -29,5 +29,5 @@ assert.equal(diff(start,mk(220,[{...p,stop:103}],[],{health:{status:'FAILED_CYCL
 const other={...q,closed_ts:219,net_usd:-1};events=diff(start,mk(220,[],[closed,other]));assert.equal(events.length,3);assert.deepEqual(events.map(e=>e.kind),['entry','win','loss']);
 assert.equal(diff(start,mk(220,[],[],{cm_slot:{active:p,active_positions:[]}})).length,0);
 assert.equal(diff(start,mk(220,[{...p,trade_id:'replacement',opened_ts:219}]))[0].kind,'entry');
-const html=fs.readFileSync('index.html','utf8'),css=fs.readFileSync('live_terminal.css','utf8');assert.match(html,/id="ms-trade-events"[^>]+hidden/);assert.match(html,/17\.1\.6\.[34]-ui/);assert.match(css,/msTradeEventPulse 1\.5s ease-in-out 8/);assert.match(css,/prefers-reduced-motion:reduce/);
+const html=fs.readFileSync('index.html','utf8'),css=fs.readFileSync('live_terminal.css','utf8');assert.match(html,/id="ms-trade-events"[^>]+hidden/);assert.match(html,/17\.1\.6\.[345]-ui/);assert.match(css,/msTradeEventPulse 1\.5s ease-in-out 8/);assert.match(css,/prefers-reduced-motion:reduce/);
 console.log('v17.1.6.3: snapshot identity, multi-position, stop changes, pending, confirmed history close, no replay, failed snapshots and neutral P&L passed');
