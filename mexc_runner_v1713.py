@@ -99,13 +99,13 @@ class Context:
             if lo>0:return dict(low=lo,high=hi,kind='ATR_SCENARIO',step=300000,known_ts=ts,projected=True)
         return None
 
-def protect(a,stop,peak,price,ts,tick,trends,ctx,quality):
+def protect(a,stop,peak,price,ts,tick,trends,ctx,quality,review=None):
     if not a.get('v1713_policy'):
         a.update(v1713_policy=POLICY,v1713_migrated=True)
     # Funding accrued only through the decision timestamp; missing data never becomes settled.
     if 'funding_events' in ctx.item:funding_accrual(a,ctx.item,ts)
     s=int(a['side']);e=float(a['entry']);d=float(a['risk']);cur_r=s*(price-e)/d
-    old=stop;stop=legacy_protect(a,stop,peak,price,ts,tick,trends)
+    old=stop;stop=legacy_protect(a,stop,peak,price,ts,tick,trends,min_gap=max(2*tick,.35*atr(ctx.closed(300000,ts))) if review is not None else 0.)
     peak_price=e+s*max(0.,peak)*d
     r=a.setdefault('v1713_runner_state',{})
     hit=r.get('initial_target_reached',False) or s*(peak_price-float(a['tp']))>=-tick*1e-6
@@ -118,6 +118,7 @@ def protect(a,stop,peak,price,ts,tick,trends,ctx,quality):
     maximum=max(0.,net_per_unit(a,peak_price))
     if hit and maximum>0:
         retention=.70 if state in ('WEAKENING','REVERSAL_RISK','EXHAUSTED') else .60 if state in ('STRONG','CONTINUATION') else .50
+        if review and review.get('reason') in ('NORMAL_PULLBACK','ZONE_REACTION'):retention=.60
         goal=retention*maximum
         # Solve the modeled net floor; round toward the favorable side, then
         # cap behind the current observed close. Never back-fill a crossed stop.
@@ -127,7 +128,10 @@ def protect(a,stop,peak,price,ts,tick,trends,ctx,quality):
         valid=directional_round(price-s*tick,tick,-s)
         proposed=min(desired,valid) if s==1 else max(desired,valid)
         shortfall=s*(desired-proposed)>tick*.5
-        if proposed>0 and net_per_unit(a,proposed)>0 and s*(proposed-stop)>tick*.5:stop=proposed
+        room=max(2*tick,.35*atr(ctx.closed(300000,ts))) if review is not None else tick
+        if review is not None and (shortfall or s*(price-proposed)<room):
+            shortfall=True  # do not chase a retraced price by moving SL one tick away
+        elif proposed>0 and net_per_unit(a,proposed)>0 and s*(proposed-stop)>tick*.5:stop=proposed
         # Confirmed M5 swing, buffer by 0.15 ATR, only tighter and profitable.
         xs=ctx.closed(300000,ts);atr5=atr(xs)
         for i in range(len(xs)-3,max(1,len(xs)-12),-1):
@@ -135,7 +139,7 @@ def protect(a,stop,peak,price,ts,tick,trends,ctx,quality):
             b=xs[i];level=b.low if s==1 else b.high
             if all(s*((v.low if s==1 else v.high)-level)>0 for j,v in enumerate(xs[i-2:i+3]) if j!=2):
                 candidate=directional_round(level-s*max(tick,.15*atr5),tick,-s)
-                if candidate>0 and s*(price-candidate)>=tick and s*(candidate-stop)>tick*.5 and net_per_unit(a,candidate)>0:stop=candidate
+                if candidate>0 and s*(price-candidate)>=room and s*(candidate-stop)>tick*.5 and net_per_unit(a,candidate)>0 and not (review and review.get('reason') in ('NORMAL_PULLBACK','ZONE_REACTION')):stop=candidate
                 break
     if s*(stop-old)>tick*.5:
         a.update(v171_locked=True,be_armed=True,stop_effective_ts=ts,trail_reason=POLICY)

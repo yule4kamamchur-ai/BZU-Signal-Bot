@@ -254,8 +254,22 @@
   // V1713 dashboard: no synthetic future candle, targets are zones not orders.
   const runnerStates1713={DATA_INSUFFICIENT:'Недостатньо свіжих M5',STRONG:'Сильний імпульс',CONTINUATION:'Продовження тренду',WEAKENING:'Ослаблення імпульсу',REVERSAL_RISK:'Ознаки розвороту',EXHAUSTED:'Завершення імпульсу підтверджено'};
   const runnerRelease1713={RELEASED:'Ризиковий бюджет звільнено',STOP_NOT_NET_PROTECTED:'Стоп ще не покриває витрати',STALE_QUOTE_OR_BARS:'Очікуємо актуальну ціну / свічки',FUNDING_UNCERTAIN:'Funding не підтверджено',EXECUTION_QUALITY:'Якість виконання не підтверджено',STOP_NOT_EFFECTIVE:'Стоп ще не діє'};
+  // Position decision: explain the action without repeating Entry/SL/TP or a control price.
+  const positionAction1715={HOLD:'УТРИМУЄМО',REVIEW:'СПОСТЕРІГАЄМО',PROTECT:'ЗАХИЩАЄМО ПРИБУТОК',EXIT:'ЗАКРИВАЄМО'};
+  const positionReason1715={STRUCTURE_INTACT:'Структура не дає підтвердженої причини для виходу.',OBSERVATION_WINDOW:'Після входу ще немає достатньо закритих свічок для підтвердження розвороту.',NORMAL_PULLBACK:'Звичайний відкат: основна структура не зламана.',ZONE_REACTION:'Є підтверджена реакція від структурної зони в напрямку позиції.',CONSOLIDATION:'Консолідація без підтвердженого розвороту.',MOMENTUM_WEAK:'Рух ослаб, але злам структури не підтверджено.',TIME_WITHOUT_PROGRESS:'Рух довго не оновлює сприятливі екстремуми. Сам час не є причиною виходу.',STRUCTURE_AT_RISK:'Є ознаки протилежного руху, але для виходу ще недостатньо підтверджень.',EARLY_STRUCTURAL_LOCK:'Знайдено структурний рівень для раннього захисту прибутку.',THESIS_INVALIDATED:'Підтверджено втрату торгової ідеї.',DATA_INSUFFICIENT:'Недостатньо актуальних закритих свічок або котирувань для нового рішення.',EXIT_AWAITING_QUOTE:'Для виконання виходу потрібна нова актуальна котирувальна ціна.',EV_RESEARCH_HOLD:'Дослідницька модель оцінює потенціал утримання.'};
+  const positionNext1715={HOLD_STRUCTURE:'Утримуємо, поки зберігається структура. Підтверджений злам — причина виходу.',WAIT_CONFIRMATION:'Якщо рух відновиться — утримуємо. Якщо M5/M15 підтвердять втрату структури — закриємо; для крипти також враховуємо H1.',PROTECT_AND_HOLD:'Позиція залишається відкритою; захищений стоп не послаблюємо.',EXIT_CONFIRMED:'Вихід за актуальною котирувальною ціною.',WAIT_DATA:'Зберігаємо чинний стоп; новий вихід лише за підтвердженими даними.',WAIT_FRESH_QUOTE:'Перевіримо умову виходу знову за свіжими даними.'};
+  function positionDecision1715(item,r){
+    const d=item.v1715_decision;
+    if(!d)return '';
+    const cls=d.state==='HOLD'||d.state==='PROTECT'?'ms-up':d.state==='EXIT'?'ms-dn':'ms-flat';
+    const potential=d.reason==='DATA_INSUFFICIENT'?'Оцінка потенціалу потребує свіжих даних.':d.potential_status==='RISK_DOMINATES_GEOMETRY'?'Потенціал до орієнтира менший за відстань до чинного стопа; це не самостійна причина виходу.':d.remaining_target!=null?'Ціль ще попереду; її досягнення не підтверджене прогнозом.':'Наступний структурний орієнтир не підтверджено.';
+    const ev=d.analogue||{};
+    const evidence=d.reason!=='DATA_INSUFFICIENT'&&ev.status==='DESCRIPTIVE_UNVALIDATED'?`Історичні аналоги: ${Number(ev.n)} · оцінка дослідницька, не гарантія.`:'Історичних аналогів недостатньо для надійної оцінки продовження.';
+    const deadline=d.deadline_ts?` · граничний час ${kyivChartTime(Number(d.deadline_ts),true)}`:'';
+    return `<div class="ms-position-decision"><small>РІШЕННЯ БОТА</small><strong class="${cls}">${escapeHtml(positionAction1715[d.state]||'СПОСТЕРІГАЄМО')}</strong><p>${escapeHtml(positionReason1715[d.reason]||'Перевіряємо структуру.')}</p><small>ЩО БУДЕ ДАЛІ</small><p>${escapeHtml(positionNext1715[d.next_action]||'Очікуємо свіжі дані.')}</p><small>${escapeHtml(potential)} ${escapeHtml(evidence)}</small><small>${escapeHtml('Стан на '+kyivChartTime(Number(d.asof_ts),true)+deadline)}</small></div>`;
+  }
   function runnerInfo1713(item) {
-    const r=item.v1713_runner_state;if(!item.v171_runner||!r||item.phase==='PENDING_LIMIT')return '';
+    const r=item.v1713_runner_state;if(!item.v171_runner||item.phase==='PENDING_LIMIT')return '';if(!r)return item.v1715_decision?positionDecision1715(item,{}):'';
     const z=r.next_target;
     const range=z?`${fmtPrice(z.low,item.tick)}${z.high!==z.low?' – '+fmtPrice(z.high,item.tick):''}`:'';
     const weak=['WEAKENING','REVERSAL_RISK','EXHAUSTED'].includes(r.impulse);
@@ -264,6 +278,7 @@
     const usd=x=>x==null?'—':Number(x).toFixed(2)+' USDT';
     const cls=weak?'ms-dn':r.impulse==='DATA_INSUFFICIENT'?'ms-flat':'ms-up';
     const protection=r.retention_shortfall?'Ціна вже відкотилася; повний захист недоступний':r.retention_target_pct?'Ціль захисту '+r.retention_target_pct+'%':'Початковий захист';
+    if(item.v1715_decision)return `${positionDecision1715(item,r)}<div class="ms-sizing-bar ms-runner-grid"><div><small>МАКС. ДОСЯГНУТИЙ ПРИБУТОК</small><strong>${usd(r.peak_net_usd)}</strong><small>Модельний, після резерву витрат</small></div><div><small>ЗАХИЩЕНО ЗА SL</small><strong>${usd(r.protected_net_usd)} · ${Number(r.retention_actual_pct||0).toFixed(0)}%</strong><small>${escapeHtml(protection)}</small></div></div><p class="ms-portfolio">${escapeHtml(runnerRelease1713[item.v1713_release_status]||'Ризиковий бюджет: перевірка')}</p>`;
     return `<div class="ms-sizing-bar ms-runner-grid"><div><small>ІМПУЛЬС</small><strong class="${cls}">${escapeHtml(runnerStates1713[r.impulse]||'—')}</strong>${r.exit_pending?'<small>Очікуємо свіжу ціну для виходу</small>':''}</div><div><small>НАСТУПНА ЦІЛЬ</small><strong>${escapeHtml(target)}</strong><small>${escapeHtml(targetNote)}</small>${r.initial_target_reached?'<small>Перший орієнтир досягнуто ✓</small>':''}</div><div><small>МАКС. ДОСЯГНУТИЙ ПРИБУТОК</small><strong>${usd(r.peak_net_usd)}</strong><small>Модельний, після резерву витрат</small></div><div><small>ЗАХИЩЕНО ЗА SL</small><strong>${usd(r.protected_net_usd)} · ${Number(r.retention_actual_pct||0).toFixed(0)}%</strong><small>${escapeHtml(protection)}</small></div></div><p class="ms-portfolio">${escapeHtml(runnerRelease1713[item.v1713_release_status]||'Ризиковий бюджет: перевірка')} · стан на ${escapeHtml(kyivChartTime(Number(r.decision_ts||r.asof_ts),true))}</p>`;
   }
   function renderLevelsChart(item) {
@@ -386,10 +401,10 @@
         add(opened,isLong?'belowBar':'aboveBar','#f97316',isLong?'arrowUp':'arrowDown','');
         if(item.v171_runner&&Number(item.stop_effective_ts)>opened)add(item.stop_effective_ts,isLong?'belowBar':'aboveBar','#f59e0b','circle','SL активовано');
         if(runnerState?.initial_target_known_ts)add(runnerState.initial_target_known_ts-1,isLong?'aboveBar':'belowBar','#22c55e','circle','Орієнтир ✓');
-        if(runnerState?.impulse==='EXHAUSTED')add((runnerState.impulse_signal_ts||runnerState.asof_ts)-1,isLong?'aboveBar':'belowBar','#ef4444','circle','Імпульс завершено');
+        if(!item.v1715_decision&&runnerState?.impulse==='EXHAUSTED')add((runnerState.impulse_signal_ts||runnerState.asof_ts)-1,isLong?'aboveBar':'belowBar','#ef4444','circle','Імпульс завершено');
       }
       const closed=(latestData?.closed_history||[]).filter(h=>h.symbol===item.symbol&&h.v1713_policy).sort((a,b)=>b.closed_ts-a.closed_ts).slice(0,3);
-      for(const h of closed){add(h.v1714_exit_evidence?.bar_start_ts??h.closed_ts,Number(h.side)===1?'aboveBar':'belowBar',Number(h.net_usd)>=0?'#22c55e':'#ef4444','square',`${h.reason==='V1713_IMPULSE_EXHAUSTED'?'Завершення імпульсу':'Вихід'} ${fmtPrice(h.exit,item.tick)} · ${Number(h.net_usd).toFixed(2)}$`);}
+      for(const h of closed){add(h.v1714_exit_evidence?.bar_start_ts??h.closed_ts,Number(h.side)===1?'aboveBar':'belowBar',Number(h.net_usd)>=0?'#22c55e':'#ef4444','square',`${h.reason==='V1715_THESIS_INVALIDATED'?'Втрата торгової ідеї':h.reason==='V1713_IMPULSE_EXHAUSTED'?'Завершення імпульсу':'Вихід'} ${fmtPrice(h.exit,item.tick)} · ${Number(h.net_usd).toFixed(2)}$`);}
       if(markers.length)window.LightweightCharts.createSeriesMarkers(candleSeries,markers.sort((a,b)=>a.time-b.time));
     }
     const wsTs = Number(livePriceTs[item.symbol] || 0);

@@ -16,6 +16,7 @@ import mexc_confluence_v170 as confluence
 import mexc_early_v1687 as early
 import mexc_decision_v1688 as decision
 import mexc_asset_dna_v171 as dna
+import mexc_position_v1715 as position
 from mexc_direction import closed_prefix
 from mexc_equity_v165 import equity
 from mexc_geometry import POLICY, directional_round
@@ -390,6 +391,8 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True):
             for k in ('funding_events','funding_data_status','funding_history_incomplete'):base.pop(k,None)
             base.update(fund)
         data[sym]=(base,raw.get('_alpha_candidates',[]),*[closed_prefix(prev.bars(sc,row.get('_potential_series',{}).get(tf,row.get(k,[]))),step,now) for k,step,tf in (('candles_1m',60000,'Min1'),('candles_5m',300000,'Min5'),('candles_15m',900000,'Min15'),('_trend_h1',3600000,'Min60'),('_trend_h4',14400000,'Hour4'))])
+    for a in positions(book):position.register(book,a,now)
+    position.compare_advance(sc,book,data,now)
     for sym,(base,*_) in data.items():
         k=slot(sym)
         a=book.get(k+'_active')
@@ -399,8 +402,10 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True):
                 book.setdefault(k+'_unfilled',[]).append({**{f:a.get(f) for f in ('symbol','signal_id','signal_event_key','placed_ts','entry','stop','tp','sizing','model_schema','v167_route','order_type')},'ts':now,'reason':'LIMIT_V168_POLICY_CHANGE','quality':'ADMIN_CANCEL'})
                 book[k+'_active']=None
         if book.get(k+'_active'):
+            position.register(book,book[k+'_active'],now)
             sc._advance_single_slot(k,sc._slot_group(base['cluster']),{'instruments':[deepcopy(base)]},book,now_ms=now,advance_only=True)
             a=book.get(k+'_active')
+            if a:position.register(book,a,now)
             if a and base.get('quote_valid') and 0<=now-base.get('quote_ts',0)<=60000 and 0<=now-int(a.get('processed_until_ts',0))<=120000 and (not a.get('v1713_policy') or base.get('quote_ts',0)>=int(a.get('stop_effective_ts') or 0)):a['v168_checked_ts']=now
     probe_advance(sc,book,data,now)
     # Rebuild the dedup index from recent real attempts before administrative pruning.
@@ -565,6 +570,7 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True):
     for pick in sorted(pool,key=lambda c:(tuple(-v for v in decision.rank(c)),c.get('v1684_barrier_strength',0),c.get('v168_barrier_count',0),c['rr'],c['symbol'])):
         k=slot(pick['symbol']);sc._advance_single_slot(k,sc._slot_group(pick['cluster']),{'instruments':[pick]},book,now_ms=now,budget=cap)
         if book.get(k+'_active'):
+            position.register(book,book[k+'_active'],now)
             selected=pick;book['admissions']=book.get('admissions',0)+1;diag[pick['symbol']]['entry_routes'][pick['v167_route']]='SELECTED';break
     # Fair bounded probe allocation: one per policy per symbol and no duplicate episode.
     for c in quota.fair_candidates(watch_pool,RESEARCH_ROUTES):
@@ -581,7 +587,8 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True):
     hist=rows(book,'_history');vals=[h['net_usd'] for h in hist];arc=book.get('archived',{});net=sum(vals)+arc.get('net',0);n=len(vals)+arc.get('trades',0);wins=sum(v>0 for v in vals)+arc.get('wins',0);gp=sum(v for v in vals if v>0)+arc.get('gross_profit',0);gl=-sum(v for v in vals if v<0)+arc.get('gross_loss',0)
     active=positions(book);eq=100+net+sum(a.get('pnl_usd',0) for a in active);book['peak']=max(book.get('peak',100),eq);book['mdd']=max(book.get('mdd',0),book['peak']-eq);used,nom,margin=reservations(book,now);cap=budget(book);cut=now-7*DAY;covered=book.get('archived_last_closed_ts',0)<cut
     for a in active:diag.setdefault(a['symbol'],{}).update(disposition='PENDING_LIMIT' if a['phase']=='PENDING_LIMIT' else 'IN_TRADE',route=a.get('v167_route'),expected=a.get('v167_expected'))
-    summary=dict(mode='PAPER_SEPARATE_ACCOUNT',started_ts=book['started_ts'],asof_ts=now,cycles=book['cycles'],initial_deposit=100.,equity_usdt=eq,realised_usdt=net,trades=n,wins=wins,wr_pct=100*wins/n if n else None,pf=gp/gl if gl else None,scan_mdd_usdt=book['mdd'],reserved_usdt=used,risk_budget_usdt=MAX_RISK,risk_policy='V168_SINGLE_RISK',reserved_notional_usdt=nom,margin_used_usdt=margin,notional_cap_usdt=cap['notional_usd'],over_cap=used>MAX_RISK+1e-6 or margin>cap['deposit_usdt']+1e-6,open_count=len(active),open_positions=[{**{k:a.get(k) for k in ('symbol','side','entry','stop','tp','phase','pnl_usd','v167_route','v167_expected','v168_tp_band','v168_barrier_count','v171_runner','v171_asset_class','v171_entry','v171_locked','v1713_runner_state','v1713_release_status','v1713_policy')},'planned_loss_usd':exposure(a,now)[0],'net_tp_usd':a['sizing']['v168_net_tp_usd']} for a in active],recent_closed=sorted(hist,key=lambda h:h['closed_ts'],reverse=True)[:3],weekly_closed_usdt=sum(h['net_usd'] for h in hist if h['closed_ts']>=cut) if covered else None,weekly_full=covered and book['started_ts']<=cut,v168=diag,shadow_open=len(book.get('v168_probes',{})),shadow_closed=len(book.get('v168_probe_history',[])),allow_new=allow_new,admissions=book.get('admissions',0),extra_spread_bps=4)
+    summary=dict(mode='PAPER_SEPARATE_ACCOUNT',started_ts=book['started_ts'],asof_ts=now,cycles=book['cycles'],initial_deposit=100.,equity_usdt=eq,realised_usdt=net,trades=n,wins=wins,wr_pct=100*wins/n if n else None,pf=gp/gl if gl else None,scan_mdd_usdt=book['mdd'],reserved_usdt=used,risk_budget_usdt=MAX_RISK,risk_policy='V168_SINGLE_RISK',reserved_notional_usdt=nom,margin_used_usdt=margin,notional_cap_usdt=cap['notional_usd'],over_cap=used>MAX_RISK+1e-6 or margin>cap['deposit_usdt']+1e-6,open_count=len(active),open_positions=[{**{k:a.get(k) for k in ('symbol','side','entry','stop','tp','phase','pnl_usd','v167_route','v167_expected','v168_tp_band','v168_barrier_count','v171_runner','v171_asset_class','v171_entry','v171_locked','v1713_runner_state','v1713_release_status','v1713_policy','v1715_decision','v1715_policy')},'planned_loss_usd':exposure(a,now)[0],'net_tp_usd':a['sizing']['v168_net_tp_usd']} for a in active],recent_closed=sorted(hist,key=lambda h:h['closed_ts'],reverse=True)[:3],weekly_closed_usdt=sum(h['net_usd'] for h in hist if h['closed_ts']>=cut) if covered else None,weekly_full=covered and book['started_ts']<=cut,v168=diag,shadow_open=len(book.get('v168_probes',{})),shadow_closed=len(book.get('v168_probe_history',[])),allow_new=allow_new,admissions=book.get('admissions',0),extra_spread_bps=4)
+    if position.enabled():summary['position_exit_comparison']=position.compare_summary(book)
     summary['potential_calibration']=potential.calibration(hist+book.get('v168_probe_history',[]),now)
     summary['potential_policy']='V1711_ASSET_DNA_PAPER' if dna.enabled() else 'V170_UNIFIED_CONFLUENCE_PAPER' if confluence.enabled() else 'V1688_CONDITIONED_STRUCTURE_PAPER'
     summary['structural_pilot_enabled']=decision.enabled()

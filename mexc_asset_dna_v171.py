@@ -35,7 +35,7 @@ def evidence(c,history,now):
         if not h.get('symbol') or asset_class(h.get('symbol'))!=cls or h.get('side')!=side or h.get('v167_route')!=route:continue
         end=h.get('closed_ts');start=h.get('placed_ts') or h.get('opened_ts');v=h.get('net_r');key=h.get('signal_event_key') or h.get('trade_id')
         if not key or not isinstance(end,int) or not isinstance(start,int) or not start<end<now or now-end>21*86400000 or h.get('quality') not in ('OBSERVED_M1','AMBIGUOUS_LIMIT_FILL') or h.get('cost_status')!='FUNDING_SETTLED_RATE_MARK_PROXY' or not isinstance(v,(int,float)) or not math.isfinite(v):continue
-        new_policy=h.get('alpha_exit_policy')==POLICY and str(h.get('model_schema') or '').startswith(SCHEMA_PREFIX) and h.get('v1713_policy')==c.get('v1713_policy') and not h.get('v1713_migrated')
+        new_policy=h.get('alpha_exit_policy')==POLICY and str(h.get('model_schema') or '').startswith(SCHEMA_PREFIX) and h.get('v1713_policy')==c.get('v1713_policy') and not h.get('v1713_migrated') and h.get('v1715_policy')==c.get('v1715_policy') and not h.get('v1715_migrated')
         destinations=[]
         if new_policy:
             if h.get('symbol')==c['symbol'] and h.get('route')==c['order_type']:
@@ -96,7 +96,9 @@ def displaced(c,series,zones,now):
 
 def tag(c):
     out={**c,'v171_asset_class':asset_class(c['symbol']),'alpha_exit_policy':POLICY,'v171_runner':True,'model_schema':schema(c,c['v168_tp_band'])}
-    if os.getenv('BZU_V1713_RETENTION','false').lower() in ('true','1','yes'):out['v1713_policy']='V1713_ADAPTIVE_RETENTION'
+    if os.getenv('BZU_V1713_RETENTION','false').lower() in ('true','1','yes'):
+        out['v1713_policy']='V1713_ADAPTIVE_RETENTION'
+        if os.getenv('BZU_V1715_POSITION_INTELLIGENCE','false').lower() in ('true','1','yes'):out['v1715_policy']='V1715_POSITION_INTELLIGENCE'
     return out
 
 def admission(c,z,history,now,htf=None,local=None):
@@ -145,7 +147,7 @@ def trend_series(item,now):
         except (KeyError,TypeError,ValueError,OverflowError):result[step]=[]
     return result
 
-def protect(active,stop,peak,price,ts,tick,trends):
+def protect(active,stop,peak,price,ts,tick,trends,min_gap=0.):
     """After closed M1 only: +1.5 gross price-R -> lock +0.4 price-R NET
     under modeled costs, then monotone SuperTrend. Never retroactive fills.
     """
@@ -158,7 +160,7 @@ def protect(active,stop,peak,price,ts,tick,trends):
         cost=cost_r(active,lock,partial=False)*d+.0004*max(e,lock)+f*e+accrued
         lock=e+s*(.4*d+cost)
     lock=directional_round(lock,tick,s)
-    if lock<=0 or s*(price-lock)<tick*.5:return stop
+    if lock<=0 or s*(price-lock)<max(tick*.5,min_gap):return stop
     new=lock
     # After a substantial extension prefer the slower H1 band if aligned;
     # otherwise M15. Never loosen the protected stop.
@@ -168,7 +170,7 @@ def protect(active,stop,peak,price,ts,tick,trends):
         _,v=values[-1]
         if v['side']!=s:continue
         line=directional_round(v['line'],tick,-s)
-        if line>0 and s*(price-line)>=tick and s*(line-new)>0:new=line
+        if line>0 and s*(price-line)>=max(tick,min_gap) and s*(line-new)>0:new=line
         break
     if s*(new-stop)>tick*.5:
         active.update(v171_locked=True,be_armed=True,stop_effective_ts=ts,trail_reason='V171_PROFIT_LOCK_RUNNER',action_alert={'code':POLICY,'level':'success','ts':ts,'title_ua':f'Profit-Lock Runner: SL {new}','detail_ua':'Стоп у модельній зоні прибутку; цінової стелі TP немає. Гепи, прослизання і funding можуть змінити фактичний результат.'})
