@@ -1,4 +1,4 @@
-/* Atlas · Live WebSocket MEXC Prices + Clean TradingView / Entry-Levels Chart */
+/* Atlas · Live WebSocket MEXC Prices + Entry-Levels Chart */
 (function () {
   'use strict';
 
@@ -10,27 +10,14 @@
   const snapshotClock = d => Math.max(Number(d?.updated_ts || 0), Number(d?.last_attempt_ts || 0));
   const MEXC_WS_URL = 'wss://contract.mexc.com/edge';
   const SYMBOLS = ['UKOIL_USDT', 'SOL_USDT', 'LINK_USDT', 'LTC_USDT', 'APT_USDT', 'ORDI_USDT', 'SUI_USDT', 'NEAR_USDT', 'ATOM_USDT', 'BTC_USDT'];
-  const TV_MAP = {
-    UKOIL_USDT: 'TVC:UKOIL',
-    XPT_USDT: 'TVC:PLATINUM',
-    SOL_USDT: 'MEXC:SOLUSDT.P',
-    LINK_USDT: 'MEXC:LINKUSDT.P',
-    LTC_USDT: 'MEXC:LTCUSDT.P',
-    APT_USDT: 'MEXC:APTUSDT.P',
-    ORDI_USDT: 'MEXC:ORDIUSDT.P',
-    SUI_USDT: 'MEXC:SUIUSDT.P', NEAR_USDT: 'MEXC:NEARUSDT.P', ATOM_USDT: 'MEXC:ATOMUSDT.P',
-  };
-
   let latestData = null;
   let scannerFetchError = false;
   let scanLoading = false;
   let selectedSymbol = null;
   let selectedTf = '15m';
-  let chartMode = 'tv'; // 'tv' | 'levels'
   let livePrices = {};
   let livePriceTs = {};
   let liveChanges = {};
-  let tvRenderedKey = '';
   let chart = null;
   let candleSeries = null;
   let priceLines = [];
@@ -220,41 +207,6 @@
     }
   }
 
-  function renderTradingView(item) {
-    const tvBox = $('ms-chart-tv');
-    const bzuBox = $('ms-chart');
-    const legend = $('ms-chart-legend');
-    if (!tvBox || !bzuBox) return;
-    bzuBox.hidden = true;
-    tvBox.hidden = false;
-    if (legend) legend.hidden = true;
-    destroyLwc();
-
-    const tvSym = TV_MAP[item.symbol] || `MEXC:${item.symbol.replace('_', '')}.P`;
-    const note = $('ms-chart-note');
-    if (note) note.hidden = true;
-    const tvInterval = selectedTf === '1m' ? '1' : selectedTf === '5m' ? '5' : '15';
-    const key = `${tvSym}:${tvInterval}`;
-    if (tvRenderedKey === key && tvBox.firstChild) return;
-    tvRenderedKey = key;
-
-    const src = 'https://s.tradingview.com/widgetembed/?' + new URLSearchParams({
-      symbol: tvSym,
-      interval: tvInterval,
-      theme: 'dark',
-      style: '1',
-      locale: 'uk',
-      timezone: 'Europe/Kyiv',
-      hide_top_toolbar: '0',
-      hide_legend: '1',
-      save_image: '0',
-      allow_symbol_change: '0',
-      withdateranges: '0',
-    }).toString();
-
-    tvBox.innerHTML = `<iframe class="ms-tv-iframe" src="${src}" title="TradingView ${item.label}" loading="lazy" allowtransparency="true" frameborder="0"></iframe>`;
-  }
-
   // V1713 dashboard: no synthetic future candle, targets are zones not orders.
   const runnerStates1713={DATA_INSUFFICIENT:'Недостатньо свіжих M5',STRONG:'Сильний імпульс',CONTINUATION:'Продовження тренду',WEAKENING:'Ослаблення імпульсу',REVERSAL_RISK:'Ознаки розвороту',EXHAUSTED:'Завершення імпульсу підтверджено'};
   const runnerRelease1713={RELEASED:'Ризиковий бюджет звільнено',STOP_NOT_NET_PROTECTED:'Стоп ще не покриває витрати',STALE_QUOTE_OR_BARS:'Очікуємо актуальну ціну / свічки',FUNDING_UNCERTAIN:'Funding не підтверджено',EXECUTION_QUALITY:'Якість виконання не підтверджено',STOP_NOT_EFFECTIVE:'Стоп ще не діє'};
@@ -316,7 +268,7 @@
   function refreshChartNote() {
     const note=$('ms-chart-note');if(!note||note.hidden||!chartNoteBase)return;
     const f=currentFeed();let extra='';
-    if(f&&chartMode==='levels'){
+    if(f){
       const now=Date.now();
       const forming=chartDisplayLast===Math.floor(now/1000/f.step)*f.step;
       if(f.gap) extra=f.loading?' · Пропуск свічок: відновлюємо MEXC':f.recoveryFailed?' · Пропуск свічок: MEXC недоступний, повторимо':' · Пропуск свічок: очікуємо дані MEXC';
@@ -327,7 +279,7 @@
     const text=chartNoteBase+chartQuoteText+extra;if(note.textContent!==text)note.textContent=text;
   }
   function refreshLiveChart(feed,bar=null) {
-    if(feed!==currentFeed()||chartMode!=='levels')return;
+    if(feed!==currentFeed())return;
     if(!candleSeries||chartFeedKey!==feed.key){
       const item=latestData?.instruments?.find(x=>x.symbol===feed.symbol);
       if(item&&feed.bars.size)renderLevelsChart(item);
@@ -351,7 +303,7 @@
     return true;
   }
   async function recoverKlines(feed=currentFeed(),force=false){
-    if(!feed||feed!==currentFeed()||chartMode!=='levels'||typeof fetch!=='function'||feed.loading)return;
+    if(!feed||feed!==currentFeed()||typeof fetch!=='function'||feed.loading)return;
     const now=Date.now();if(!force&&now-feed.lastRequest<15000)return;
     feed.lastRequest=now;feed.loading=true;
     const controller=new AbortController();feed.controller=controller;const timer=setTimeout(()=>controller.abort(),6000);
@@ -370,7 +322,7 @@
       if(!resp.ok)throw new Error('HTTP '+resp.status);
       const payload=await resp.json(),d=payload?.data;
       if(payload.success===false||!Array.isArray(d?.time))throw new Error('Invalid MEXC candles');
-      if(feed!==currentFeed()||chartMode!=='levels')return;
+      if(feed!==currentFeed())return;
       let valid=0;
       for(let i=0;i<d.time.length;i++){
         let t=Number(d.time[i]);if(t>=10000000000)t/=1000;
@@ -387,7 +339,7 @@
     finally{clearTimeout(timer);feed.loading=false;feed.controller=null;if(feed===currentFeed())refreshChartNote();}
   }
   function syncKlineSubscription(force=false){
-    const wanted=chartMode==='levels'&&(SYMBOLS.includes(selectedSymbol)||(latestData?.instruments||[]).some(r=>r.symbol===selectedSymbol&&r.status==='IN_TRADE'))&&KLINE_TF[selectedTf];
+    const wanted=(SYMBOLS.includes(selectedSymbol)||(latestData?.instruments||[]).some(r=>r.symbol===selectedSymbol&&r.status==='IN_TRADE'))&&KLINE_TF[selectedTf];
     const key=wanted?feedKey(selectedSymbol,selectedTf):'';
     if(klineSubscription&&(klineSubscription.key!==key||force)){
       if(ws?.readyState===1&&!force)ws.send(JSON.stringify({method:'unsub.kline',param:{symbol:klineSubscription.symbol}}));
@@ -409,7 +361,7 @@
     if(!end||Date.now()/1000-end>2*klineFeed.step+120)recoverKlines(klineFeed);
   }
   function receiveKline(msg){
-    const feed=currentFeed(),d=msg?.data;if(!feed||chartMode!=='levels'||!d||msg.channel!=='push.kline')return false;
+    const feed=currentFeed(),d=msg?.data;if(!feed||!d||msg.channel!=='push.kline')return false;
     if((msg.symbol||d.symbol)!==feed.symbol||(d.symbol&&d.symbol!==feed.symbol)||d.interval!==feed.interval)return false;
     const bar=validMarketBar(d.t,d.o,d.h,d.l,d.c,feed.step);if(!bar)return false;
     const end=lastBars.at(-1)?.time||0;
@@ -425,16 +377,13 @@
   }
 
   function renderLevelsChart(item) {
-    const tvBox = $('ms-chart-tv');
     const bzuBox = $('ms-chart');
     const legend = $('ms-chart-legend');
-    if (!tvBox || !bzuBox) return;
-    tvBox.hidden = true;
-    if(tvBox.firstChild){tvBox.replaceChildren();tvRenderedKey='';}
+    if (!bzuBox) return;
     bzuBox.hidden = false;
     if (legend) legend.hidden = false;
 
-    if (typeof window.LightweightCharts === 'undefined') { bzuBox.textContent = 'Графік рівнів недоступний: бібліотека не завантажилась. Спробуйте TradingView або оновіть сторінку.'; if (legend) legend.hidden=true; return; }
+    if (typeof window.LightweightCharts === 'undefined') { bzuBox.textContent = 'Графік рівнів недоступний: бібліотека не завантажилась. Оновіть сторінку, щоб повторити завантаження.'; if (legend) legend.hidden=true; return; }
     // Never substitute another timeframe or graft a live ticker onto a closed candle.
     const raw = (selectedTf === '1m' ? item.chart_candles_1m : selectedTf === '5m' ? item.candles_5m : item.candles_15m) || [];
     const bars = raw
@@ -599,7 +548,7 @@
   }
 
   function tickChartPrice(sym, price) {
-    if (chartMode !== 'levels' || !candleSeries || sym !== selectedSymbol) return;
+    if (!candleSeries || sym !== selectedSymbol) return;
     setChartQuote(price, 'WS');
     chartQuoteText=' Сіра лінія — поточна ціна (WS).';refreshChartNote();
   }
@@ -611,11 +560,7 @@
     }
     if (!item) return;
     syncKlineSubscription();
-    if (chartMode === 'tv') {
-      renderTradingView(item);
-    } else {
-      renderLevelsChart(item);
-    }
+    renderLevelsChart(item);
   }
 
   function openPositionClass(item){
@@ -1658,7 +1603,7 @@
     if (!latestData) return;
     renderMeta(latestData);
     const stale = isSnapshotStale(latestData);
-    if (lastDecisionStale !== stale) { lastDecisionStale = stale; renderTable(latestData, chartMode === 'levels'); }
+    if (lastDecisionStale !== stale) { lastDecisionStale = stale; renderTable(latestData, true); }
     else (latestData.instruments||[]).filter(i=>openPositionClass(i)).forEach(patchPositionPnl);
   }
 
@@ -1713,13 +1658,12 @@
         if(data.main_profile!=='V168_PROFIT_5_7') throw new Error('Очікуємо перший скан основного профілю 5/7');
         if (!Array.isArray(data.instruments) || !Number.isFinite(snapshotClock(data)) || snapshotClock(data)<=0) throw new Error('Invalid snapshot');
         success++;
-        const first=!latestData;
         // Failed-cycle heartbeat can be newer than the last successful analysis.
         if (!latestData || snapshotClock(data)>snapshotClock(latestData) || (snapshotClock(data)===snapshotClock(latestData) && Number(data.updated_ts||0)>Number(latestData.updated_ts||0))) {
           const receivedAt=Date.now(),ready=Number(data.dashboard_delivery?.state_ready_ts||0);
           deliveryMetrics={revision:snapshotClock(data),downloadMs:Math.max(0,receivedAt-requestedAt),readyAgeMs:ready>0&&receivedAt>=ready?receivedAt-ready:null,telegramDeltaMs:Number(data.dashboard_delivery?.telegram_api_done_ts)>0?receivedAt-Number(data.dashboard_delivery.telegram_api_done_ts):null,indexToStateMs:eventSeen?.revision===snapshotClock(data)?Math.max(0,receivedAt-eventSeen.at):null};
           latestData=data; snapshotSource=label; scannerFetchError=false;
-          checkSlotAlerts(latestData); renderAll(first || chartMode==='levels');
+          checkSlotAlerts(latestData); renderAll(true);
         }
       } catch (e) { failures.push(`${label}: ${e.name==='AbortError'?'timeout':e.message}`); }
       finally { clearTimeout(timer); }
@@ -1770,7 +1714,7 @@
     if (!$('multi-scanner-section')) return;
     ['ms-deposit', 'ms-risk', 'ms-lev'].forEach((id) => {
       const el = $(id);
-      if (el) el.addEventListener('input', () => renderAll(chartMode === 'levels'));
+      if (el) el.addEventListener('input', () => renderAll(true));
     });
 
     const tfButtons = ['1m','5m','15m'].map(tf => [tf,$('ms-tf-'+tf)]);
@@ -1782,19 +1726,6 @@
         renderAll(true);
       });
     });
-
-    const mTv = $('ms-mode-tv'), mLvl = $('ms-mode-bzu');
-    if (mTv && mLvl) {
-      mTv.addEventListener('click', () => {
-        chartMode = 'tv'; mTv.setAttribute('aria-pressed', 'true'); mLvl.setAttribute('aria-pressed', 'false');
-        tvRenderedKey = '';
-        renderAll(true);
-      });
-      mLvl.addEventListener('click', () => {
-        chartMode = 'levels'; mLvl.setAttribute('aria-pressed', 'true'); mTv.setAttribute('aria-pressed', 'false');
-        renderAll(true);
-      });
-    }
 
     loadScannerState();
     connectMexcWebSocket();

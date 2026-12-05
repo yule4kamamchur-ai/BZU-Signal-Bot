@@ -1,5 +1,5 @@
 const vm=require('node:vm'),fs=require('node:fs'),assert=require('node:assert/strict');
-const source=fs.readFileSync('multi_scanner.js','utf8').replace(/\}\)\(\);\s*$/,`globalThis.__test={renderLevelsChart,tickChartPrice,set:(tf,sym,ts,p)=>{selectedTf=tf;selectedSymbol=sym;chartMode='levels';livePrices[sym]=p;livePriceTs[sym]=ts;latestData={updated_ts:ts};},bars:()=>lastBars}; })();`);
+const source=fs.readFileSync('multi_scanner.js','utf8').replace(/\}\)\(\);\s*$/,`globalThis.__test={renderLevelsChart,tickChartPrice,set:(tf,sym,ts,p)=>{selectedTf=tf;selectedSymbol=sym;livePrices[sym]=p;livePriceTs[sym]=ts;latestData={updated_ts:ts};},bars:()=>lastBars}; })();`);
 const els={}; const el=id=>els[id]||(els[id]={hidden:false,textContent:'',innerHTML:'',clientWidth:500});
 let rendered=[],lines=[],markers=[],updated=0;
 const series={setData(b){rendered=JSON.parse(JSON.stringify(b));},update(){updated++;},createPriceLine(opts){const line={opts:{...opts},applyOptions(x){Object.assign(this.opts,x);}};lines.push(line);return line;}};

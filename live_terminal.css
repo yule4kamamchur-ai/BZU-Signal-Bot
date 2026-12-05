@@ -1422,12 +1422,6 @@ footer {
   border: 1px solid rgba(148, 163, 184, 0.14);
   background: #0d111a;
 }
-.ms-tv-iframe {
-  width: 100%;
-  height: 270px;
-  border: 0;
-  display: block;
-}
 .ms-chart-legend {
   margin-top: 8px;
 }
@@ -2071,7 +2065,6 @@ body.bzu-multi-clean {
 .bzu-multi-clean .ms-right-col { padding-left:0; }
 .bzu-multi-clean .ms-chart-box { padding:10px 12px !important; background:#121a2a; }
 .bzu-multi-clean .ms-chart-canvas { height:355px; min-height:355px !important; }
-.bzu-multi-clean .ms-tv-iframe { height:100%; }
 .bzu-multi-clean .ms-left-col { gap:10px; }
 @media(max-width:1100px){ .ms-position-meta { grid-template-columns:minmax(0,1fr); gap:5px; } }
 @media(max-width:980px){
@@ -2342,7 +2335,6 @@ body.bzu-multi-clean.atlas-studio {
 .atlas-studio .chart-tools button { padding:4px 8px; }
 .atlas-studio .ms-chart-legend { margin-top:4px; gap:4px 10px; font-size:10.5px; line-height:1.3; }
 .atlas-studio .ms-chart-canvas { height:clamp(300px,46svh,520px); min-height:280px!important; }
-.atlas-studio .ms-tv-iframe { height:100%; }
 /* On desktop let the chart occupy the remaining visible viewport. The minimum
    canvas and natural row heights allow scrolling for short windows/alerts. */
 @media(min-width:1050px) and (min-height:650px) {
@@ -2434,3 +2426,6 @@ body.bzu-multi-clean.atlas-studio {
 .atlas-studio .atlas-position-tab:focus-visible{outline:2px solid #fff;outline-offset:2px;}
 .atlas-studio .atlas-position-tab:is(.ms-event-pulse-action,.ms-event-pulse-entry,.ms-event-pulse-win,.ms-event-pulse-loss,.ms-event-pulse-neutral){outline:2px solid var(--event-color);outline-offset:1px;}
 @media(max-width:700px){.atlas-studio .atlas-position-tab{padding:5px 8px;gap:5px;}}
+
+/* UI2: fixed native chart label, no redundant mode selector. */
+.ms-chart-mode-label { font-size:11px; font-weight:500; color:#94a3b8; padding:4px 8px; white-space:nowrap; }

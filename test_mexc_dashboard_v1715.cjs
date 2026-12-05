@@ -1,5 +1,5 @@
 const vm=require('node:vm'),fs=require('node:fs'),assert=require('node:assert/strict');
-const source=fs.readFileSync('multi_scanner.js','utf8').replace(/\}\)\(\);\s*$/,`globalThis.__test={renderLevelsChart,runnerInfo1713,set:(tf,sym,ts,history)=>{selectedTf=tf;selectedSymbol=sym;chartMode='levels';latestData={updated_ts:ts,closed_history:history||[]};}}; })();`);
+const source=fs.readFileSync('multi_scanner.js','utf8').replace(/\}\)\(\);\s*$/,`globalThis.__test={renderLevelsChart,runnerInfo1713,set:(tf,sym,ts,history)=>{selectedTf=tf;selectedSymbol=sym;latestData={updated_ts:ts,closed_history:history||[]};}}; })();`);
 const els={}; const el=id=>els[id]||(els[id]={hidden:false,textContent:'',innerHTML:'',clientWidth:500});
 let lines=[],markers=[],rendered=[];const series={setData(b){rendered=JSON.parse(JSON.stringify(b))},createPriceLine(opts){const x={opts:{...opts},applyOptions(o){Object.assign(this.opts,o)}};lines.push(x);return x}};
 const lib={CandlestickSeries:{},createChart(){lines=[];markers=[];return {addSeries(){return series},remove(){},timeScale(){return {fitContent(){}}}}},createSeriesMarkers(s,m){markers=JSON.parse(JSON.stringify(m))}};

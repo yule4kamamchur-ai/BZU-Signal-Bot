@@ -11,7 +11,7 @@ for(const [pnl,tone] of [[6.62,'profit'],[-1.24,'loss'],[0,'neutral']]){
 t.renderHighlight({...item,status:'WATCH',phase:null});assert(!classes.has('ms-highlight-open'));assert.doesNotMatch(card.innerHTML,/atlas-pnl-panel/);
 assert.match(html,/Ринкові сигнали/);for(const h of ['Актив','Ціна / 24г','Напрямок','Рішення бота'])assert(html.includes(h));
 const ids=[...html.matchAll(/\bid="([^"]+)"/g)].map(m=>m[1]);assert.equal(ids.length,new Set(ids).size);
-for(const id of ['ms-daily-summary','ms-chart-panel','ms-chart-tv','ms-chart','ms-trade-events','ms-sound-btn','ms-btc-pill','ms-updated','ms-rows','ms-history-modal'])assert(ids.includes(id),id);
-assert.doesNotMatch(html,/<aside class="atlas-sidebar"/);assert.match(html,/id="ms-daily-total-btn"/);
+for(const id of ['ms-daily-summary','ms-chart-panel','ms-chart','ms-trade-events','ms-sound-btn','ms-btc-pill','ms-updated','ms-rows','ms-history-modal'])assert(ids.includes(id),id);
+assert.doesNotMatch(html,/TradingView|ms-chart-tv|ms-mode-tv/i);assert.doesNotMatch(html,/<aside class="atlas-sidebar"/);assert.match(html,/id="ms-daily-total-btn"/);
 assert.match(html,/(?:17\.1\.6\.[2345678]-ui|17\.1\.8|17\.2\.0)/);assert.match(css,/#ms-chart-panel \{ grid-column:1\/-1/);assert.match(css,/\.ms-highlight-profit \.atlas-pnl-panel/);assert.match(css,/\.ms-highlight-loss \.atlas-pnl-panel/);
 console.log('v17.1.6.4: Atlas layout, actual P&L, three tones, protected amount, original signals, history, and no duplicate IDs passed');

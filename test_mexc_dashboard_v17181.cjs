@@ -1,5 +1,5 @@
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
-const src=fs.readFileSync('multi_scanner.js','utf8').replace(/\}\)\(\);\s*$/,`globalThis.qa={renderLevelsChart,renderChartFor,receiveKline,recoverKlines,chartGap,loadScannerState,feed:()=>klineFeed,metrics:()=>deliveryMetrics,scale:autoscaleTradeLevels,select:(sym,tf)=>{selectedSymbol=sym;selectedTf=tf;chartMode='levels';},setData:d=>{latestData=d;},setSocket:s=>{ws=s;},resetUi:()=>{checkSlotAlerts=()=>{};renderAll=()=>{};refreshDecisionStatus=()=>{};}};})();`);
+const src=fs.readFileSync('multi_scanner.js','utf8').replace(/\}\)\(\);\s*$/,`globalThis.qa={renderLevelsChart,renderChartFor,receiveKline,recoverKlines,chartGap,loadScannerState,feed:()=>klineFeed,metrics:()=>deliveryMetrics,scale:autoscaleTradeLevels,select:(sym,tf)=>{selectedSymbol=sym;selectedTf=tf;},setData:d=>{latestData=d;},setSocket:s=>{ws=s;},resetUi:()=>{checkSlotAlerts=()=>{};renderAll=()=>{};refreshDecisionStatus=()=>{};}};})();`);
 let now=1796292000000+15000;const t0=Math.floor(now/60000)*60;class Clock extends Date{static now(){return now;}}
 const elements={};const el=id=>elements[id]||(elements[id]={hidden:false,textContent:'',innerHTML:'',clientWidth:900,clientHeight:350});
 let created=0,removed=0,fit=0,drawn=[],options={},markers=[],lines=[];
