@@ -1,4 +1,4 @@
-name: BZU MULTI v17.1.7 Asset-DNA PAPER — MEXC scanner
+name: BZU MULTI v17.1.8 Asset-DNA PAPER — MEXC scanner
 on:
   workflow_dispatch:
 permissions:
@@ -60,7 +60,7 @@ jobs:
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: |
-          python -m py_compile mexc_multi_scanner.py mexc_storage_v1716.py mexc_lifecycle.py mexc_profit_v168.py mexc_position_v1715.py
+          python -m py_compile mexc_universe_v1718.py mexc_multi_scanner.py mexc_storage_v1716.py mexc_lifecycle.py mexc_profit_v168.py mexc_position_v1715.py
           python mexc_multi_scanner.py --notify
           python mexc_dashboard_events_v1717.py
           python - <<'PYCODE'
@@ -69,7 +69,7 @@ jobs:
           status=h['status']
           with open(os.environ['GITHUB_OUTPUT'],'a') as f: f.write(f'data_status={status}\n')
           with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as f:
-              f.write(f"### MEXC data: {status}\nAPI: {h.get('api_base')} · fresh quotes: {h.get('fresh_quotes',0)}/7 · analysed: {h.get('fresh_analysis_count',0)}/7\nHTTP errors: {h.get('api_http_statuses',{})}\n")
+              f.write(f"### MEXC data: {status}\nAPI: {h.get('api_base')} · fresh quotes: {h.get('fresh_quotes',0)}/{h.get('expected_assets',9)} · analysed: {h.get('fresh_analysis_count',0)}/{h.get('expected_assets',9)}\nHTTP errors: {h.get('api_http_statuses',{})}\n")
           storage=json.load(open('multi_scanner_state.json')).get('system_storage',{})
           with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as f:
               f.write(f"\nStorage: hot memory {storage.get('memory_bytes',0)/1e6:.2f} MB; dashboard {storage.get('dashboard_bytes',0)/1e6:.2f} MB; cold chunks {storage.get('archive_chunks',0)}\n")
