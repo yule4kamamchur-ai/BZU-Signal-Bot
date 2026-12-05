@@ -12,6 +12,8 @@ PROFILES = {
     'SOL_USDT': (1.60, 1.25, .25, 2.5), 'LINK_USDT': (1.60, 1.25, .25, 2.5),
     'LTC_USDT': (1.65, 1.30, .25, 2.4), 'APT_USDT': (1.75, 1.35, .30, 2.5),
     'ORDI_USDT': (1.80, 1.40, .30, 2.5),
+    'SUI_USDT': (1.70, 1.35, .28, 2.5), 'NEAR_USDT': (1.70, 1.35, .28, 2.5),
+    'ATOM_USDT': (1.70, 1.35, .28, 2.5),
 }
 FAMILY_TARGET = {
     'LIQUIDITY_SWEEP': 2.25, 'TREND_PULLBACK': 2.5, 'BREAKOUT_RETEST': 2.6,

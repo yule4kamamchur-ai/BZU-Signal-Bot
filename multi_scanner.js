@@ -9,7 +9,7 @@
   let fetchDetails = '';
   const snapshotClock = d => Math.max(Number(d?.updated_ts || 0), Number(d?.last_attempt_ts || 0));
   const MEXC_WS_URL = 'wss://contract.mexc.com/edge';
-  const SYMBOLS = ['UKOIL_USDT', 'XPT_USDT', 'SOL_USDT', 'LINK_USDT', 'LTC_USDT', 'APT_USDT', 'ORDI_USDT', 'BTC_USDT'];
+  const SYMBOLS = ['UKOIL_USDT', 'SOL_USDT', 'LINK_USDT', 'LTC_USDT', 'APT_USDT', 'ORDI_USDT', 'SUI_USDT', 'NEAR_USDT', 'ATOM_USDT', 'BTC_USDT'];
   const TV_MAP = {
     UKOIL_USDT: 'TVC:UKOIL',
     XPT_USDT: 'TVC:PLATINUM',
@@ -18,6 +18,7 @@
     LTC_USDT: 'MEXC:LTCUSDT.P',
     APT_USDT: 'MEXC:APTUSDT.P',
     ORDI_USDT: 'MEXC:ORDIUSDT.P',
+    SUI_USDT: 'MEXC:SUIUSDT.P', NEAR_USDT: 'MEXC:NEARUSDT.P', ATOM_USDT: 'MEXC:ATOMUSDT.P',
   };
 
   let latestData = null;
@@ -144,6 +145,7 @@
     LOCAL_BREAK_FAILED:'Локальний пробій не втримався',LOCAL_M5_OPPOSING:'M1 не зламав зустрічну структуру M5',SMC_COUNTER_LOCAL_WAIT_REACTION:'Контртрендова зона — очікуємо реакцію',NO_LOCAL_BREAK:'Немає нового локального пробою',
     SMC_NO_LIVE_ZONE:'Немає актуальної структурної зони',SMC_WAIT_RETEST:'Очікуємо ретест',SMC_NO_STRUCTURAL_TARGET:'Немає структурної цілі',V1688_NEGATIVE_POLICY:'Накопичена негативна статистика цієї політики',V1688_UNGROUNDED_TARGET:'Немає підтвердженої зони або структурної проєкції TP',V1688_INVALID_STRUCTURAL_PILOT:'Некоректна структурна конструкція',V168_FORECAST_UNCERTAIN:'Недостатньо підстав для PAPER-входу',V168_NEGATIVE_EVIDENCE:'Негативна історія сумісних входів',INVALIDATED:'Структуру зламано',CHASE_OR_REVERSED:'Ціна відійшла від точки входу',STOP_OR_SPREAD:'Непридатний SL або спред',DATA_GAP_AFTER_TRIGGER:'Розрив даних після сигналу',
     V168_NOT_SELECTED:'Інша можливість має пріоритет',V168_NO_CONFIRMED_ROUTE:'Очікуємо структурний вхід',
+    V1718_DNA_DATA_UNAVAILABLE:'Недостатньо даних Asset-DNA',V1718_SPREAD_TOO_WIDE:'Завеликий спред',
     V171_NET_TP_LT_8:'Структурний орієнтир менше 8 USDT',V171_FULL_RISK_UNAVAILABLE:'Повний ризик 4,50–5 USDT недоступний',V171_H1_STRUCTURE_UNAVAILABLE:'Недостатньо свіжої H1-структури',V171_NO_DISPLACED_STRUCTURE:'Немає зони входу / H1 SL',V171_NEGATIVE_EXACT_POLICY:'Негативна статистика нової політики',V1711_PRIOR_ROUTE_WEAK:'Слабка статистика — Shadow',V1711_IGNITION_NEEDS_LOCAL_STRUCTURE:'Імпульс M1 без підтримки локальної структури M5',V1711_FLAT_WITHOUT_BREAK:'Флет без локального розширення або sweep',V1711_LOCAL_OPPOSING:'Сильний зустрічний локальний рух',V168_RISK_LT_4_40:'Старе правило мінімального ризику (історія)',V168_NET_TP_LT_7:'Чистий потенціал менше 7 USDT',V168_ACTIVE_RISK_BUSY:'Ризик зайнятий',V168_PRIOR_UNCERTAIN_OR_NONPOSITIVE:'Немає позитивної оцінки — Shadow',V168_STOP_TOO_TIGHT:'SL менше структурного мінімуму активу',V168_TARGET_R_RANGE:'Ціль поза 1,8R / непідтверджена дальня ціль',V168_MARGIN:'Недостатньо маржі',V168_SYMBOL_BUSY:'Актив уже зайнятий',V168_ROUTE_REVALIDATION:'Маршрут не підтверджено',V168_PROFILE_UNAVAILABLE:'Профіль 5/7 не оновлено',V168_RISK_OVER_5:'Ризик перевищує 5 USDT',ST_NO_M1_PULLBACK:'Немає мікровідкату M1',ST_FLAT_REGIME:'Флет',ST_STOP_OR_SPREAD:'SL або спред',ST_DATA_UNAVAILABLE:'Недостатньо даних',ST_CONSUMED:'Сигнал використано',ST_INVALIDATED:'Структуру зламано',ST_LATE_OR_REVERSED:'Рух уже пройшов або розвернувся',
     MISSING_CONTRACT_SPEC:'Немає параметрів контракту MEXC', BELOW_MIN_RISK_BUDGET:'Недостатньо вільного ризику', BELOW_MIN_ALLOCATED_RISK:'Надто малий фактичний ризик', BELOW_MIN_NOTIONAL:'Номінал менше 5 USDT', BELOW_MIN_CONTRACTS:'Менше мінімуму контрактів', INVALID_INPUT_OR_BUDGET:'Некоректні дані для розміру позиції', BUDGET_ROUNDING_ERROR:'Перевищення бюджету після округлення',
     PORTFOLIO_BUDGET:'Вичерпано бюджет ризику', CLUSTER_BUSY:'Торговий слот зайнятий',
@@ -374,7 +376,7 @@
     finally{clearTimeout(timer);feed.loading=false;refreshChartNote();}
   }
   function syncKlineSubscription(force=false){
-    const wanted=chartMode==='levels'&&SYMBOLS.includes(selectedSymbol)&&KLINE_TF[selectedTf];
+    const wanted=chartMode==='levels'&&(SYMBOLS.includes(selectedSymbol)||(latestData?.instruments||[]).some(r=>r.symbol===selectedSymbol&&r.status==='IN_TRADE'))&&KLINE_TF[selectedTf];
     const key=wanted?feedKey(selectedSymbol,selectedTf):'';
     if(klineSubscription&&(klineSubscription.key!==key||force)){
       if(ws?.readyState===1&&!force)ws.send(JSON.stringify({method:'unsub.kline',param:{symbol:klineSubscription.symbol}}));
@@ -754,7 +756,7 @@
         <tr role="row" class="ms-row ${activeCls} ${tradeCls}" data-symbol="${escapeHtml(item.symbol)}" tabindex="0" aria-selected="${item.symbol === selectedSymbol}">
           <td role="cell" class="ms-signal-asset">
             <div class="ms-sym-cell">
-              <strong>${escapeHtml(item.short)}</strong>
+              <strong${item.opportunity_rank&&item.v168_best_potential?` title="Місце у рейтингу можливостей: ${Number(item.opportunity_rank)} (не прогноз прибутку)"`:``}>${escapeHtml(item.short)}</strong>
               <small class="ms-asset-kind">${escapeHtml(item.cluster_ua || '')}</small>
             </div>
           </td>
@@ -803,7 +805,7 @@
       const denied = health.status === 'FAILED_DATA' && (health.access_denied || (data.errors || []).some(e => /HTTP Error (401|403|451)/.test(e)));
       const statusLabel = denied ? '⚠ MEXC: ВІДМОВА API' : health.status === 'FAILED_DATA' ? '⚠ MEXC: НЕМАЄ ДАНИХ' : stale ? '⚠ ЗАСТАРІЛИЙ АНАЛІЗ' : health.status === 'DEGRADED' ? '⚠ ЧАСТКОВІ ДАНІ' : 'Аналіз';
       const perf = health.timings && Number.isFinite(health.timings.scan_s) ? ` · аналіз ${health.timings.scan_s.toFixed(1)} с` : '';
-      updEl.textContent = `${statusLabel}: ${data.updated_kyiv || '—'} Київ · ${ageTag} · цикл ${interval/60} хв${perf}${health.errors ? ' · помилок '+health.errors : ''}${Number.isInteger(health.fresh_quotes) ? ' · REST '+health.fresh_quotes+'/7' : ''}${scannerFetchError ? ' · помилка завантаження' : ''}${attempt}${sourceTag}${liveTag}`;
+      updEl.textContent = `${statusLabel}: ${data.updated_kyiv || '—'} Київ · ${ageTag} · цикл ${interval/60} хв${perf}${health.errors ? ' · помилок '+health.errors : ''}${Number.isInteger(health.fresh_quotes) ? ' · REST '+health.fresh_quotes+'/'+(health.expected_assets||health.assets||9) : ''}${scannerFetchError ? ' · помилка завантаження' : ''}${attempt}${sourceTag}${liveTag}`;
       updEl.classList.toggle('ms-dn',stale);
       updEl.title = [(data.errors || []).join('\n'),health.last_error, health.api_base ? `REST: ${health.api_base}` : '', health.fanout_skipped ? 'Запити зупинені після двох відмов API' : '', health.run_id ? `GitHub run: ${health.run_id}` : '', health.recovered?.length ? `Відновлено: ${health.recovered.join(', ')}` : '', health.derived?.length ? `Агреговано: ${health.derived.join(', ')}` : '',fetchDetails].filter(Boolean).join('\n');
 
@@ -856,7 +858,7 @@
       ws.onopen = () => {
         if(ws!==socket)return;
         wsLastMessage=Date.now();
-        SYMBOLS.forEach((sym) => {
+        [...new Set([...SYMBOLS,...(latestData?.instruments||[]).filter(r=>r.status==='IN_TRADE').map(r=>r.symbol)])].forEach((sym) => {
           ws.send(JSON.stringify({ method: 'sub.ticker', param: { symbol: sym }, gzip:false }));
         });
         syncKlineSubscription(true);
@@ -1425,6 +1427,11 @@
     const kpis = $('ms-history-kpis');
     if (!tbody || !kpis) return;
     let rows = getClosedHistoryRows();
+    const assets=$('ms-asset-stats');
+    if(assets){const stats=latestData?.main_summary?.asset_stats||{};
+      assets.innerHTML=Object.entries(stats).map(([sym,a])=>`<div class="ms-hkpi"><small>${escapeHtml(sym.replace('_USDT',''))}${a.active?'':' · Архів'}</small><strong class="${a.net_usd>0?'ms-up':a.net_usd<0?'ms-dn':''}">${fmtSigned(Number(a.net_usd)||0)} USDT</strong><small>${a.trades} уг. · WR ${a.wr_pct==null?'—':Number(a.wr_pct).toFixed(1)+'%'} · PF ${a.pf==null?'—':Number(a.pf).toFixed(2)}</small></div>`).join('');
+      if(Object.values(stats).some(a=>!a.complete))assets.insertAdjacentHTML('beforeend','<small>Частина старих архівних результатів не розподілена за активами.</small>');
+    }
     if (historySlotFilter !== 'ALL') {
       rows = rows.filter((r) => (r.symbol==='UKOIL_USDT'?'OIL':r.symbol==='XPT_USDT'?'METAL':'CRYPTO') === historySlotFilter);
     }

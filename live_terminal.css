@@ -2293,7 +2293,7 @@ body.bzu-multi-clean.atlas-studio {
 .atlas-studio #ms-rows .ms-row { display:grid; grid-template-columns:var(--signal-cols); grid-template-areas:'asset price direction decision'; align-items:center; gap:7px; min-width:0; padding:4px 6px; min-height:29px; border:0; border-bottom:1px solid #c5d5e311; border-radius:0; background:transparent; position:relative; }
 .atlas-studio #ms-rows .ms-row:first-child { border-radius:7px 7px 0 0; }
 .atlas-studio #ms-rows .ms-row:last-child { border-bottom:0; border-radius:0 0 7px 7px; }
-.atlas-studio #ms-rows .ms-row:nth-child(5) { border-top:1px solid #9cb3cc55; }
+.atlas-studio #ms-rows .ms-row:nth-child(6) { border-top:1px solid #9cb3cc55; }
 .atlas-studio #ms-rows .ms-row > td { border:0; padding:0; min-width:0; box-shadow:none; background:none; }
 .atlas-studio #ms-rows .ms-signal-asset { grid-area:asset; }
 .atlas-studio #ms-rows .ms-signal-price { grid-area:price; display:flex; flex-wrap:wrap; align-items:baseline; justify-content:flex-end; gap:1px 5px; font-size:11.5px; font-variant-numeric:tabular-nums; text-align:right; }
@@ -2417,3 +2417,8 @@ body.bzu-multi-clean.atlas-studio {
 .atlas-studio #ms-rows .atlas-direction-badge { font-size:10px; padding:2px 6px; }
 .atlas-studio #ms-rows .ms-pnl-profit { background:#0c764c; border-color:#59db9e8c; color:#fff; }
 .atlas-studio #ms-rows .ms-pnl-loss { background:#b42b43; border-color:#ff8c9a9c; color:#fff; }
+
+/* v17.1.8: nine compact signal rows; history detail stays below the first screen. */
+.ms-asset-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:6px;margin:8px 0;}
+.ms-asset-breakdown summary{cursor:pointer;font-size:12px;color:#b4cbe4;}
+.atlas-studio #ms-rows .ms-row{min-height:25px;padding-top:3px;padding-bottom:3px;}

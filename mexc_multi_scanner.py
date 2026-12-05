@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """BZU Multi-Asset Institutional Scanner for MEXC Futures (Oil + Platinum + Crypto).
 
-Scans UKOIL_USDT, XPT_USDT (Platinum), SOL_USDT, LINK_USDT, LTC_USDT, APT_USDT,
-and ORDI_USDT using MEXC public futures REST API (no API keys required), applies
+Scans UKOIL_USDT, SOL_USDT, LINK_USDT, LTC_USDT, APT_USDT, ORDI_USDT,
+SUI_USDT, NEAR_USDT and ATOM_USDT using MEXC public futures REST API (no API keys required), applies
 independent LONG/SHORT local transitions, BTC as soft relative-strength context,
 three cluster slots with a shared risk and notional budget, structural ATR geometry,
 and sends deduplicated Ukrainian Telegram alerts for A+ setups.
@@ -23,6 +23,7 @@ import mexc_portfolio_intelligence as portfolio_intel
 import mexc_trend_research as trend_research
 import mexc_geometry_research
 from mexc_storage_v1716 import archival_cycle
+import mexc_universe_v1718 as universe
 from copy import deepcopy
 from mexc_direction import (context as direction_context, relative_strength, detect_transitions,
     closed_prefix, contiguous, trigger_age_limit, signal_event_key, delayed_guard)
@@ -45,7 +46,7 @@ from zoneinfo import ZoneInfo
 
 MEXC_BASE = (os.getenv("MEXC_FUTURES_BASE") or "https://api.mexc.com").rstrip("/")
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
-SCANNER_VERSION = "Atlas v17.1.6 Asset-DNA Liquidity-Displaced PAPER"
+SCANNER_VERSION = "Atlas v17.1.8 Adaptive Crypto Expansion PAPER"
 SHADOW_IN_ACTIVE_HISTORY = False
 
 FAMILY_RISK_MULT = {
@@ -80,7 +81,7 @@ CLOSE_REASON_UA = {
 def close_reason_ua(reason: str | None) -> str:
     return CLOSE_REASON_UA.get(str(reason or ""), str(reason or "—"))
 
-INSTRUMENTS: tuple[dict[str, Any], ...] = (
+LEGACY_INSTRUMENTS: tuple[dict[str, Any], ...] = (
     {
         "symbol": "UKOIL_USDT",
         "label": "UKOIL (Brent)",
@@ -194,6 +195,16 @@ INSTRUMENTS: tuple[dict[str, Any], ...] = (
         "mexc_url": "https://www.mexc.com/futures/ORDI_USDT",
     },
 )
+
+# Retain the historical XPT specification for replay and drain-only lifecycle.
+_NEW_NAMES={'SUI_USDT':'Sui (SUI)','NEAR_USDT':'NEAR Protocol (NEAR)','ATOM_USDT':'Cosmos (ATOM)'}
+_NEW_TEMPLATE=next(s for s in LEGACY_INSTRUMENTS if s['symbol']=='SOL_USDT')
+ALL_INSTRUMENTS=LEGACY_INSTRUMENTS+tuple({**_NEW_TEMPLATE,'symbol':sym,'short':sym.split('_')[0],'label':name,
+    'fee_tag':'Configured fees','min_stop_pct':.005,'max_stop_pct':.030,'atr_mult':1.5,'min_rvol':1.25,
+    'mexc_url':'https://www.mexc.com/futures/'+sym} for sym,name in _NEW_NAMES.items())
+INSTRUMENTS=tuple(s for s in ALL_INSTRUMENTS if s['symbol'] in universe.ACTIVE_SYMBOLS)
+def instrument_spec(symbol):
+    return next(s for s in ALL_INSTRUMENTS if s['symbol']==symbol)
 
 TF_SECONDS = {
     "Min1": 60,
@@ -1104,7 +1115,7 @@ def _advance_single_slot(
     if active is None and not advance_only and (not closed_this_cycle or v167):
         candidates = [
             r for r in state.get("instruments", [])
-            if _slot_group(r["cluster"],split_metal) == group_name and r["status"] == "READY"
+            if not r.get("retired_symbol") and _slot_group(r["cluster"],split_metal) == group_name and r["status"] == "READY"
             and not r.get("research_variant") and (v167 or r.get("family") not in SHADOW_FAMILIES)
             and r.get("entry") and r.get("stop") and r.get("tp")
             and (not r.get("signal_id") or r["signal_id"] not in memory.get("consumed_signals",{}))
@@ -1460,6 +1471,9 @@ def run_scan(*, fetcher=_http_json, now_ms: int | None=None, deposit=100., risk_
     for sym,p in trend_positions.items():
         prior=active_symbols.get(sym)
         if not prior or p.get("processed_until_ts",cut)<prior.get("processed_until_ts",cut): active_symbols[sym]=p
+    # Only an already-open PAPER position may cause retired-symbol data collection.
+    # Research probes have been archived before this point.
+    scan_specs=INSTRUMENTS+tuple(instrument_spec(sym) for sym in universe.RETIRED_SYMBOLS if sym in active_symbols and active_symbols[sym].get('phase')!='PENDING_LIMIT')
     tasks={}; counts={}; denied=set(); http_statuses={}; skipped=False
     def record_error(key, exc, retry=False):
         code=getattr(exc,"code",None)
@@ -1484,7 +1498,7 @@ def run_scan(*, fetcher=_http_json, now_ms: int | None=None, deposit=100., risk_
     if not skipped:
         with ThreadPoolExecutor(max_workers=8) as pool:
             for sym,interval,count in [("BTC_USDT","Min15",100),("BTC_USDT","Min60",40)]+[
-                (spec["symbol"],tf,count) for spec in INSTRUMENTS for tf,count in (("Min1",300),("Min5",500),("Min15",500),("Min60",500),("Hour4",120))]:
+                (spec["symbol"],tf,count) for spec in scan_specs for tf,count in (("Min1",300),("Min5",500),("Min15",500),("Min60",500),("Hour4",120))]:
                 if interval=="Min1" and sym in active_symbols:
                     # Catch up all unseen minutes across normal outages, up to the API window.
                     a=active_symbols[sym]; cursor=a.get("processed_until_ts",a.get("opened_ts") or a.get("placed_ts") or cut)
@@ -1568,7 +1582,7 @@ def run_scan(*, fetcher=_http_json, now_ms: int | None=None, deposit=100., risk_
     invalid_tickers=set()
     # Only this scanner's instruments and BTC affect analysis. An invalid quote
     # must not poison another instrument or suppress closed M1 stop processing.
-    for sym in ("BTC_USDT", *(spec["symbol"] for spec in INSTRUMENTS)):
+    for sym in ("BTC_USDT", *(spec["symbol"] for spec in scan_specs)):
         if sym not in tickers: continue
         try:
             tickers[sym]["_observed_ts"]=_validate_live_ticker(tickers[sym],quote_ts)
@@ -1587,7 +1601,7 @@ def run_scan(*, fetcher=_http_json, now_ms: int | None=None, deposit=100., risk_
     data={(sym,tf): (bars if sym=="BTC_USDT" or tf not in legacy_counts else [b for b in bars if b.ts >= cut-(legacy_counts[tf]+10)*TF_SECONDS[tf]*1000]) for (sym,tf),bars in potential_data.items()}
     history=(memory.get("oil_history") or [])+(memory.get("cm_history") or [])+(memory.get("metal_history") or [])
     results=[]
-    for spec in INSTRUMENTS:
+    for spec in scan_specs:
         sym=spec["symbol"]
         try:
             res=analyze_instrument(spec,ticker=tickers.get(sym) or {},bars_1m=data.get((sym,"Min1"),[]),bars_5m=data.get((sym,"Min5"),[]),
@@ -1640,6 +1654,10 @@ def run_scan(*, fetcher=_http_json, now_ms: int | None=None, deposit=100., risk_
                 except Exception:
                     logging.exception('Independent v16.4 detector failed: %s',sym)
             if paper_funds:research_inputs.setdefault(sym,{})['_v164_funding_fields']=paper_funding
+            if sym in universe.RETIRED_SYMBOLS:
+                res['retired_symbol']=True
+                res.update(status='WATCH',score=0,candidate_diagnostics=[],elapsed_m1_windows=[],direction_diagnostics={})
+                if sym in research_inputs:research_inputs[sym]['_alpha_candidates']=[]
             results.append(res)
         except Exception as exc:
             errors.append(f"{sym}: {type(exc).__name__}")
@@ -1649,7 +1667,7 @@ def run_scan(*, fetcher=_http_json, now_ms: int | None=None, deposit=100., risk_
     timings["scan_s"]=round(time.monotonic()-started,3)
     return {"version":SCANNER_VERSION,"exchange":"MEXC","updated_ts":now,"scan_started_ts":cut,
         "updated_kyiv":datetime.fromtimestamp(now/1000,tz=timezone.utc).astimezone(KYIV_TZ).strftime("%d.%m.%Y %H:%M"),
-        "health":{"status":"DEGRADED" if errors or any(r.get("status_ua")=="ДАНІ НЕСВІЖІ" or not r.get("candles_1m") for r in results) else "OK","timings":timings,"expected_interval_sec":int(os.getenv("MEXC_SCAN_INTERVAL_SEC","180")),"assets":len(results),"errors":len(errors),"recovered":recovered,"derived":derived,"source":"GITHUB_ACTIONS" if os.getenv("GITHUB_RUN_ID") else "WORKER_OR_LOCAL","run_id":os.getenv("GITHUB_RUN_ID"),"run_attempt":os.getenv("GITHUB_RUN_ATTEMPT"),"api_base":MEXC_BASE,"api_http_statuses":http_statuses,"access_denied":bool(denied),"fanout_skipped":skipped},
+        "health":{"status":"DEGRADED" if errors or any(r.get("status_ua")=="ДАНІ НЕСВІЖІ" or not r.get("candles_1m") for r in results) else "OK","timings":timings,"expected_interval_sec":int(os.getenv("MEXC_SCAN_INTERVAL_SEC","180")),"assets":len(results),"expected_assets":len(scan_specs),"errors":len(errors),"recovered":recovered,"derived":derived,"source":"GITHUB_ACTIONS" if os.getenv("GITHUB_RUN_ID") else "WORKER_OR_LOCAL","run_id":os.getenv("GITHUB_RUN_ID"),"run_attempt":os.getenv("GITHUB_RUN_ATTEMPT"),"api_base":MEXC_BASE,"api_http_statuses":http_statuses,"access_denied":bool(denied),"fanout_skipped":skipped},
         "defaults":{"deposit_usdt":deposit,"risk_pct":risk_pct,"max_leverage":max_leverage},
         "btc_macro":btc_macro,"top_pick":top,"instruments":ranked,"ready_count":sum(r["status"]=="READY" for r in ranked),
         "watch_count":sum(r["status"]=="WATCH" for r in ranked),"errors":errors, **({"_v164_inputs":research_inputs,"_v164_flow":micro} if parallel_on or memory.get(parallel.KEY) else {})}
@@ -1764,6 +1782,7 @@ def run_cycle(output: Path, memory_path: Path, notify=False, *, fetcher=_http_js
         deposit=float(os.getenv("BZU_DEPOSIT_USDT","100")); risk=float(os.getenv("BZU_RISK_PCT","3")); lev=float(os.getenv("BZU_MAX_LEVERAGE","5"))
         if not all(math.isfinite(x) and x>0 for x in (deposit,risk,lev)): raise ValueError("Invalid sizing configuration")
         migrate_metal_slot(mem)
+        retirement=universe.retire(mem,int(time.time()*1000))
         # v15.5 uses rolling same-schema PAPER labels only; calibration artifacts are research-only.
         state=run_scan(fetcher=fetcher,deposit=deposit,risk_pct=risk,max_leverage=lev,memory=mem,apply_locks=False,primary_profit=True)
         # Isolated challenger accounts use pre-lock market rows, never primary history or slots.
@@ -1779,6 +1798,7 @@ def run_cycle(output: Path, memory_path: Path, notify=False, *, fetcher=_http_js
         except Exception as exc:
             logging.exception('Independent v16.4 PAPER update failed')
             state['parallel_v164']={'mode':'ERROR','error':type(exc).__name__}
+        state['universe']={'active_symbols':list(universe.ACTIVE_SYMBOLS),'retired_symbols':list(universe.RETIRED_SYMBOLS),'retired_research':retirement}
         state['health']['timings']['parallel_paper_s']=round(time.monotonic()-paper_started,3)
         # Preserve existing entry/initial SL/TP/R. Start new trailing only after migration time.
         for active in (mem.get("oil_active"),mem.get("cm_active"),mem.get("metal_active")):
@@ -1922,7 +1942,7 @@ def run_cycle(output: Path, memory_path: Path, notify=False, *, fetcher=_http_js
         # Fail before advancing the persisted ledger if public JSON is invalid.
         json.dumps(state, ensure_ascii=False, allow_nan=False)
         _atomic_write(memory_path,mem); _atomic_write(output,state)
-        print(f"[MULTI-SCANNER] assets={len(state['instruments'])}/7 fresh={fresh_count} status={state['health']['status']} timings={state['health']['timings']} errors={state['errors']}",flush=True)
+        print(f"[MULTI-SCANNER] assets={len(state['instruments'])}/{len(INSTRUMENTS)} fresh={fresh_count} status={state['health']['status']} timings={state['health']['timings']} errors={state['errors']}",flush=True)
         if notify and state["health"]["status"]!="FAILED_DATA":
             try: maybe_notify(state,memory_path)
             except Exception as exc: logging.warning("Telegram delivery failed: %s",type(exc).__name__)

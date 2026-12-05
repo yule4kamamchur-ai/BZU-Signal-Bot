@@ -230,7 +230,7 @@ def register(memory,items,now):
     spent.update(quota.event(a,a.get('trade_id','')) for a in ledger['resolved'])
     spent.update((str(a.get('symbol','')),str(a['event'])) for a in cancelled)
     for item in items:
-        if not item.get('analysis_fresh'): continue
+        if item.get('retired_symbol') or not item.get('analysis_fresh'): continue
         for d in item.get('candidate_diagnostics',[]):
             key=d.get('signal_id') or str(d.get('signal_known_ts'))+str(d.get('family'))
             key=item['symbol']+':'+key+':'+str(d.get('order_type'))

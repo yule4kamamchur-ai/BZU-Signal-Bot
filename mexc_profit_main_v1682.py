@@ -2,6 +2,7 @@
 Legacy is drain-only. Preserve separate ledgers, never merge or copy trades.
 """
 import mexc_decision_v1688 as decision
+import mexc_universe_v1718 as universe
 import mexc_asset_dna_v171 as dna
 from mexc_profit_v168 import PROFILE, MIN_RISK, MAX_RISK, MIN_TP, budget, positions, rows
 
@@ -34,7 +35,7 @@ def publish(sc,state,memory):
     state['main_summary']=summary if valid else {'mode':'ERROR','error':summary.get('error','PROFILE_UNAVAILABLE')}
     active=positions(book); hist=rows(book,'_history'); by_sym={a['symbol']:a for a in active}
     diag=summary.get('v168',{}) if valid else {}
-    groups={s['symbol']:sc._slot_group(s['cluster']) for s in sc.INSTRUMENTS}
+    groups={s['symbol']:sc._slot_group(s['cluster']) for s in sc.INSTRUMENTS};groups['XPT_USDT']='METAL'
     day=sc._kyiv_day(now)
     all_hist=[]
     for k,g in GROUPS:
@@ -59,7 +60,7 @@ def publish(sc,state,memory):
             row['rejection_codes']=d.get('rejections',[])
             opts=[o for o in d.get('target_options',[]) if not o.get('research_only') and o.get('net_tp_usd') is not None]
             if opts:
-                best=max(opts,key=lambda o:(bool(o.get('eligible')),bool(o.get('money_ok')),decision.option_rank(o)))
+                best=max(opts,key=lambda o:(bool(o.get('eligible')),bool(o.get('money_ok')),tuple(o.get('decision_rank') or decision.option_rank(o)),-float(o.get('barrier_strength') or 0),-float(o.get('barriers') or 0)))
                 row['v168_best_potential']=best
                 if best.get('reason'):row['rejection_codes']=[best['reason']]
                 elif best.get('eligible'):row['rejection_codes']=['V168_NOT_SELECTED']
@@ -78,6 +79,14 @@ def publish(sc,state,memory):
             row.update(status='IN_TRADE',status_ua='ЛІМІТКА ОЧІКУЄ' if a.get('phase')=='PENDING_LIMIT' else 'В УГОДІ',reason_ua='V168_PROFIT_5_7 · '+str(a.get('v167_route',''))+(' · PAPER: структурний вхід, прогноз невалідований' if (a.get('v167_expected') or {}).get('structural_pilot') else ''),lifecycle_quality=a.get('quality'))
             z=a.get('sizing') or {};row['grandfathered_5_7']=not(0<float(z.get('portfolio_reserved_risk_usd',0))<=MAX_RISK+1e-8 and float(z.get('v168_net_tp_usd',0))>=MIN_TP-1e-8)
             if not valid:row['analysis_fresh']=False
-    state['instruments'].sort(key=lambda r:(r['status']!='IN_TRADE',r['symbol']))
+    # Same eligibility and opportunity ranking as the global selection pool.
+    # No price/edge is invented for symbols without a qualified candidate.
+    def opportunity_key(r):
+        o=r.get('v168_best_potential') or {};rank=tuple(o.get('decision_rank') or decision.option_rank(o)) if o else ()
+        return (not bool(o.get('eligible')),not bool(o.get('money_ok')),not bool(o),tuple(-v for v in rank),o.get('barrier_strength') or 0,o.get('barriers') or 0,o.get('rr') or 0,r['symbol'])
+    ranked=sorted((r for r in state['instruments'] if not r.get('retired_symbol')),key=opportunity_key)
+    for i,r in enumerate(ranked,1):r['opportunity_rank']=i
+    state['instruments']=[r for r in state['instruments'] if not r.get('retired_symbol') or r['status']=='IN_TRADE']
+    state['instruments'].sort(key=lambda r:(r['status']!='IN_TRADE',r.get('opportunity_rank',999),r['symbol']))
     state['top_pick']=next((r for r in state['instruments'] if r['status']=='IN_TRADE'),None)
     state['ready_count']=0;state['watch_count']=sum(r['status']=='WATCH' for r in state['instruments'])

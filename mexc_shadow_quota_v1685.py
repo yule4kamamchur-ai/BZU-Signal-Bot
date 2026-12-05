@@ -5,7 +5,8 @@ from collections import Counter, defaultdict, deque
 
 PER_SYMBOL=24
 PER_EVENT=3
-GLOBAL=7*PER_SYMBOL
+from mexc_universe_v1718 import ACTIVE_SYMBOLS
+GLOBAL=len(ACTIVE_SYMBOLS)*PER_SYMBOL
 TTL=48*3600000
 
 

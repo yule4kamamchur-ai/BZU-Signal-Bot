@@ -4,6 +4,7 @@ Historical transfer is weak evidence; exact-policy shadow probes remain distinct
 """
 from __future__ import annotations
 import math, os
+import mexc_universe_v1718 as universe
 from copy import deepcopy
 import mexc_profit_v167 as prev
 import mexc_supertrend_v166 as st
@@ -383,7 +384,7 @@ def research_review(history,now):
 def update(sc,book,state,inputs,transfers=(),allow_new=True,manual_requests=()):
     now=int(state['updated_ts']);book.setdefault('started_ts',now)
     if book.get('last_run_ts',-1)>=now:raise ValueError('Non-monotonic v16.8 time')
-    specs={s['symbol']:s for s in sc.INSTRUMENTS};book['_v167_slots']=[slot(s) for s in specs];book['_v168_asof']=now
+    specs={s['symbol']:s for s in sc.INSTRUMENTS};specs.update({r['symbol']:sc.instrument_spec(r['symbol']) for r in state['instruments'] if r['symbol'] not in specs});book['_v167_slots']=universe.slots(book,[slot(s['symbol']) for s in sc.INSTRUMENTS]);book['_v168_asof']=now
     book['consumed_signals']={k:v for k,v in book.get('consumed_signals',{}).items() if 0<=now-v<DAY}
     book['v168_probe_seen']={k:v for k,v in book.get('v168_probe_seen',{}).items() if 0<=now-v<quota.TTL}
     data={};diag={}
@@ -427,6 +428,8 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True,manual_requests=()):
         series=(m1,m5,m15,h1,h4)
         event_index=None
         d=diag[sym]=dict(disposition='WATCH',candidates=0,rejections=[],target_options=[],entry_routes={},detected=0)
+        if base.get('retired_symbol'):
+            d['entry_routes']=dict.fromkeys(ALL_ROUTES,'DRAIN_ONLY');continue
         if not allow_new or not (base.get('analysis_fresh') and base.get('quote_valid') and base.get('trend_tick_valid') and base.get('contract_spec') and 0<=now-base.get('quote_ts',0)<=60000):
             d['entry_routes']=dict.fromkeys(ALL_ROUTES,'DATA_UNAVAILABLE' if allow_new else 'DRAIN_ONLY');continue
         if not 0<float(base['bid'])<=float(base['ask']) or not math.isfinite(float(base['ask'])):
@@ -438,6 +441,7 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True,manual_requests=()):
         smc_new,smc_reasons=smc.select(sc,base,series,specs[sym],now,book['consumed_signals'],smc_zones,local=local)
         d['local_structure']=local
         d['smc_zones']=[{k:z[k] for k in ('kind','side','low','high','known','step','touches')} for z in sorted(smc_zones,key=lambda z:abs((z['low']+z['high'])/2-float(base['price'])))[:16]] if base.get('price') else []
+        d['asset_dna']=universe.adaptive_profile(sym,m5,h1,float(base['bid']),float(base['ask']),now)
         rebuilt,research_diag=setups.select(sc,base,series,specs[sym],now,book['consumed_signals'])
         d['research24']=research_diag
         candidates=[r for r in raw if route(r) and route(r) not in entries.ROUTES]+[stc]; alternatives=[]
@@ -488,7 +492,7 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True,manual_requests=()):
                 if use_dna:c=dna.tag(c)
                 # Each structural variant is sized on its actual target; no stretching SL.
                 z=size(c,{'_v168_asof':now,'_v167_slots':[]},cap,research=True)
-                option=dict(route=c['v167_route'],rr=c['rr'],tp=c['tp'],entry=c['entry'],stop=c['stop'],side=c['side'],order_type=c['order_type'],band=c.get('v168_tp_band'),barriers=c.get('v168_barrier_count',0),barrier_levels=c.get('v1684_barrier_levels',[])[:20],entry_zone=c.get('v1686_zone'),target_zone=c.get('v1686_target_zone'),target_kind=c.get('target_kind'),projection=c.get('v1688_projection'),stop_pct=100*c['risk']/c['entry'],research_only=name in RESEARCH_ROUTES,eligible=False,money_ok=False)
+                option=dict(route=c['v167_route'],rr=c['rr'],tp=c['tp'],entry=c['entry'],stop=c['stop'],side=c['side'],order_type=c['order_type'],band=c.get('v168_tp_band'),barriers=c.get('v168_barrier_count',0),barrier_strength=c.get('v1684_barrier_strength',0),barrier_levels=c.get('v1684_barrier_levels',[])[:20],entry_zone=c.get('v1686_zone'),target_zone=c.get('v1686_target_zone'),target_kind=c.get('target_kind'),projection=c.get('v1688_projection'),stop_pct=100*c['risk']/c['entry'],research_only=name in RESEARCH_ROUTES,eligible=False,money_ok=False)
                 d['target_options'].append(option)
                 # Learn on economically rejected, but structurally and contract-valid, ideas.
                 c['v1685_features']=potential.features(c,series,now)
@@ -501,6 +505,7 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True,manual_requests=()):
                     watch_pool.append(c)
                     actual=size(c,book,cap)
                     option['money_ok']=z['v168_net_tp_usd']>=dna.minimum_tp(c)-1e-8 and (z['portfolio_reserved_risk_usd']>=dna.RISK_TARGET-1e-8 or not dna.full_risk_required(c))
+                    option['decision_rank']=list(decision.rank(c))
                     option.update(v1711_regime=meta['v1711_regime'],v1711_local_expansion=meta['v1711_local_expansion'])
                     if actual is not None:option.update(net_tp_usd=actual['v168_net_tp_usd'],planned_loss_usd=actual['portfolio_reserved_risk_usd'],risk_status=actual.get('v171_risk_status'))
                     if actual is None or not meta['eligible']:
@@ -587,6 +592,7 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True,manual_requests=()):
         h=book.get(k+'_history',[])
         if len(h)>180:
             old=h[:-180];manual.archive_manual(book,old);from mexc_storage_v1716 import stage
+            universe.add_stats(book.setdefault('v1718_archived_asset_stats',{}),old)
             stage(book,k+'_history',old);book[k+'_history']=h[-180:];arc=book.setdefault('archived',{});vals=[x['net_usd'] for x in old]
             for name,v in dict(net=sum(vals),trades=len(vals),wins=sum(x>0 for x in vals),gross_profit=sum(x for x in vals if x>0),gross_loss=-sum(x for x in vals if x<0)).items():arc[name]=arc.get(name,0)+v
             book['archived_last_closed_ts']=max(book.get('archived_last_closed_ts',0),max(x['closed_ts'] for x in old))
@@ -597,6 +603,7 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True,manual_requests=()):
     for a in active:diag.setdefault(a['symbol'],{}).update(disposition='PENDING_LIMIT' if a['phase']=='PENDING_LIMIT' else 'IN_TRADE',route=a.get('v167_route'),expected=a.get('v167_expected'))
     summary=dict(mode='PAPER_SEPARATE_ACCOUNT',started_ts=book['started_ts'],asof_ts=now,cycles=book['cycles'],initial_deposit=100.,equity_usdt=eq,realised_usdt=net,trades=n,wins=wins,wr_pct=100*wins/n if n else None,pf=gp/gl if gl else None,scan_mdd_usdt=book['mdd'],reserved_usdt=used,risk_budget_usdt=MAX_RISK,risk_policy='V168_SINGLE_RISK',reserved_notional_usdt=nom,margin_used_usdt=margin,notional_cap_usdt=cap['notional_usd'],over_cap=used>MAX_RISK+1e-6 or margin>cap['deposit_usdt']+1e-6,open_count=len(active),open_positions=[{**{k:a.get(k) for k in ('symbol','side','entry','stop','tp','phase','pnl_usd','v167_route','v167_expected','v168_tp_band','v168_barrier_count','v171_runner','v171_asset_class','v171_entry','v171_locked','v1713_runner_state','v1713_release_status','v1713_policy','v1715_decision','v1715_policy')},'planned_loss_usd':exposure(a,now)[0],'net_tp_usd':a['sizing']['v168_net_tp_usd']} for a in active],recent_closed=sorted(hist,key=lambda h:h['closed_ts'],reverse=True)[:3],weekly_closed_usdt=sum(h['net_usd'] for h in hist if h['closed_ts']>=cut) if covered else None,weekly_full=covered and book['started_ts']<=cut,v168=diag,shadow_open=len(book.get('v168_probes',{})),shadow_closed=len(book.get('v168_probe_history',[])),allow_new=allow_new,admissions=book.get('admissions',0),extra_spread_bps=4)
     if position.enabled():summary['position_exit_comparison']=position.compare_summary(book)
+    summary['asset_stats']=universe.asset_stats(book,hist)
     summary['close_origin_stats']=manual.origin_stats(book,hist,n,wins,net)
     summary['manual_results']=receipts
     summary['potential_calibration']=potential.calibration([h for h in hist if not manual.is_manual(h)]+book.get('v168_probe_history',[]),now)

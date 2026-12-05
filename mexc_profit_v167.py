@@ -3,6 +3,7 @@ No changes to v16.6 controls or main account. All decision features are causal.
 """
 from __future__ import annotations
 import math, os
+import mexc_universe_v1718 as universe
 from copy import deepcopy
 from mexc_direction import closed_prefix, trigger_age_limit, contiguous
 from mexc_geometry import geometry, directional_round, POLICY
@@ -192,7 +193,7 @@ def prepare(sc,base,raw,history,unfilled,consumed,now,m1,m5,m15,h1,spec,correlat
 def update(sc,book,state,inputs,allow_new=True):
     now=int(state['updated_ts']);book.setdefault('started_ts',now)
     if book.get('last_run_ts',-1)>=now:raise ValueError('Non-monotonic v16.7 time')
-    specs={s['symbol']:s for s in sc.INSTRUMENTS};book['_v167_slots']=[slot(s) for s in specs]
+    specs={s['symbol']:s for s in sc.INSTRUMENTS};specs.update({r['symbol']:sc.instrument_spec(r['symbol']) for r in state['instruments'] if r['symbol'] not in specs});book['_v167_slots']=universe.slots(book,[slot(s['symbol']) for s in sc.INSTRUMENTS])
     book['consumed_signals']={k:v for k,v in book.get('consumed_signals',{}).items() if 0<=now-v<DAY}
     by={r['symbol']:r for r in state['instruments']};data={};diag={}
     for sym,row in by.items():
@@ -211,7 +212,7 @@ def update(sc,book,state,inputs,allow_new=True):
     history=rows(book,'_history');unfilled=rows(book,'_unfilled');pool=[]
     for sym,(base,raw,m1,m5,m15,h1) in data.items():
         diag[sym]={'disposition':'WATCH','candidates':0,'detected':len(raw),'rejections':[]}
-        if not allow_new or book.get(slot(sym)+'_active') or not (base.get('analysis_fresh') and base.get('quote_valid') and base.get('trend_tick_valid') and base.get('contract_spec') and 0<=now-base.get('quote_ts',0)<=60000):continue
+        if base.get('retired_symbol') or not allow_new or book.get(slot(sym)+'_active') or not (base.get('analysis_fresh') and base.get('quote_valid') and base.get('trend_tick_valid') and base.get('contract_spec') and 0<=now-base.get('quote_ts',0)<=60000):continue
         if not (0<float(base['bid'])<=float(base['ask']) and math.isfinite(float(base['ask']))):continue
         co={other:correlation(m5,d[3]) for other,d in data.items() if other!=sym}
         stc=st.select(sc,base,[],book['consumed_signals'],now,'ST_M15_ADAPTIVE',m1=m1,m15=m15,h1=h1,contract=base['contract_spec'],spec=specs[sym])

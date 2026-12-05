@@ -238,7 +238,7 @@ def update(book,items,now,*,deposit=100.,risk_pct=3.,max_leverage=5.,fee=.0002,s
         if not had_position:
             # Compare the two strategies without forcing H1 confirmation of range trades.
             # Same-symbol simultaneous valid signals: prefer H1 if executable; otherwise range.
-            common=quote_ok and item.get('trend_tick_valid') and m1 and 0<=now-(int(m1[-1]['t'])*1000+MINUTE)<=2*MINUTE
+            common=not item.get('retired_symbol') and quote_ok and item.get('trend_tick_valid') and m1 and 0<=now-(int(m1[-1]['t'])*1000+MINUTE)<=2*MINUTE
             opts=[]
             for st,z,events in (('TREND_H1',sig,seen),('RANGE_M15',rs,seen_range)):
                 if z and z['side'] and 0<=now-z['signal_ts']<=15*MINUTE and events.get(sym,0)<z['signal_ts']:

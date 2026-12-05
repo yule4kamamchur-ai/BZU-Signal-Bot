@@ -4,6 +4,7 @@ OHLC zones are proxies, not observations of resting client stops.
 """
 from __future__ import annotations
 import math, os
+import mexc_universe_v1718 as universe
 from statistics import mean
 from mexc_direction import contiguous, scale
 from mexc_geometry import directional_round
@@ -32,6 +33,7 @@ def evidence(c,history,now):
     """First placed variant per episode, no future labels or cross-class transfer."""
     cls=asset_class(c['symbol']);side=c['side'];route=c['v167_route'];seen={};exact={};route_exact={}
     for h in history:
+        if (c['symbol'] in universe.NEW_SYMBOLS or h.get('symbol') in universe.NEW_SYMBOLS) and h.get('symbol')!=c['symbol']:continue
         if not h.get('symbol') or asset_class(h.get('symbol'))!=cls or h.get('side')!=side or h.get('v167_route')!=route:continue
         end=h.get('closed_ts');start=h.get('placed_ts') or h.get('opened_ts');v=h.get('net_r');key=h.get('signal_event_key') or h.get('trade_id')
         if not key or not isinstance(end,int) or not isinstance(start,int) or not start<end<now or now-end>21*86400000 or h.get('quality') not in ('OBSERVED_M1','AMBIGUOUS_LIMIT_FILL') or h.get('cost_status')!='FUNDING_SETTLED_RATE_MARK_PROXY' or not isinstance(v,(int,float)) or not math.isfinite(v):continue
@@ -71,9 +73,15 @@ def displaced(c,series,zones,now):
     a=scale(five);ah=scale(hour)
     if not a or not ah:return [],'V171_H1_STRUCTURE_UNAVAILABLE'
     quote=bid if s==1 else ask;levels=[]
+    profile=universe.adaptive_profile(c['symbol'],five,hour,bid,ask,now)
+    if c['symbol'] in universe.NEW_SYMBOLS and profile is None:return [],'V1718_DNA_DATA_UNAVAILABLE'
+    if profile and not profile['liquidity_ok']:return [],'V1718_SPREAD_TOO_WIDE'
+    floor=profile['stop_min'] if profile else H1_STOP_MIN
+    ceiling=profile['stop_max'] if profile else H1_STOP_MAX
+    offset=profile['offset_atr'] if profile else .65
     # Past confirmed swings only; place beyond the obvious swing, not on it.
     for p,known in _pivots(five[-30:],s,300000):
-        levels.append((p-s*.65*a,p,known,'M5_SWEEP_PROXY'))
+        levels.append((p-s*offset*a,p,known,'M5_SWEEP_PROXY'))
     for z in zones:
         if z.get('kind')=='ORDER_BLOCK' and z.get('side')==s and z.get('known',now+1)<=now:
             levels.append((z['low'] if s==1 else z['high'],z['low'] if s==1 else z['high'],z['known'],'OB_DISTAL'))
@@ -84,12 +92,12 @@ def displaced(c,series,zones,now):
         stops=[]
         for anchor,anchor_known in anchors:
             stop=directional_round(anchor-s*max(2*tick,.1*ah),tick,-s);d=s*(e-stop)
-            if stop>0 and H1_STOP_MIN-1e-10<=d/e<=H1_STOP_MAX+1e-10 and s*(quote-stop)>0:stops.append((d,stop,anchor,anchor_known))
+            if stop>0 and floor-1e-10<=d/e<=ceiling+1e-10 and s*(quote-stop)>0:stops.append((d,stop,anchor,anchor_known))
         if not stops:continue
         d,stop,anchor,anchor_known=min(stops)
         if ask-bid>.20*d:continue
         # The old target is not evidence for the new geometry. Search anew.
-        r=rates(c['symbol'],'LIMIT');x={**c,**r,'entry':e,'stop':stop,'risk':d,'tp':e+s*d,'target_kind':'SMC_PLACEHOLDER','order_type':'LIMIT','maker_pullback':True,'alpha_limit_strict':True,'limit_ttl_min':45,'fee_rate':(r['entry_fee_rate']+r['exit_fee_rate'])/2,'slippage_rate':(r['entry_slip_rate']+r['exit_slip_rate'])/2,'spread_cost_rate':.0004+(ask-bid)/(2*e),'signal_id':str(c['signal_id'])+':DNA:'+str(e),'v171_entry':{'kind':kind,'level':level,'known':known,'h1_anchor':anchor,'h1_known':anchor_known,'offset_atr':.65 if kind=='M5_SWEEP_PROXY' else None},'v1684_entry_optimizer':True,'structural_anchor':anchor}
+        r=rates(c['symbol'],'LIMIT');x={**c,**r,'entry':e,'stop':stop,'risk':d,'tp':e+s*d,'target_kind':'SMC_PLACEHOLDER','order_type':'LIMIT','maker_pullback':True,'alpha_limit_strict':True,'limit_ttl_min':45,'fee_rate':(r['entry_fee_rate']+r['exit_fee_rate'])/2,'slippage_rate':(r['entry_slip_rate']+r['exit_slip_rate'])/2,'spread_cost_rate':.0004+(ask-bid)/(2*e),'signal_id':str(c['signal_id'])+':DNA:'+str(e),'v171_entry':{'kind':kind,'level':level,'known':known,'h1_anchor':anchor,'h1_known':anchor_known,'offset_atr':offset if kind=='M5_SWEEP_PROXY' else None,'adaptive_profile':profile},'v1684_entry_optimizer':True,'structural_anchor':anchor}
         seen.add(e);out.append(x)
         if len(out)>=2:break
     return out,'V171_NO_DISPLACED_STRUCTURE' if not out else 'V171_DISPLACED_LIMIT'

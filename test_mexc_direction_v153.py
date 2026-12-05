@@ -30,7 +30,7 @@ def fixture(side=-1,symbol='LINK_USDT'):
     # Five subsequent M1 bars reproduce the last M5 OHLC without invalidating the older thesis.
     post=[(99.26,99.31,99.25,99.30),(99.30,99.34,99.29,99.32),(99.32,99.33,99.20,99.23),(99.23,99.28,99.22,99.26),(99.26,99.30,99.25,99.28)]
     for j,p in enumerate(post): m1[-5+j]=bar(m1[-5+j].ts,*p,20)
-    kw=dict(spec=next(s for s in ms.INSTRUMENTS if s['symbol']==symbol),bars_5m=m5,bars_1m=m1,bars_15m=series(900000,110,.035),bars_1h=series(3600000,50,.06),bars_4h=series(14400000,35,.10),btc_bars_15m=series(900000,110,.08),ticker={'lastPrice':99.28,'bid1':99.27,'ask1':99.29},tick=.01,btc_macro={'state':'BULLISH','side':1},now_ms=T)
+    kw=dict(spec=ms.instrument_spec(symbol),bars_5m=m5,bars_1m=m1,bars_15m=series(900000,110,.035),bars_1h=series(3600000,50,.06),bars_4h=series(14400000,35,.10),btc_bars_15m=series(900000,110,.08),ticker={'lastPrice':99.28,'bid1':99.27,'ask1':99.29},tick=.01,btc_macro={'state':'BULLISH','side':1},now_ms=T)
     if side==1:
         for k in ('bars_5m','bars_1m','bars_15m','bars_1h','bars_4h','btc_bars_15m'): kw[k]=mirror(kw[k])
         kw['ticker']={'lastPrice':100.72,'bid1':100.71,'ask1':100.73}

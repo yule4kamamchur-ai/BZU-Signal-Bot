@@ -169,7 +169,7 @@ class StrategyTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             state=Path(d)/'state.json'; mem=Path(d)/'mem.json'
             first=ms.run_cycle(state,mem,fetcher=fetch)
-            self.assertEqual(first['health']['fresh_quotes'],7); self.assertGreater(peak,1)
+            self.assertEqual(first['health']['fresh_quotes'],9); self.assertGreater(peak,1)
             self.assertTrue(state.exists() and mem.exists()); self.assertNotIn('candles_1m',first['instruments'][0])
             def broken(_): raise OSError('offline')
             second=ms.run_cycle(state,mem,fetcher=broken)

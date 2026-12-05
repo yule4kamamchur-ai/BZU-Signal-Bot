@@ -118,7 +118,7 @@ def update(sc,root,state,inputs,flow,allow_new=True,legacy_ledger=(),primary_pro
                     # Market/funding data come from the same scan, not from another account's signal.
                     st_base={**base,**{k:row.get(k) for k in ('analysis_fresh','quote_valid','trend_tick_valid','quote_ts','bid','ask')}}
                     if not profile_allow:st_base['analysis_fresh']=False
-                    item=v166.select(sc,st_base,history,book.get('consumed_signals',{}),now,profile,m1=m1,m15=bars(sc,row.get('candles_15m',[])),h1=bars(sc,row.get('_trend_h1',[])),contract=row.get('contract_spec'),spec=next(x for x in sc.INSTRUMENTS if x['symbol']==sym))
+                    item=v166.select(sc,st_base,history,book.get('consumed_signals',{}),now,profile,m1=m1,m15=bars(sc,row.get('candles_15m',[])),h1=bars(sc,row.get('_trend_h1',[])),contract=row.get('contract_spec'),spec=sc.instrument_spec(sym))
                     if profile=='ST_M15_HYBRID' and profile_allow and candidates:
                         # Keep all legacy detector families and existing shadow-only restrictions.
                         legacy=v165.choose(base,v166.stress_legacy(candidates),history,book.get('consumed_signals',{}),now,'EQ3_COST',m1=m1,m5=m5,atr_fn=sc.atr,contract=row.get('contract_spec'),available_risk=max(0.,cap['risk_usd']-sc._reserved(book)[0]),flow=snap)
@@ -127,6 +127,7 @@ def update(sc,root,state,inputs,flow,allow_new=True,legacy_ledger=(),primary_pro
                 else:
                     chooser=v165.choose if is_new else choose
                     item=chooser(base,candidates,history,book.get('consumed_signals',{}),now,profile,m1=m1,m5=m5,atr_fn=sc.atr,contract=row.get('contract_spec'),available_risk=max(0.,cap['risk_usd']-sc._reserved(book)[0]),flow=snap)
+                if row.get('retired_symbol'):item.update(status='WATCH',score=0)
                 # Candidate generator uses parent budget; recompute under fixed account defaults.
                 if item.get('status')=='READY':
                     item['sizing']=sc.compute_sizing(item['entry'],item['stop'],item['tp'],deposit=100.,risk_pct=3.*float(item['risk_multiplier']),max_leverage=5.)
