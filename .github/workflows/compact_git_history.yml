@@ -47,6 +47,8 @@ jobs:
               print(f"OK: {fn} ({sz_mb:.2f} MB) — валідний JSON")
           PYCODE
 
+          python3 mexc_storage_v17181.py --verify
+
           TOTAL_SIZE=$(du -sh --exclude=.git . | cut -f1)
           OLD_SHA=$(git rev-parse HEAD)
           echo "Поточна гілка: ${BOT_BRANCH}"
