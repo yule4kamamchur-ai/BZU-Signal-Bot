@@ -26,4 +26,5 @@ def export(memory,out,archive_dir=None):
     (out/'manifest.json').write_text(json.dumps({'snapshot_rows':count,'retained_cycles':len(samples),'hot_cycles':len(root.get('samples',[])),'discarded_cycles':root.get('discarded_samples',0),'latest_ts':root.get('last_sample_ts'),'schema_fields':fields,'latency':root.get('latency',{}),'scope':'RETAINED_REST_SNAPSHOTS_NOT_CONTINUOUS_FLOW'},indent=2))
 
 if __name__=='__main__':
-    p=argparse.ArgumentParser();p.add_argument('--memory',type=Path,default=Path('multi_scanner_memory.json'));p.add_argument('--out',type=Path,default=Path('v164_live_evidence'));a=p.parse_args();export(json.loads(a.memory.read_text()),a.out,a.memory.parent/'research_archive')
+    from mexc_storage_v17181 import load_memory
+    p=argparse.ArgumentParser();p.add_argument('--memory',type=Path,default=Path('multi_scanner_memory.json'));p.add_argument('--out',type=Path,default=Path('v164_live_evidence'));a=p.parse_args();export(load_memory(a.memory),a.out,a.memory.parent/'research_archive')

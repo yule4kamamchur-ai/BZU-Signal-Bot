@@ -76,7 +76,9 @@ def main():
     # Never silently create an empty journal while migrating an existing bot.
     if not memory.exists() and os.getenv('BZU_ALLOW_EMPTY_LEDGER')!='1':
         raise RuntimeError('Copy latest multi_scanner_memory.json into MEXC_DATA_DIR, or explicitly set BZU_ALLOW_EMPTY_LEDGER=1 for a NEW ledger')
-    if memory.exists(): json.loads(memory.read_text())
+    if memory.exists():
+        from mexc_storage_v17181 import load_memory
+        load_memory(memory)
     worker_lock=open(data/'.worker.lock','a')
     fcntl.flock(worker_lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
     deadline=int(os.getenv('MEXC_CYCLE_TIMEOUT_SEC',str(min(150,interval-10))))

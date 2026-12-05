@@ -145,7 +145,7 @@
     LOCAL_BREAK_FAILED:'Локальний пробій не втримався',LOCAL_M5_OPPOSING:'M1 не зламав зустрічну структуру M5',SMC_COUNTER_LOCAL_WAIT_REACTION:'Контртрендова зона — очікуємо реакцію',NO_LOCAL_BREAK:'Немає нового локального пробою',
     SMC_NO_LIVE_ZONE:'Немає актуальної структурної зони',SMC_WAIT_RETEST:'Очікуємо ретест',SMC_NO_STRUCTURAL_TARGET:'Немає структурної цілі',V1688_NEGATIVE_POLICY:'Накопичена негативна статистика цієї політики',V1688_UNGROUNDED_TARGET:'Немає підтвердженої зони або структурної проєкції TP',V1688_INVALID_STRUCTURAL_PILOT:'Некоректна структурна конструкція',V168_FORECAST_UNCERTAIN:'Недостатньо підстав для PAPER-входу',V168_NEGATIVE_EVIDENCE:'Негативна історія сумісних входів',INVALIDATED:'Структуру зламано',CHASE_OR_REVERSED:'Ціна відійшла від точки входу',STOP_OR_SPREAD:'Непридатний SL або спред',DATA_GAP_AFTER_TRIGGER:'Розрив даних після сигналу',
     V168_NOT_SELECTED:'Інша можливість має пріоритет',V168_NO_CONFIRMED_ROUTE:'Очікуємо структурний вхід',
-    V1718_DNA_DATA_UNAVAILABLE:'Недостатньо даних Asset-DNA',V1718_SPREAD_TOO_WIDE:'Завеликий спред',
+    V1718_DNA_DATA_UNAVAILABLE:'Недостатньо даних Asset-DNA',V1718_SPREAD_TOO_WIDE:'Завеликий спред',V17181_NO_ENTRY_ZONE:'Немає актуальної LIMIT-зони',V17181_NO_H1_ANCHOR:'Немає підтвердженої H1-опори',V17181_H1_STOP_OUTSIDE_BAND:'Структурний SL поза ATR-коридором',
     V171_NET_TP_LT_8:'Структурний орієнтир менше 8 USDT',V171_FULL_RISK_UNAVAILABLE:'Повний ризик 4,50–5 USDT недоступний',V171_H1_STRUCTURE_UNAVAILABLE:'Недостатньо свіжої H1-структури',V171_NO_DISPLACED_STRUCTURE:'Немає зони входу / H1 SL',V171_NEGATIVE_EXACT_POLICY:'Негативна статистика нової політики',V1711_PRIOR_ROUTE_WEAK:'Слабка статистика — Shadow',V1711_IGNITION_NEEDS_LOCAL_STRUCTURE:'Імпульс M1 без підтримки локальної структури M5',V1711_FLAT_WITHOUT_BREAK:'Флет без локального розширення або sweep',V1711_LOCAL_OPPOSING:'Сильний зустрічний локальний рух',V168_RISK_LT_4_40:'Старе правило мінімального ризику (історія)',V168_NET_TP_LT_7:'Чистий потенціал менше 7 USDT',V168_ACTIVE_RISK_BUSY:'Ризик зайнятий',V168_PRIOR_UNCERTAIN_OR_NONPOSITIVE:'Немає позитивної оцінки — Shadow',V168_STOP_TOO_TIGHT:'SL менше структурного мінімуму активу',V168_TARGET_R_RANGE:'Ціль поза 1,8R / непідтверджена дальня ціль',V168_MARGIN:'Недостатньо маржі',V168_SYMBOL_BUSY:'Актив уже зайнятий',V168_ROUTE_REVALIDATION:'Маршрут не підтверджено',V168_PROFILE_UNAVAILABLE:'Профіль 5/7 не оновлено',V168_RISK_OVER_5:'Ризик перевищує 5 USDT',ST_NO_M1_PULLBACK:'Немає мікровідкату M1',ST_FLAT_REGIME:'Флет',ST_STOP_OR_SPREAD:'SL або спред',ST_DATA_UNAVAILABLE:'Недостатньо даних',ST_CONSUMED:'Сигнал використано',ST_INVALIDATED:'Структуру зламано',ST_LATE_OR_REVERSED:'Рух уже пройшов або розвернувся',
     MISSING_CONTRACT_SPEC:'Немає параметрів контракту MEXC', BELOW_MIN_RISK_BUDGET:'Недостатньо вільного ризику', BELOW_MIN_ALLOCATED_RISK:'Надто малий фактичний ризик', BELOW_MIN_NOTIONAL:'Номінал менше 5 USDT', BELOW_MIN_CONTRACTS:'Менше мінімуму контрактів', INVALID_INPUT_OR_BUDGET:'Некоректні дані для розміру позиції', BUDGET_ROUNDING_ERROR:'Перевищення бюджету після округлення',
     PORTFOLIO_BUDGET:'Вичерпано бюджет ризику', CLUSTER_BUSY:'Торговий слот зайнятий',
@@ -209,7 +209,8 @@
 
   function destroyLwc() {
     if (chart) {
-      try { chart.remove(); } catch (_) {}
+      try { chartMarkers?.detach?.(); chart.remove(); } catch (_) {}
+      chartMarkers=null;chartScaleLevels=[];chartTick=null;
       chart = null;
       candleSeries = null;
       priceLines = [];
@@ -286,6 +287,12 @@
   const KLINE_TF = {'1m':['Min1',60], '5m':['Min5',300], '15m':['Min15',900]};
   let klineFeed = null, klineSubscription = null, chartFeedKey = '', chartDisplayLast = 0;
   let chartNoteBase = '', chartQuoteText = '', wsLastMessage = 0;
+  let chartMarkers = null, chartScaleLevels = [], chartTick = null;
+  let deliveryMetrics=null, eventSeen=null;
+  function autoscaleTradeLevels(original){
+    const base=original();if(!base?.priceRange||!chartScaleLevels.length)return base;
+    return {...base,priceRange:{minValue:Math.min(base.priceRange.minValue,...chartScaleLevels),maxValue:Math.max(base.priceRange.maxValue,...chartScaleLevels)}};
+  }
   const feedKey = (symbol,tf) => `${symbol}:${tf}`;
   function validMarketBar(t,o,h,l,c,step,now=Date.now()) {
     const [time,open,high,low,close]=[t,o,h,l,c].map(Number);
@@ -296,15 +303,15 @@
     return klineFeed?.key===feedKey(selectedSymbol,selectedTf)?klineFeed:null;
   }
   function mergedChartBars(base,feed=currentFeed()) {
-    const end=base.at(-1)?.time||0;
-    return [...base,...(feed?[...feed.bars.values()].map(x=>x.bar).filter(b=>b.time>end).sort((a,b)=>a.time-b.time):[])];
+    const byTime=new Map();const first=base[0]?.time||0;
+    if(feed)for(const {bar} of feed.bars.values())if(bar.time>=first)byTime.set(bar.time,bar);
+    for(const bar of base)byTime.set(bar.time,bar);
+    return [...byTime.values()].sort((a,b)=>a.time-b.time);
   }
   function chartGap(feed=currentFeed()) {
     if(!feed)return false;
     const bars=mergedChartBars(lastBars,feed);
-    // Only check the bridge to the live feed; the original snapshot may have gaps.
-    const begin=Math.max(1,lastBars.length);
-    return bars.some((b,i)=>i>=begin&&b.time-bars[i-1].time>feed.step);
+    return bars.some((b,i)=>i>0&&b.time-bars[i-1].time>feed.step);
   }
   function refreshChartNote() {
     const note=$('ms-chart-note');if(!note||note.hidden||!chartNoteBase)return;
@@ -312,7 +319,7 @@
     if(f&&chartMode==='levels'){
       const now=Date.now();
       const forming=chartDisplayLast===Math.floor(now/1000/f.step)*f.step;
-      if(f.gap) extra=' · Пропуск свічок: відновлюємо MEXC';
+      if(f.gap) extra=f.loading?' · Пропуск свічок: відновлюємо MEXC':f.recoveryFailed?' · Пропуск свічок: MEXC недоступний, повторимо':' · Пропуск свічок: очікуємо дані MEXC';
       else if(f.lastWs&&now-f.lastWs<=30000&&ws?.readyState===1)extra=forming?' · WS: поточна свічка формується':' · WS: свічки';
       else if(f.lastRest&&now-f.lastRest<=30000)extra=forming?' · REST: поточна свічка (знімок)':' · REST: свічки';
       else extra=' · Живі свічки: очікуємо MEXC';
@@ -352,7 +359,11 @@
       const end=Math.floor(now/1000);
       const item=latestData?.instruments?.find(x=>x.symbol===feed.symbol);
       const snapshotBars=selectedTf==='1m'?item?.chart_candles_1m:selectedTf==='5m'?item?.candles_5m:item?.candles_15m;
-      const from=(chartFeedKey===feed.key?lastBars.at(-1)?.time:Number(snapshotBars?.at(-1)?.t))||end-feed.step*100;
+      const combined=chartFeedKey===feed.key?mergedChartBars(lastBars,feed):[];
+      const gapAt=combined.findIndex((b,i)=>i>0&&b.time-combined[i-1].time>feed.step);
+      let from=gapAt>0?combined[gapAt-1].time+feed.step:(chartFeedKey===feed.key?lastBars.at(-1)?.time:Number(snapshotBars?.at(-1)?.t));
+      if(from>=10000000000)from/=1000;
+      if(!from)from=end-feed.step*100;
       const start=Math.max(end-feed.step*240,Math.min(from,end-feed.step*3));
       const url=`https://api.mexc.com/api/v1/contract/kline/${encodeURIComponent(feed.symbol)}?interval=${feed.interval}&start=${start}&end=${end}`;
       const resp=await fetch(url,{cache:'no-store',credentials:'omit',signal:controller.signal});
@@ -371,8 +382,8 @@
         storeLiveBar(feed,bar,'REST',now);
       }
       if(!valid)throw new Error('No valid candles');
-      feed.lastRest=Date.now();refreshLiveChart(feed);
-    }catch(_){/* scanner history remains visible; no synthetic data */}
+      feed.lastRest=Date.now();feed.recoveryFailed=false;refreshLiveChart(feed);
+    }catch(_){feed.recoveryFailed=true;/* scanner history remains visible; no synthetic data */}
     finally{clearTimeout(timer);feed.loading=false;refreshChartNote();}
   }
   function syncKlineSubscription(force=false){
@@ -418,9 +429,6 @@
     if (legend) legend.hidden = false;
 
     if (typeof window.LightweightCharts === 'undefined') { bzuBox.textContent = 'Графік рівнів недоступний: бібліотека не завантажилась. Спробуйте TradingView або оновіть сторінку.'; if (legend) legend.hidden=true; return; }
-    destroyLwc();
-    bzuBox.innerHTML = '';
-
     // Never substitute another timeframe or graft a live ticker onto a closed candle.
     const raw = (selectedTf === '1m' ? item.chart_candles_1m : selectedTf === '5m' ? item.candles_5m : item.candles_15m) || [];
     const bars = raw
@@ -436,18 +444,25 @@
     const feed=currentFeed();
     const displayBars=mergedChartBars(bars,feed);
     if (!displayBars.length) {
-      bzuBox.innerHTML = '<div class="ms-empty">Очікуємо підтверджені свічки цього таймфрейму після наступного циклу…</div>';
+      destroyLwc();bzuBox.innerHTML = '<div class="ms-empty">Очікуємо підтверджені свічки цього таймфрейму після наступного циклу…</div>';
       const note = $('ms-chart-note');
       if (note) note.hidden = true;
       return;
     }
-    lastBars = bars;
-
     const tick = item.tick || 0.01;
+    const key=feedKey(item.symbol,selectedTf);
+    const reuse=Boolean(chart&&candleSeries&&chartFeedKey===key&&chartTick===tick&&typeof candleSeries.removePriceLine==='function'&&(!chartMarkers||typeof chartMarkers.setMarkers==='function'||typeof chartMarkers.detach==='function'));
+    if(!reuse){destroyLwc();bzuBox.innerHTML='';}
+    else {
+      for(const line of priceLines)candleSeries.removePriceLine(line);priceLines=[];
+      if(chartQuoteLine){candleSeries.removePriceLine(chartQuoteLine);chartQuoteLine=null;}
+    }
+    lastBars = bars;chartTick=tick;
+
     const dec = tick > 0 && tick < 1 ? Math.min(6, Math.max(0, Math.round(-Math.log10(tick)))) : 2;
     const width = Math.max(280, bzuBox.clientWidth || 480);
 
-    chart = window.LightweightCharts.createChart(bzuBox, {
+    if(!reuse){chart = window.LightweightCharts.createChart(bzuBox, {
       width,
       height: Math.max(260, bzuBox.clientHeight || 350),
       autoSize: true,
@@ -469,11 +484,12 @@
       wickUpColor: '#22c55e',
       wickDownColor: '#ef4444',
       priceFormat: { type: 'price', precision: dec, minMove: tick },
+      autoscaleInfoProvider:autoscaleTradeLevels,
     };
     candleSeries = (typeof chart.addSeries === 'function' && window.LightweightCharts.CandlestickSeries)
       ? chart.addSeries(window.LightweightCharts.CandlestickSeries, opts)
       : chart.addCandlestickSeries(opts);
-
+    }
     candleSeries.setData(displayBars);
     chartFeedKey=feedKey(item.symbol,selectedTf);chartDisplayLast=displayBars.at(-1)?.time||0;if(feed)feed.gap=chartGap(feed);
 
@@ -484,6 +500,7 @@
     const runnerState = item.v171_runner && item.v1713_runner_state;
     const tpP = showLevels ? posNum(item.tp) : null;
     const beP = showLevels ? posNum(item.be_trigger) : null;
+    chartScaleLevels=[entryP,stopP,tpP,beP].filter(v=>v!==null);
     if (legend) legend.hidden = !showLevels;
     const targetLegend = $('ms-legend-tp');
     if(targetLegend) targetLegend.textContent = item.v171_runner ? (runnerState?.initial_target_reached ? (runnerState.next_target&&!runnerState.next_target.projected?'● Орієнтир досягнуто · структурна зона':'● Орієнтир досягнуто') : '● Орієнтир Runner') : '● TP';
@@ -505,6 +522,7 @@
       tp1Legend.textContent = `● TP1 (${Math.round(100*Number(item.partial_pct ?? .5))}%)`;
     }
     if (tp1P !== null) {
+      chartScaleLevels.push(tp1P);
       priceLines.push(candleSeries.createPriceLine({price:tp1P,color:'rgba(56,189,248,0.65)',lineWidth:1,lineStyle:2,axisLabelVisible:true,title:''}));
     }
     if (tpP !== null) {
@@ -514,7 +532,7 @@
     }
     if (showLevels && runnerState?.initial_target_reached && runnerState.next_target && !runnerState.next_target.projected) {
       const z=runnerState.next_target;
-      for (const p of [...new Set([Number(z.low),Number(z.high)])]) if (Number.isFinite(p) && p>0) priceLines.push(candleSeries.createPriceLine({price:p,color:'rgba(34,197,94,0.8)',lineWidth:1,lineStyle:2,axisLabelVisible:true,title:'Наступна ціль'}));
+      for (const p of [...new Set([Number(z.low),Number(z.high)])]) if (Number.isFinite(p) && p>0) {chartScaleLevels.push(p);priceLines.push(candleSeries.createPriceLine({price:p,color:'rgba(34,197,94,0.8)',lineWidth:1,lineStyle:2,axisLabelVisible:true,title:'Наступна ціль'}));}
     }
     if (beP !== null) {
       priceLines.push(candleSeries.createPriceLine({
@@ -536,7 +554,9 @@
       }
       const closed=(latestData?.closed_history||[]).filter(h=>h.symbol===item.symbol&&h.v1713_policy).sort((a,b)=>b.closed_ts-a.closed_ts).slice(0,3);
       for(const h of closed){add(h.v1714_exit_evidence?.bar_start_ts??h.closed_ts,Number(h.side)===1?'aboveBar':'belowBar',Number(h.net_usd)>=0?'#22c55e':'#ef4444','square',`${h.reason==='V1715_THESIS_INVALIDATED'?'Втрата торгової ідеї':h.reason==='V1713_IMPULSE_EXHAUSTED'?'Завершення імпульсу':'Вихід'} ${fmtPrice(h.exit,item.tick)} · ${Number(h.net_usd).toFixed(2)}$`);}
-      if(markers.length)window.LightweightCharts.createSeriesMarkers(candleSeries,markers.sort((a,b)=>a.time-b.time));
+      markers.sort((a,b)=>a.time-b.time);
+      if(chartMarkers?.setMarkers)chartMarkers.setMarkers(markers);
+      else {chartMarkers?.detach?.();chartMarkers=markers.length?window.LightweightCharts.createSeriesMarkers(candleSeries,markers):null;}
     }
     const wsTs = Number(livePriceTs[item.symbol] || 0);
     const restTs = Number(item.quote_ts || 0);
@@ -553,7 +573,9 @@
       }
       chartNoteBase=msg;chartQuoteText=chartQuoteLine ? ' Сіра лінія — поточна ціна ('+(fresh(wsTs)&&posNum(livePrices[item.symbol])!==null?'WS':'REST')+').' : '';refreshChartNote();
     }
-    chart.timeScale().fitContent();
+    if(typeof candleSeries.applyOptions==='function')candleSeries.applyOptions({autoscaleInfoProvider:autoscaleTradeLevels});
+    if(!reuse)chart.timeScale().fitContent();
+    if(feed?.gap)recoverKlines(feed);
   }
 
   function kyivChartTime(ms, seconds = false) {
@@ -807,7 +829,9 @@
       const perf = health.timings && Number.isFinite(health.timings.scan_s) ? ` · аналіз ${health.timings.scan_s.toFixed(1)} с` : '';
       updEl.textContent = `${statusLabel}: ${data.updated_kyiv || '—'} Київ · ${ageTag} · цикл ${interval/60} хв${perf}${health.errors ? ' · помилок '+health.errors : ''}${Number.isInteger(health.fresh_quotes) ? ' · REST '+health.fresh_quotes+'/'+(health.expected_assets||health.assets||9) : ''}${scannerFetchError ? ' · помилка завантаження' : ''}${attempt}${sourceTag}${liveTag}`;
       updEl.classList.toggle('ms-dn',stale);
-      updEl.title = [(data.errors || []).join('\n'),health.last_error, health.api_base ? `REST: ${health.api_base}` : '', health.fanout_skipped ? 'Запити зупинені після двох відмов API' : '', health.run_id ? `GitHub run: ${health.run_id}` : '', health.recovered?.length ? `Відновлено: ${health.recovered.join(', ')}` : '', health.derived?.length ? `Агреговано: ${health.derived.join(', ')}` : '',fetchDetails].filter(Boolean).join('\n');
+      const delivery=deliveryMetrics?.revision===snapshotClock(data)?deliveryMetrics:null;
+      const storage=data.system_storage?.archive_health;
+      updEl.title = [delivery?`Завантаження стану: ${(delivery.downloadMs/1000).toFixed(2)} с; від готовності стану: ${delivery.readyAgeMs===null?'—':(delivery.readyAgeMs/1000).toFixed(2)+' с'}; від індексу подій: ${delivery.indexToStateMs===null?'—':(delivery.indexToStateMs/1000).toFixed(2)+' с'}; від відповіді Telegram API: ${delivery.telegramDeltaMs===null?'—':(delivery.telegramDeltaMs/1000).toFixed(2)+' с'} (за годинником пристрою)`:'',storage?.status==='INCOMPLETE'?`Архів історії неповний: ${storage.missing.length} відсутніх, ${storage.invalid.length} некоректних пакетів`:'',(data.errors || []).join('\n'),health.last_error, health.api_base ? `REST: ${health.api_base}` : '', health.fanout_skipped ? 'Запити зупинені після двох відмов API' : '', health.run_id ? `GitHub run: ${health.run_id}` : '', health.recovered?.length ? `Відновлено: ${health.recovered.join(', ')}` : '', health.derived?.length ? `Агреговано: ${health.derived.join(', ')}` : '',fetchDetails].filter(Boolean).join('\n');
 
     }
   }
@@ -1603,7 +1627,7 @@
       const newer=d=>d&&(d.revision>snapshotClock(latestData)||(d.revision===snapshotClock(latestData)&&d.updated_ts>Number(latestData?.updated_ts||0)));
       const indices=await Promise.all(urls.map(async url=>{
         const c=new AbortController(),timer=setTimeout(()=>c.abort(),2500);
-        try{const r=await fetch(`${url}${url.includes('?')?'&':'?'}t=${Math.floor(now/3000)}`,{cache:'no-store',credentials:'omit',signal:c.signal});if(!r.ok)return null;const d=await r.json();if(!validEventIndex(d))return null;lastEventSuccess=Date.now();if(newer(d)&&!scanLoading&&!requested){requested=true;void loadScannerState();}return d;}catch(_){return null;}finally{clearTimeout(timer);}
+        try{const r=await fetch(`${url}${url.includes('?')?'&':'?'}t=${Math.floor(now/3000)}`,{cache:'no-store',credentials:'omit',signal:c.signal});if(!r.ok)return null;const d=await r.json();if(!validEventIndex(d))return null;lastEventSuccess=Date.now();if(newer(d)){if(!eventSeen||eventSeen.revision<d.revision)eventSeen={revision:d.revision,at:Date.now()};if(!scanLoading&&!requested){requested=true;void loadScannerState();}}return d;}catch(_){return null;}finally{clearTimeout(timer);}
       }));
       const newest=indices.filter(Boolean).sort((a,b)=>b.revision-a.revision||b.updated_ts-a.updated_ts)[0];
       if(newest)lastEventSuccess=Date.now();
@@ -1623,6 +1647,7 @@
     if (/^https:\/\/raw\.githubusercontent\.com\//.test(RAW_STATE_URL)) endpoints.push({url:RAW_STATE_URL,label:'GitHub state'});
     let success = 0; const failures=[];
     async function poll({url,label}) {
+      const requestedAt=Date.now();
       const controller = new AbortController();
       const timer=setTimeout(()=>controller.abort(),6000);
       try {
@@ -1635,6 +1660,8 @@
         const first=!latestData;
         // Failed-cycle heartbeat can be newer than the last successful analysis.
         if (!latestData || snapshotClock(data)>snapshotClock(latestData) || (snapshotClock(data)===snapshotClock(latestData) && Number(data.updated_ts||0)>Number(latestData.updated_ts||0))) {
+          const receivedAt=Date.now(),ready=Number(data.dashboard_delivery?.state_ready_ts||0);
+          deliveryMetrics={revision:snapshotClock(data),downloadMs:Math.max(0,receivedAt-requestedAt),readyAgeMs:ready>0&&receivedAt>=ready?receivedAt-ready:null,telegramDeltaMs:Number(data.dashboard_delivery?.telegram_api_done_ts)>0?receivedAt-Number(data.dashboard_delivery.telegram_api_done_ts):null,indexToStateMs:eventSeen?.revision===snapshotClock(data)?Math.max(0,receivedAt-eventSeen.at):null};
           latestData=data; snapshotSource=label; scannerFetchError=false;
           checkSlotAlerts(latestData); renderAll(first || chartMode==='levels');
         }

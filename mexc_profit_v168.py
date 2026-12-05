@@ -424,6 +424,8 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True,manual_requests=()):
             book['v168_probe_seen'].setdefault(key,placed)
     quota.retire(book,book.setdefault('v168_probes',{}),book.get('v168_probe_history',[]),now,field='v168_quota_cancelled')
     history=rows(book,'_history');learning_history=[h for h in history if not manual.is_manual(h)];unfilled=rows(book,'_unfilled');pool=[];watch_pool=[];cap=budget(book)
+    dna_history=learning_history+book.get('v168_probe_history',[])
+    dna_cache=dna.EvidenceCache(dna_history,now)
     for sym,(base,raw,m1,m5,m15,h1,h4) in data.items():
         series=(m1,m5,m15,h1,h4)
         event_index=None
@@ -500,7 +502,7 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True,manual_requests=()):
                     if z is None:
                         option['reason']=c.get('alpha_execution_reason');rejections.append(option['reason']);continue
                     d['candidates']+=1
-                    meta=dna.admission(c,z,learning_history+book.get('v168_probe_history',[]),now,htf_ctx,local);c['v167_expected']=meta
+                    meta=dna.admission(c,z,dna_history,now,htf_ctx,local,evidence_cache=dna_cache);c['v167_expected']=meta
                     option.update(v171_asset_class=c['v171_asset_class'],v171_entry=c.get('v171_entry'),v171_evidence=meta['v171_evidence'],v171_preferred=meta['v171_preferred'],net_tp_usd=z['v168_net_tp_usd'],planned_loss_usd=z['portfolio_reserved_risk_usd'],risk_status=z.get('v171_risk_status'),expected_usd=None)
                     watch_pool.append(c)
                     actual=size(c,book,cap)
@@ -509,7 +511,10 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True,manual_requests=()):
                     option.update(v1711_regime=meta['v1711_regime'],v1711_local_expansion=meta['v1711_local_expansion'])
                     if actual is not None:option.update(net_tp_usd=actual['v168_net_tp_usd'],planned_loss_usd=actual['portfolio_reserved_risk_usd'],risk_status=actual.get('v171_risk_status'))
                     if actual is None or not meta['eligible']:
-                        reason=c.get('alpha_execution_reason') if actual is None else meta['status'];option['reason']=reason;rejections.append(reason)
+                        portfolio_reason=c.get('alpha_execution_reason') if actual is None else None
+                        standalone_reason=('V171_NET_TP_LT_8' if dna.asset_class(sym)=='ALT' else 'V168_NET_TP_LT_7') if z['v168_net_tp_usd']<dna.minimum_tp(c)-1e-8 else 'V171_FULL_RISK_UNAVAILABLE' if dna.full_risk_required(c) and z['portfolio_reserved_risk_usd']<dna.RISK_TARGET-1e-8 else None
+                        reason=meta['status'] if not meta['eligible'] else standalone_reason or portfolio_reason
+                        option.update(reason=reason,portfolio_reason=portfolio_reason,standalone_reason=standalone_reason,analysis_reason=meta['status']);rejections.append(reason)
                         if route_diag.get(name)!='ELIGIBLE':route_diag[name]=reason
                         continue
                     c['sizing']=actual;c['rank_score']=meta['v171_rank'];option.update(eligible=True,admission=meta['status'],decision_rank=list(decision.rank(c)))
@@ -602,6 +607,7 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True,manual_requests=()):
     active=positions(book);eq=100+net+sum(a.get('pnl_usd',0) for a in active);book['peak']=max(book.get('peak',100),eq);book['mdd']=max(book.get('mdd',0),book['peak']-eq);used,nom,margin=reservations(book,now);cap=budget(book);cut=now-7*DAY;covered=book.get('archived_last_closed_ts',0)<cut
     for a in active:diag.setdefault(a['symbol'],{}).update(disposition='PENDING_LIMIT' if a['phase']=='PENDING_LIMIT' else 'IN_TRADE',route=a.get('v167_route'),expected=a.get('v167_expected'))
     summary=dict(mode='PAPER_SEPARATE_ACCOUNT',started_ts=book['started_ts'],asof_ts=now,cycles=book['cycles'],initial_deposit=100.,equity_usdt=eq,realised_usdt=net,trades=n,wins=wins,wr_pct=100*wins/n if n else None,pf=gp/gl if gl else None,scan_mdd_usdt=book['mdd'],reserved_usdt=used,risk_budget_usdt=MAX_RISK,risk_policy='V168_SINGLE_RISK',reserved_notional_usdt=nom,margin_used_usdt=margin,notional_cap_usdt=cap['notional_usd'],over_cap=used>MAX_RISK+1e-6 or margin>cap['deposit_usdt']+1e-6,open_count=len(active),open_positions=[{**{k:a.get(k) for k in ('symbol','side','entry','stop','tp','phase','pnl_usd','v167_route','v167_expected','v168_tp_band','v168_barrier_count','v171_runner','v171_asset_class','v171_entry','v171_locked','v1713_runner_state','v1713_release_status','v1713_policy','v1715_decision','v1715_policy')},'planned_loss_usd':exposure(a,now)[0],'net_tp_usd':a['sizing']['v168_net_tp_usd']} for a in active],recent_closed=sorted(hist,key=lambda h:h['closed_ts'],reverse=True)[:3],weekly_closed_usdt=sum(h['net_usd'] for h in hist if h['closed_ts']>=cut) if covered else None,weekly_full=covered and book['started_ts']<=cut,v168=diag,shadow_open=len(book.get('v168_probes',{})),shadow_closed=len(book.get('v168_probe_history',[])),allow_new=allow_new,admissions=book.get('admissions',0),extra_spread_bps=4)
+    summary['dna_evidence_cache']={'hits':dna_cache.hits,'misses':dna_cache.misses}
     if position.enabled():summary['position_exit_comparison']=position.compare_summary(book)
     summary['asset_stats']=universe.asset_stats(book,hist)
     summary['close_origin_stats']=manual.origin_stats(book,hist,n,wins,net)

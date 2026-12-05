@@ -46,7 +46,7 @@ from zoneinfo import ZoneInfo
 
 MEXC_BASE = (os.getenv("MEXC_FUTURES_BASE") or "https://api.mexc.com").rstrip("/")
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
-SCANNER_VERSION = "Atlas v17.1.8 Adaptive Crypto Expansion PAPER"
+SCANNER_VERSION = "Atlas v17.1.8.1 Performance & Intelligence PAPER"
 SHADOW_IN_ACTIVE_HISTORY = False
 
 FAMILY_RISK_MULT = {
@@ -1773,7 +1773,8 @@ def run_cycle(output: Path, memory_path: Path, notify=False, *, fetcher=_http_js
     output.parent.mkdir(parents=True,exist_ok=True); memory_path.parent.mkdir(parents=True,exist_ok=True)
     with open(str(memory_path)+".lock","a") as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        mem=json.loads(memory_path.read_text(encoding="utf-8")) if memory_path.exists() else {}
+        from mexc_storage_v17181 import load_memory,pack_memory,archive_health
+        mem=load_memory(memory_path) if memory_path.exists() else {}
         from mexc_storage_v1716 import archive_diagnostics,flush_staged,compact_public,metrics,ARCHIVE,size
         archive_dir=memory_path.parent/ARCHIVE
         storage_started=time.monotonic()
@@ -1932,19 +1933,31 @@ def run_cycle(output: Path, memory_path: Path, notify=False, *, fetcher=_http_js
         flush_staged(mem,archive_dir)
         compact_public(state)
         state['system_storage']=metrics(mem,state)
+        packed_memory=pack_memory(mem)
+        state['system_storage']['decoded_memory_bytes']=state['system_storage']['memory_bytes']
+        state['system_storage']['memory_bytes']=size(packed_memory)
+        state['system_storage']['archive_health']=archive_health(mem,archive_dir)
+        state['system_storage']['encoding']='ATLAS_ROWS_V1'
         state['opportunity_intelligence']['observations']=state['system_storage']['hot_observations']+state['system_storage']['archived_observations']
         if 'samples' in state.get('parallel_v164',{}):
             state['parallel_v164']['samples']=state['system_storage']['hot_samples']+state['system_storage']['archived_samples']
             state['parallel_v164']['sample_bytes']=mem.get('parallel_v164',{}).get('sample_bytes',0)
         state['health']['timings']['storage_s']=round(storage_pre+time.monotonic()-storage_started,3)
+        state["dashboard_delivery"]={"state_ready_ts":int(time.time()*1000)}
         # Exact compact JSON size (including the size field itself).
         for _ in range(3):state['system_storage']['dashboard_bytes']=size(state)
         # Fail before advancing the persisted ledger if public JSON is invalid.
         json.dumps(state, ensure_ascii=False, allow_nan=False)
-        _atomic_write(memory_path,mem); _atomic_write(output,state)
+        _atomic_write(memory_path,packed_memory); _atomic_write(output,state)
         print(f"[MULTI-SCANNER] assets={len(state['instruments'])}/{len(INSTRUMENTS)} fresh={fresh_count} status={state['health']['status']} timings={state['health']['timings']} errors={state['errors']}",flush=True)
         if notify and state["health"]["status"]!="FAILED_DATA":
-            try: maybe_notify(state,memory_path)
+            try:
+                notified=maybe_notify(state,memory_path)
+                if notified:
+                    # The Telegram API acknowledged at least one event, not proof of device delivery.
+                    state['dashboard_delivery'].update(telegram_api_done_ts=int(time.time()*1000),telegram_events=notified)
+                    for _ in range(3):state['system_storage']['dashboard_bytes']=size(state)
+                    _atomic_write(output,state)
             except Exception as exc: logging.warning("Telegram delivery failed: %s",type(exc).__name__)
         return state
 

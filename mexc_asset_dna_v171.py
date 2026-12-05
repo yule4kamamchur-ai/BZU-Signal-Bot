@@ -32,11 +32,13 @@ def full_risk_required(c):return strict_risk() or asset_class(c['symbol'])=='ALT
 def evidence(c,history,now):
     """First placed variant per episode, no future labels or cross-class transfer."""
     cls=asset_class(c['symbol']);side=c['side'];route=c['v167_route'];seen={};exact={};route_exact={}
+    policy=((c.get('v171_entry') or {}).get('adaptive_profile') or {}).get('policy')
     for h in history:
         if (c['symbol'] in universe.NEW_SYMBOLS or h.get('symbol') in universe.NEW_SYMBOLS) and h.get('symbol')!=c['symbol']:continue
         if not h.get('symbol') or asset_class(h.get('symbol'))!=cls or h.get('side')!=side or h.get('v167_route')!=route:continue
         end=h.get('closed_ts');start=h.get('placed_ts') or h.get('opened_ts');v=h.get('net_r');key=h.get('signal_event_key') or h.get('trade_id')
         if not key or not isinstance(end,int) or not isinstance(start,int) or not start<end<now or now-end>21*86400000 or h.get('quality') not in ('OBSERVED_M1','AMBIGUOUS_LIMIT_FILL') or h.get('cost_status')!='FUNDING_SETTLED_RATE_MARK_PROXY' or not isinstance(v,(int,float)) or not math.isfinite(v):continue
+        if policy and str(h.get('alpha_exit_policy'))==POLICY and ((h.get('v171_entry') or {}).get('adaptive_profile') or {}).get('policy')!=policy:continue
         new_policy=h.get('alpha_exit_policy')==POLICY and str(h.get('model_schema') or '').startswith(SCHEMA_PREFIX) and h.get('v1713_policy')==c.get('v1713_policy') and not h.get('v1713_migrated') and h.get('v1715_policy')==c.get('v1715_policy') and not h.get('v1715_migrated')
         destinations=[]
         if new_policy:
@@ -52,6 +54,17 @@ def evidence(c,history,now):
     rt=[(v,w) for _,v,w in route_exact.values()];rw=sum(w for _,w in rt);rs=sum(v*w for v,w in rt)
     return dict(n=len(vals),prior_r=sum(vals)/(8+len(vals)),observed_mean_r=mean(vals) if vals else None,prior_wr=sum(v>0 for v in vals)/len(vals) if vals else None,exact_n=len(new),exact_effective_n=ew,exact_mean_r=total/ew if ew else None,exact_r=total/(8+ew),route_exact_n=len(rt),route_exact_effective_n=rw,route_exact_mean_r=rs/rw if rw else None)
 
+class EvidenceCache:
+    def __init__(self,history,now):
+        self.history=history;self.now=now;self.cache={};self.hits=0;self.misses=0
+    def get(self,c):
+        policy=((c.get('v171_entry') or {}).get('adaptive_profile') or {}).get('policy')
+        key=tuple(c.get(k) for k in ('symbol','side','v167_route','order_type','model_schema','v1713_policy','v1715_policy'))+(policy,)
+        if key in self.cache:self.hits+=1
+        else:self.misses+=1;self.cache[key]=evidence(c,self.history,self.now)
+        return dict(self.cache[key])
+
+
 def _pivots(rows,side,step,depth=2):
     # side=1 -> lows behind long, side=-1 -> highs behind short.
     for i in range(depth,len(rows)-depth):
@@ -64,7 +77,7 @@ def _pivots(rows,side,step,depth=2):
 
 def displaced(c,series,zones,now):
     """Rest behind confirmed M5 liquidity or a live OB distal edge. H1 stop
-    must be beyond a confirmed, unbroken swing in the requested 1.2--3.0% band.
+    must be beyond a confirmed, unbroken swing in the asset-conditioned band.
     No invented H1 anchor or widening just to meet a dollar risk target.
     """
     s=int(c['side']);tick=float(c['tick']);bid=float(c['bid']);ask=float(c['ask'])
@@ -85,22 +98,30 @@ def displaced(c,series,zones,now):
     for z in zones:
         if z.get('kind')=='ORDER_BLOCK' and z.get('side')==s and z.get('known',now+1)<=now:
             levels.append((z['low'] if s==1 else z['high'],z['low'] if s==1 else z['high'],z['known'],'OB_DISTAL'))
-    anchors=list(_pivots(hour[-96:],s,3600000));out=[];seen=set()
+    anchors=list(_pivots(hour[-96:],s,3600000));out=[];seen=set();valid_entries=0;valid_stops=0;outside=0
     for price,level,known,kind in sorted(levels,key=lambda x:abs(quote-x[0])):
         e=directional_round(price,tick,-s)
         if e in seen or e<=0 or not tick<=s*(quote-e)<=4*a:continue
+        valid_entries+=1
         stops=[]
         for anchor,anchor_known in anchors:
             stop=directional_round(anchor-s*max(2*tick,.1*ah),tick,-s);d=s*(e-stop)
-            if stop>0 and floor-1e-10<=d/e<=ceiling+1e-10 and s*(quote-stop)>0:stops.append((d,stop,anchor,anchor_known))
+            if stop>0 and d>0 and s*(quote-stop)>0:
+                if floor-1e-10<=d/e<=ceiling+1e-10:stops.append((d,stop,anchor,anchor_known))
+                else:outside+=1
         if not stops:continue
+        valid_stops+=1
         d,stop,anchor,anchor_known=min(stops)
         if ask-bid>.20*d:continue
         # The old target is not evidence for the new geometry. Search anew.
         r=rates(c['symbol'],'LIMIT');x={**c,**r,'entry':e,'stop':stop,'risk':d,'tp':e+s*d,'target_kind':'SMC_PLACEHOLDER','order_type':'LIMIT','maker_pullback':True,'alpha_limit_strict':True,'limit_ttl_min':45,'fee_rate':(r['entry_fee_rate']+r['exit_fee_rate'])/2,'slippage_rate':(r['entry_slip_rate']+r['exit_slip_rate'])/2,'spread_cost_rate':.0004+(ask-bid)/(2*e),'signal_id':str(c['signal_id'])+':DNA:'+str(e),'v171_entry':{'kind':kind,'level':level,'known':known,'h1_anchor':anchor,'h1_known':anchor_known,'offset_atr':offset if kind=='M5_SWEEP_PROXY' else None,'adaptive_profile':profile},'v1684_entry_optimizer':True,'structural_anchor':anchor}
         seen.add(e);out.append(x)
         if len(out)>=2:break
-    return out,'V171_NO_DISPLACED_STRUCTURE' if not out else 'V171_DISPLACED_LIMIT'
+    if out:return out,'V171_DISPLACED_LIMIT'
+    if profile:
+        reason=('V17181_NO_ENTRY_ZONE' if not valid_entries else 'V17181_NO_H1_ANCHOR' if not anchors else 'V17181_H1_STOP_OUTSIDE_BAND' if not valid_stops and outside else 'V17181_NO_H1_ANCHOR' if not valid_stops else 'V1718_SPREAD_TOO_WIDE')
+        return [],reason
+    return [],'V171_NO_DISPLACED_STRUCTURE' 
 
 def tag(c):
     out={**c,'v171_asset_class':asset_class(c['symbol']),'alpha_exit_policy':POLICY,'v171_runner':True,'model_schema':schema(c,c['v168_tp_band'])}
@@ -109,8 +130,8 @@ def tag(c):
         if os.getenv('BZU_V1715_POSITION_INTELLIGENCE','false').lower() in ('true','1','yes'):out['v1715_policy']='V1715_POSITION_INTELLIGENCE'
     return out
 
-def admission(c,z,history,now,htf=None,local=None):
-    ev=evidence(c,history,now);cls=asset_class(c['symbol']);preferred=c['v167_route'] in PREF[cls]
+def admission(c,z,history,now,htf=None,local=None,*,evidence_cache=None):
+    ev=evidence_cache.get(c) if evidence_cache is not None else evidence(c,history,now);cls=asset_class(c['symbol']);preferred=c['v167_route'] in PREF[cls]
     # Rank structural plausibility and asset-conditioned evidence; never call a
     # hand-authored score a win probability or extrapolate old stop outcomes.
     f=c.get('v1685_features') or {};units=float(f.get('target_atr') or 100*abs(c['tp']-c['entry'])/c['entry'])

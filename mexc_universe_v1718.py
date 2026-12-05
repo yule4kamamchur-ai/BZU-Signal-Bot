@@ -71,7 +71,8 @@ def asset_stats(book, history):
 def adaptive_profile(symbol, five, hour, bid, ask, now):
     """Only the three new assets get a new geometry policy. Closed observed ATR
     and current two-sided spread, not fixed assumed prices or fabricated depth.
-    Structural stop must still be a confirmed H1 pivot within 1.2--3.0%.
+    Structural stop still requires a confirmed H1 pivot. The upper bound
+    expands only for these symbols in higher observed volatility (max 5%).
     """
     from mexc_direction import contiguous,scale
     if symbol not in NEW_SYMBOLS:return None
@@ -81,6 +82,6 @@ def adaptive_profile(symbol, five, hour, bid, ask, now):
     if not (a5>0 and ah>0 and math.isfinite(a5) and math.isfinite(ah)):return None
     spread=(ask-bid)/mid; hvol=ah/mid; mvol=a5/mid
     # Research defaults, bounded; do not enlarge a stop to satisfy cash sizing.
-    floor=max(.012,min(.018,.75*hvol)); ceiling=.030
+    floor=max(.012,min(.018,.75*hvol)); ceiling=max(.030,min(.050,1.20*hvol))
     limit=min(.0015,max(.0003,.20*mvol))
-    return dict(policy='V1718_ADAPTIVE_ATR_SPREAD',atr_m5_pct=mvol*100,atr_h1_pct=hvol*100,spread_bps=spread*10000,spread_limit_bps=limit*10000,liquidity_ok=spread<=limit,stop_min=floor,stop_max=ceiling,offset_atr=max(.50,min(.80,.55+spread/max(mvol,1e-12))),spread_proxy=True)
+    return dict(policy='V17181_ADAPTIVE_ATR_SPREAD',atr_m5_pct=mvol*100,atr_h1_pct=hvol*100,spread_bps=spread*10000,spread_limit_bps=limit*10000,liquidity_ok=spread<=limit,stop_min=floor,stop_max=ceiling,offset_atr=max(.50,min(.80,.55+spread/max(mvol,1e-12))),spread_proxy=True)
