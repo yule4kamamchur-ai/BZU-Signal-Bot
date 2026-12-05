@@ -14,7 +14,7 @@ from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 PREFIX = 'Atlas PAPER CLOSE '
-TITLE = re.compile(r'Atlas PAPER CLOSE (UKOIL|XPT|SOL|LINK|LTC|APT|ORDI)_USDT ([0-9]{13})\Z')
+TITLE = re.compile(r'Atlas PAPER CLOSE (UKOIL|XPT|SOL|LINK|LTC|APT|ORDI|SUI|NEAR|ATOM)_USDT ([0-9]{13})\Z')
 BODY = re.compile(r'trade_id=([A-Za-z0-9_:./+-]{1,220})\Z')
 TTL = 15 * 60 * 1000
 TERMINAL = {'EXECUTED', 'ALREADY_CLOSED', 'STALE_POSITION', 'EXPIRED', 'NOT_OPEN'}

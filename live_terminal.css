@@ -2422,3 +2422,15 @@ body.bzu-multi-clean.atlas-studio {
 .ms-asset-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(120px,1fr));gap:6px;margin:8px 0;}
 .ms-asset-breakdown summary{cursor:pointer;font-size:12px;color:#b4cbe4;}
 .atlas-studio #ms-rows .ms-row{min-height:25px;padding-top:3px;padding-bottom:3px;}
+
+/* Compact active-trade strip. All original Atlas panels retain their styling. */
+.atlas-studio .atlas-position-tabs{display:flex;flex-wrap:wrap;align-items:center;gap:6px;margin:0 0 8px;min-width:0;}
+.atlas-studio .atlas-position-tabs[hidden]{display:none;}
+.atlas-studio .atlas-position-tab{display:inline-flex;align-items:center;gap:9px;min-height:30px;padding:5px 12px;border:1px solid #52667f;border-radius:8px;background:#243247;color:#e4edf8;font:inherit;font-size:11px;line-height:1.25;cursor:pointer;white-space:nowrap;font-variant-numeric:tabular-nums;}
+.atlas-studio .atlas-position-tab[data-tone="profit"]{background:#12583e;border-color:#318c65;color:#e8fff3;}
+.atlas-studio .atlas-position-tab[data-tone="loss"]{background:#762d3a;border-color:#c45c70;color:#fff0f2;}
+.atlas-studio .atlas-position-tab .atlas-tab-pnl{background:none;border:0;color:inherit;font-size:11px;font-weight:600;padding:0;}
+.atlas-studio .atlas-position-tab[aria-pressed="true"]{outline:1px solid #e1edfa;outline-offset:1px;box-shadow:inset 0 0 0 1px #ffffff25;}
+.atlas-studio .atlas-position-tab:focus-visible{outline:2px solid #fff;outline-offset:2px;}
+.atlas-studio .atlas-position-tab:is(.ms-event-pulse-action,.ms-event-pulse-entry,.ms-event-pulse-win,.ms-event-pulse-loss,.ms-event-pulse-neutral){outline:2px solid var(--event-color);outline-offset:1px;}
+@media(max-width:700px){.atlas-studio .atlas-position-tab{padding:5px 8px;gap:5px;}}

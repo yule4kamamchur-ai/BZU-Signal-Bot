@@ -14,7 +14,7 @@ const rest=times=>({success:true,data:{time:times,open:times.map(()=>2.5),high:t
 const flush=()=>new Promise(r=>setImmediate(r));
 async function candles(){
  restData=rest([t0-60,t0]);t.setData({main_profile:profile,updated_ts:now,instruments:[item]});t.setSocket(sock);t.select(item.symbol,'1m');t.renderChartFor(item);await flush();
- assert.equal(sent[0].method,'sub.kline');assert.equal(sent[0].param.interval,'Min1');assert.equal(drawn.length,2);assert.equal(drawn.at(-1).time,t0);assert.equal(t.base().length,1);assert.match(el('ms-chart-note').textContent,/REST: поточна свічка/);
+ assert.equal(sent[0].method,'sub.kline');assert.equal(sent[0].param.interval,'Min1');assert.equal(requests.length,0);assert.equal(drawn.length,1);await t.recoverKlines(t.feed(),true);assert.equal(drawn.length,2);assert.equal(drawn.at(-1).time,t0);assert.equal(t.base().length,1);assert.match(el('ms-chart-note').textContent,/REST: поточна свічка/);
  assert(t.receiveKline(bar(t0)));assert.equal(drawn.at(-1).close,2.52);const count=updates;assert(t.receiveKline(bar(t0,'Min1',item.symbol,2.53,now+1)));assert.equal(drawn.length,2);assert.equal(updates,count+1);assert.equal(drawn.at(-1).close,2.53);assert.match(el('ms-chart-note').textContent,/WS: поточна свічка/);
  assert.equal(t.receiveKline(bar(t0,'Min1',item.symbol,2.51,now-1)),false);assert.equal(drawn.at(-1).close,2.53);
  assert.equal(t.receiveKline(bar(t0-60)),false);assert.equal(t.receiveKline(bar(t0,'Min5')),false);assert.equal(t.receiveKline(bar(t0,'Min1','LTC_USDT')),false);assert.equal(t.receiveKline(bar(t0+60)),false);assert.equal(t.validMarketBar(t0,2,1,3,2,60),null);

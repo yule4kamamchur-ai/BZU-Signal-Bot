@@ -38,12 +38,12 @@ class V1711(unittest.TestCase):
         for sym in ('UKOIL_USDT','XPT_USDT'):
             c=tagged(sym,.42,6.);q=p.size(c,book);self.assertIsNotNone(q,c.get('alpha_execution_reason'))
             self.assertLess(q['portfolio_reserved_risk_usd'],4.5);self.assertGreaterEqual(q['v168_net_tp_usd'],7.)
-            self.assertLessEqual(z['position_usdt']+q['position_usdt'],500.)
-            self.assertLessEqual(p.exposure(a,T)[2]+q['v168_margin_usd']+q['position_usdt']/c['entry']*p.price_cost(c,c['stop'],q['v168_funding_reserve_rate']),100.)
+            self.assertLessEqual(z['position_usdt']+q['position_usdt'],1000.)
+            self.assertLessEqual(p.exposure(a,T)[2]+q['v168_margin_usd']+q['position_usdt']/c['entry']*p.price_cost(c,c['stop'],q['v168_funding_reserve_rate']),1000.)
             with patch.dict('os.environ',{'BZU_V171_STRICT_RISK':'true'}):
                 self.assertIsNone(p.size(c,book));self.assertEqual(c['alpha_execution_reason'],'V171_FULL_RISK_UNAVAILABLE')
         a['v168_checked_ts']=T-1
-        c=tagged('UKOIL_USDT',.42,6.);self.assertIsNone(p.size(c,book));self.assertEqual(c['alpha_execution_reason'],'V168_ACTIVE_RISK_BUSY')
+        c=tagged('UKOIL_USDT',.42,6.);self.assertIsNotNone(p.size(c,book));self.assertGreater(p.exposure(a,T)[0],0.)
     def test_class_tp_floor(self):
         for sym in ('UKOIL_USDT','XPT_USDT'):
             c=tagged(sym,.42,4.);q=p.size(c,{})

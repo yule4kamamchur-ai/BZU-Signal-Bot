@@ -45,7 +45,7 @@ class Universe1718(unittest.TestCase):
         self.assertEqual(summary['asset_stats']['XPT_USDT']['net_usd'],-4.65);self.assertFalse(summary['asset_stats']['XPT_USDT']['active'])
         self.assertEqual(summary['asset_stats']['SUI_USDT']['trades'],0)
         state['parallel_v164']={'accounts':{p.PROFILE:summary}};pub.publish(sc,state,{'parallel_v164':{'books':{p.PROFILE:b}}})
-        self.assertEqual(state['closed_history'][0]['symbol'],'XPT_USDT');self.assertEqual(state['portfolio']['balance_usdt'],95.35)
+        self.assertEqual(state['closed_history'][0]['symbol'],'XPT_USDT');self.assertEqual(state['portfolio']['balance_usdt'],1000.);self.assertAlmostEqual(summary['capital_migration']['cash_adjustment_usdt'],904.65)
 
     def test_archive_symbol_stats(self):
         old=[{'symbol':'ATOM_USDT','net_usd':2.,'net_r':.5},{'symbol':'ATOM_USDT','net_usd':-1.,'net_r':-.25}]
@@ -79,12 +79,12 @@ class Universe1718(unittest.TestCase):
         self.assertEqual(dna.evidence(c,[h],T)['n'],0)
         self.assertEqual(dna.evidence(c,[{**h,'symbol':'SUI_USDT'}],T)['n'],1)
 
-    def test_new_symbols_risk_and_single_unprotected(self):
+    def test_new_symbols_risk_and_multiple_unprotected(self):
         c=dna.tag(p.tag_target(candidate(symbol='SUI_USDT',dist=1.8,rr=2.8)));z=p.size(c,{})
         self.assertIsNotNone(z);self.assertLessEqual(z['portfolio_reserved_risk_usd'],5.);self.assertLessEqual(z['effective_leverage'],5.)
         k=p.slot(c['symbol']);b={'_v167_slots':[k],'_v168_asof':NOW,k+'_active':{**c,'sizing':z,'phase':'PENDING_LIMIT','pnl_usd':0.}}
         for sym in ('NEAR_USDT','ATOM_USDT','UKOIL_USDT'):
-            q=dna.tag(p.tag_target(candidate(symbol=sym,dist=1.8,rr=2.8)));self.assertIsNone(p.size(q,b));self.assertEqual(q['alpha_execution_reason'],'V168_ACTIVE_RISK_BUSY')
+            q=dna.tag(p.tag_target(candidate(symbol=sym,dist=1.8,rr=2.8)));self.assertIsNotNone(p.size(q,b))
 
     def test_full_scanner_24_routes_all_nine(self):
         requested=[]
