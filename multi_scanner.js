@@ -1179,6 +1179,13 @@
   let faviconKind = '';
   let previousEventSnapshot = null;
   let tradeNotices = [];
+  const NOTICE_LIMIT=80;
+  const NOTICE_READ_KEY='atlas_notice_read_v1';
+  let readNoticeIds=new Set();
+  let hasServerJournal=false;
+  let lastJournalSignature=null;
+  let audioNextAt=0;
+  let audioNodes=new Set();
   let noticeSerial = 0;
   let noticeTimer = null;
   let noticeSignature = '';
@@ -1261,7 +1268,10 @@
     if (!soundEnabled) return;
     const ctx = ensureAudio();
     if (!ctx) return;
-    const now = ctx.currentTime;
+    // Schedule entire signals serially on the existing shared audio clock.
+    const now = Math.max(ctx.currentTime+0.025,audioNextAt);
+    if(now-ctx.currentTime>20)return; // avoid a historical notification storm
+    audioNextAt=now+Math.max(...notes.map(n=>n[1]+n[2]))+0.15;
     notes.forEach(([freq, delay, dur]) => {
       const osc = ctx.createOscillator();
       const gain = ctx.createGain();
@@ -1272,6 +1282,8 @@
       gain.gain.exponentialRampToValueAtTime(0.001, now + delay + dur);
       osc.connect(gain);
       gain.connect(ctx.destination);
+      audioNodes.add(osc);
+      osc.onended=()=>{audioNodes.delete(osc);try{osc.disconnect();gain.disconnect();}catch(_){}};
       osc.start(now + delay);
       osc.stop(now + delay + dur + 0.02);
     });
@@ -1314,25 +1326,74 @@
     paintEventPulse(card,n,now);
     paintEventPulse(card?.querySelector('.ms-runner-protected > div'),n?.kind==='action'?n:null,now);
   }
+  const noticeTime=new Intl.DateTimeFormat('uk-UA',{timeZone:'Europe/Kyiv',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
+  function loadNoticeReads(){
+    try{
+      const saved=JSON.parse(localStorage.getItem(NOTICE_READ_KEY)||'[]');
+      if(Array.isArray(saved))readNoticeIds=new Set(saved.filter(x=>typeof x==='string').slice(-NOTICE_LIMIT*2));
+    }catch(_){/* Private mode or blocked storage: current session still works. */}
+  }
+  function saveNoticeReads(){
+    // Keep recent read IDs only; neither browser storage nor DOM grows forever.
+    readNoticeIds=new Set(Array.from(readNoticeIds).slice(-NOTICE_LIMIT*2));
+    try{localStorage.setItem(NOTICE_READ_KEY,JSON.stringify(Array.from(readNoticeIds)));}catch(_){}
+  }
+  function markNoticeRead(id){
+    const n=tradeNotices.find(x=>x.id===id);
+    if(!n||!n.unread)return;
+    n.unread=false;readNoticeIds.add(id);saveNoticeReads();refreshTradeEvents();
+  }
+  function markAllNoticesRead(){
+    for(const n of tradeNotices){n.unread=false;readNoticeIds.add(n.id);}
+    saveNoticeReads();refreshTradeEvents();
+  }
+  function openNotice(id){
+    const n=tradeNotices.find(x=>x.id===id);if(!n)return;
+    if(latestData?.instruments?.some(x=>x.symbol===n.symbol))selectAsset(n.symbol);
+    else openHistoryModal(n.symbol==='XPT_USDT'?'METAL':'ALL');
+    markNoticeRead(id);
+  }
   function refreshTradeEvents(){
     const now=Date.now();
-    tradeNotices=tradeNotices.filter(n=>n.visibleUntil>now||n.unread);
-    const visible=tradeNotices.filter(n=>n.visibleUntil>now||n.unread);
+    const visible=tradeNotices.slice(-NOTICE_LIMIT);
     const region=$('ms-trade-events');
     const signature=visible.map(n=>n.id).join(',');
     if(region&&signature!==noticeSignature){
-      region.replaceChildren();
-      for(const n of visible){
+      const scroll=region.scrollTop||0;
+      const focused=document.activeElement?.dataset?.noticeId;
+      const fragment=document.createDocumentFragment();
+      for(const n of [...visible].reverse()){
         const el=document.createElement('button');el.type='button';el.className='ms-trade-event ms-trade-event-'+n.kind;
+        el.dataset.noticeId=n.id;el.dataset.symbol=n.symbol;el.dataset.unread=String(n.unread);
+        const line=document.createElement('div');line.className='atlas-notice-line';
         const text=document.createElement('strong');text.textContent=n.symbol.replace(/_USDT$/,'')+' · '+n.title;
-        const detail=document.createElement('span');detail.textContent=n.detail;
-        el.append(text,detail);el.title='Перейти до активу';
-        el.addEventListener('click',()=>selectAsset(n.symbol));region.appendChild(el);
+        const time=document.createElement('time');time.textContent=noticeTime.format(n.when);time.dateTime=new Date(n.when).toISOString();
+        line.append(text,time);
+        const detail=document.createElement('span');detail.className='atlas-notice-detail';detail.textContent=n.detail||'Переглянути актив';
+        el.append(line,detail);el.title=(n.unread?'Непрочитане · ':'')+'Перейти до активу';
+        el.addEventListener('click',()=>openNotice(n.id));fragment.appendChild(el);
       }
-      noticeSignature=signature;region.hidden=visible.length===0;
+      region.replaceChildren(fragment);region.scrollTop=scroll;
+      if(focused)Array.from(region.children).find(x=>x.dataset.noticeId===focused)?.focus({preventScroll:true});
+      noticeSignature=signature;
     }
+    if(region){
+      region.hidden=visible.length===0;
+      // Read/unread changes are attribute updates, not a list rebuild.
+      const unreadById=new Map(visible.map(n=>[n.id,n.unread]));
+      for(const el of region.children){
+        const unread=String(unreadById.get(el.dataset.noticeId));
+        if(el.dataset.unread!==unread){
+          el.dataset.unread=unread;
+          el.title=(unread==='true'?'Непрочитане · ':'')+'Перейти до активу';
+        }
+      }
+    }
+    const empty=$('ms-notice-empty');if(empty)empty.hidden=visible.length>0;
     paintTradePulses(now);
-    const unread=visible.filter(n=>n.unread), latest=visible[visible.length-1];
+    const unread=visible.filter(n=>n.unread), latest=unread[unread.length-1];
+    const count=$('ms-notice-count');if(count){const val=String(unread.length);if(count.textContent!==val)count.textContent=val;count.hidden=!unread.length;}
+    const readAll=$('ms-notice-read-all');if(readAll)readAll.disabled=!unread.length;
     const tabKind=latest?.kind||'';
     if(tabKind!==faviconKind){
       faviconKind=tabKind;
@@ -1343,23 +1404,48 @@
       }
     }
     const tabMark=({entry:'🟢',win:'🟢',action:'🟠',loss:'🔴',neutral:'⚪'})[tabKind]||'';
-    document.title=latest?`${tabMark} ${unread.length>1?'('+unread.length+') ':''}${latest.short} | Atlas`:baseDocumentTitle;
+    document.title=latest?`${tabMark} (${unread.length}) ${latest.symbol.replace(/_USDT$/,'')} | Atlas`:baseDocumentTitle;
     if(noticeTimer!==null)clearTimeout(noticeTimer);
-    const deadlines=tradeNotices.flatMap(n=>[n.pulseUntil,n.visibleUntil]).filter(t=>t>now);
+    const deadlines=tradeNotices.map(n=>n.pulseUntil).filter(t=>t>now);
     noticeTimer=deadlines.length?setTimeout(refreshTradeEvents,Math.max(1,Math.min(...deadlines)-now)):null;
   }
-  function acknowledgeTradeEvents(){
-    if(document.hidden)return;
-    const now=Date.now();
-    for(const n of tradeNotices){if(n.unread){n.unread=false;n.started=now;n.pulseUntil=now+EVENT_DURATION_MS;n.visibleUntil=Math.max(n.visibleUntil,now+EVENT_DURATION_MS);}}
-    refreshTradeEvents();
+  function wireNotificationCenter(){
+    loadNoticeReads();
+    $('ms-notice-read-all')?.addEventListener('click',markAllNoticesRead);
+    window.addEventListener?.('storage',e=>{
+      if(e.key!==NOTICE_READ_KEY)return;
+      loadNoticeReads();for(const n of tradeNotices)n.unread=!readNoticeIds.has(n.id);
+      refreshTradeEvents();
+    });
+  }
+  function syncNotificationJournal(data){
+    const j=data?.notification_center;
+    if(j?.schema!==1||!Array.isArray(j.events))return false;
+    const valid=j.events.slice(-NOTICE_LIMIT).filter(e=>e&&typeof e.id==='string'&&typeof e.symbol==='string'&&typeof e.title==='string'&&typeof e.detail==='string'&&Number.isFinite(e.when)&&e.when>0&&e.when<8640000000000000&&['entry','action','win','loss','neutral'].includes(e.kind));
+    const unique=[...new Map(valid.map(e=>[e.id,e])).values()];
+    const signature=unique.map(e=>e.id).join(',');
+    if(hasServerJournal&&signature===lastJournalSignature)return true;
+    const wasLive=hasServerJournal;
+    const previous=new Map(tradeNotices.map(n=>[n.id,n]));
+    const now=Date.now(),fresh=[];
+    tradeNotices=unique.map(e=>{
+      const old=previous.get(e.id);
+      // First page load shows the retained history without replaying old sounds.
+      const newlyArrived=wasLive&&!old;
+      if(newlyArrived&&!readNoticeIds.has(e.id))fresh.push(e);
+      return {...e,unread:!readNoticeIds.has(e.id),started:old?.started??now,pulseUntil:old?.pulseUntil??(newlyArrived?now+EVENT_DURATION_MS:0)};
+    });
+    hasServerJournal=true;lastJournalSignature=signature;
+    for(const e of fresh){try{playSound(e.kind);}catch(_){}}
+    refreshTradeEvents();return true;
   }
   function checkSlotAlerts(data) {
+    // The authoritative journal also survives page reloads and closed tabs.
+    if(syncNotificationJournal(data)||hasServerJournal)return;
+    // Compatibility with an old snapshot during the first deployment cycle.
     const snapshot=eventSnapshot(data);
     if(!snapshot||previousEventSnapshot&&snapshot.ts<=previousEventSnapshot.ts)return;
     const events=collectTradeEvents(previousEventSnapshot,snapshot);
-    // Preserve the last observed open identity through incomplete snapshots.
-    // It is removed only when an actual journal closure is present.
     if(previousEventSnapshot){
       const closedTrades=new Set(Array.from(snapshot.closed.values(),h=>h.trade));
       for(const [key,a] of previousEventSnapshot.active){
@@ -1367,14 +1453,15 @@
       }
     }
     previousEventSnapshot=snapshot;
-    // First snapshot establishes a baseline; no sound for historical trades.
     if(!events.length)return;
     const now=Date.now();
     for(const e of events){
-      tradeNotices.push({...e,id:++noticeSerial,started:now,pulseUntil:now+EVENT_DURATION_MS,visibleUntil:now+EVENT_DURATION_MS,unread:!!document.hidden});
-      try{playSound(e.kind);}catch(_){/* audio is optional; visual notifications remain */}
+      const id='local:'+JSON.stringify([e.symbol,e.kind,e.when,e.title,e.detail]);
+      if(tradeNotices.some(n=>n.id===id))continue;
+      tradeNotices.push({...e,id,started:now,pulseUntil:now+EVENT_DURATION_MS,unread:!readNoticeIds.has(id)});
+      try{playSound(e.kind);}catch(_){}
     }
-    tradeNotices=tradeNotices.slice(-12);
+    tradeNotices=tradeNotices.slice(-NOTICE_LIMIT);
     refreshTradeEvents();
   }
 
@@ -1594,6 +1681,9 @@
       if (soundEnabled) {
         ensureAudio();
         playSound('entry');
+      } else {
+        for(const osc of audioNodes){try{osc.stop();}catch(_){}}
+        audioNextAt=0;
       }
     });
   }
@@ -1709,7 +1799,7 @@
     if (jump) jump.addEventListener('click', () => { const details = $('ms-research-details'); if (details) details.open = true; });
     wireBannerClick();
     wireSoundButton();
-    document.addEventListener('visibilitychange', acknowledgeTradeEvents);
+    wireNotificationCenter();
     wireHistoryModal();
     if (!$('multi-scanner-section')) return;
     ['ms-deposit', 'ms-risk', 'ms-lev'].forEach((id) => {

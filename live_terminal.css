@@ -2429,3 +2429,24 @@ body.bzu-multi-clean.atlas-studio {
 
 /* UI2: fixed native chart label, no redundant mode selector. */
 .ms-chart-mode-label { font-size:11px; font-weight:500; color:#94a3b8; padding:4px 8px; white-space:nowrap; }
+
+/* UI3: one compact notification centre alongside the existing signal panel. */
+.atlas-studio .atlas-notification-center { min-width:0; background:linear-gradient(145deg,#1b2639,#111a29 72%); border:1px solid #ffffff10; border-radius:12px; padding:8px 10px; color:#dce6f4; }
+.atlas-studio .atlas-notice-heading { display:flex; align-items:center; justify-content:space-between; gap:8px; margin:0 0 6px; }
+.atlas-studio .atlas-notice-heading h2 { margin:0; font-size:13px; font-weight:650; display:flex; align-items:center; gap:7px; }
+#ms-notice-count { background:#b65d23; color:white; min-width:21px; text-align:center; border-radius:20px; padding:2px 6px; font-size:11px; font-variant-numeric:tabular-nums; }
+#ms-notice-count[hidden],.atlas-notice-empty[hidden] { display:none; }
+#ms-notice-read-all { color:#b8c8dc; border:0; background:transparent; padding:3px 0; font:inherit; font-size:10.5px; cursor:pointer; }
+#ms-notice-read-all:disabled { opacity:.38; cursor:default; }
+.atlas-studio .atlas-notice-empty { font-size:11px; color:#899db6; margin:2px 0; }
+.atlas-studio .atlas-notification-center .ms-trade-events { display:grid; grid-template-columns:minmax(0,1fr); gap:4px; max-height:136px; overflow-y:auto; overscroll-behavior:contain; margin:0; scrollbar-width:thin; }
+.atlas-studio .atlas-notification-center .ms-trade-events[hidden] { display:none; }
+.atlas-studio .atlas-notification-center .ms-trade-event { display:block; width:100%; min-width:0; padding:5px 7px 5px 9px; font-size:11px; text-align:left; background:#142033; border:1px solid #29374a; border-left:3px solid var(--event-color); color:#c7d3e5; border-radius:6px; box-shadow:none; font-weight:400; }
+.atlas-studio .atlas-notification-center .ms-trade-event[data-unread="true"] { background:color-mix(in srgb,var(--event-color) 10%,#152033); border-color:color-mix(in srgb,var(--event-color) 45%,#26354a); border-left-color:var(--event-color); }
+.atlas-studio .atlas-notification-center .ms-trade-event:hover { background:#21314a; }
+.atlas-studio .atlas-notification-center .atlas-notice-line { display:flex; align-items:baseline; justify-content:space-between; gap:7px; }
+.atlas-studio .atlas-notification-center .ms-trade-event strong { color:var(--event-color); min-width:0; overflow-wrap:anywhere; font-size:11px; font-weight:650; }
+.atlas-studio .atlas-notification-center .ms-trade-event[data-unread="true"] strong::before { content:'\25CF'; font-size:7px; margin-right:5px; vertical-align:1px; }
+.atlas-studio .atlas-notification-center .ms-trade-event[data-unread="false"] strong { color:#9bafc6; font-weight:500; }
+.atlas-studio .atlas-notification-center time { flex:none; color:#91a4be; font-size:10px; font-variant-numeric:tabular-nums; }
+.atlas-studio .atlas-notification-center .atlas-notice-detail { display:block; color:#b7c5d8; font-size:10.5px; margin-top:2px; overflow-wrap:anywhere; }

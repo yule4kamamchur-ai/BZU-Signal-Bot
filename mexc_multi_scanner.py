@@ -1932,6 +1932,12 @@ def run_cycle(output: Path, memory_path: Path, notify=False, *, fetcher=_http_js
         archive_diagnostics(mem,archive_dir)
         flush_staged(mem,archive_dir)
         compact_public(state)
+        # UI-only bounded event journal; never interfere with trade persistence.
+        try:
+            from mexc_notification_center_v172 import update as update_notifications
+            update_notifications(state, output)
+        except Exception as exc:
+            logging.warning("Dashboard notification journal unavailable: %s", type(exc).__name__)
         state['system_storage']=metrics(mem,state)
         packed_memory=pack_memory(mem)
         state['system_storage']['decoded_memory_bytes']=state['system_storage']['memory_bytes']
