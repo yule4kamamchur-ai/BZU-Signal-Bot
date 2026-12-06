@@ -427,13 +427,40 @@ def research_review(history,now):
     return {'min_n':30,'min_pf_strict':1.15,'automatic_paper':False,'routes':out,'review_ready_routes':sum(any(v['review_ready'] for v in vals) for vals in out.values())}
 
 
+def admission_quality(c):
+    """Existing rank tier and score, without the R:R/tie-break components.
+    Missing legacy entry evidence is not an invented zero-quality reference.
+    """
+    meta=c.get('v167_expected') or {}
+    if c.get('v171_runner'):
+        value=meta.get('v171_rank')
+    elif meta.get('structural_pilot'):
+        value=meta['structural_pilot'].get('rank_score')
+    else:
+        value=meta.get('expected_usd')
+    try:
+        if value is None or not math.isfinite(float(value)):return None
+        tier,score,_=decision.rank(c)
+        return (tier,score) if math.isfinite(score) else None
+    except (KeyError,TypeError,ValueError,OverflowError):
+        return None
+
+
 def admit_ranked(sc,book,pool,diag,now,*,allow_new=True):
+    """Best executable new reservation per fresh scan, not a slot-filling loop.
+    While reservations exist, their strongest recorded entry quality is the
+    relative floor for another admission. No fixed score or new history state.
+    """
     selected=set()
     if not allow_new:return selected
+    floor=max((q for a in positions(book) if (q:=admission_quality(a)) is not None),default=None)
     ranked=sorted(pool,key=lambda c:(tuple(-v for v in decision.rank(c)),c.get('v1684_barrier_strength',0),c.get('v168_barrier_count',0),c['rr'],c['symbol']))
     for pick in ranked:
         sym=pick['symbol'];k=slot(sym);cap=budget(book)
         reason=capacity_reason(book,sym,cap,now)
+        quality=admission_quality(pick)
+        if not reason and floor is not None and (quality is None or quality<floor):
+            reason='V168_NOT_SELECTED'
         if reason:
             if reason!='V168_SYMBOL_BUSY':
                 d=diag[sym]
@@ -447,6 +474,7 @@ def admit_ranked(sc,book,pool,diag,now,*,allow_new=True):
             position.register(book,book[k+'_active'],now)
             selected.add(id(pick));book['admissions']=book.get('admissions',0)+1
             diag[sym]['entry_routes'][pick['v167_route']]='SELECTED'
+            break  # Re-run the full ranking on the next scan, never fill down the list.
         elif pick.get('alpha_execution_reason'):
             reason=pick['alpha_execution_reason'];d=diag[sym]
             if reason not in d['rejections']:d['rejections'].insert(0,reason)
@@ -654,8 +682,8 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True,manual_requests=()):
                 c['sizing']=actual;meta.update(expected_usd=meta['p_fill']*actual['risk_usd']*meta['expected_r'],net_tp_usd=actual['v168_net_tp_usd'],planned_loss_usd=actual['portfolio_reserved_risk_usd']);c['rank_score']=decision.rank(c)[1];option['decision_rank']=list(decision.rank(c));pool.append(c);route_diag[name]='ELIGIBLE'
             d['target_options']=sorted(d['target_options'],key=lambda o:(bool(o.get('research_only')),not bool(o.get('eligible') and o.get('money_ok')),not bool(o.get('money_ok')),tuple(-v for v in decision.option_rank(o)),o.get('rr') or math.inf))[:64]
         d['rejections']=list(dict.fromkeys(d['rejections']))[:12]
-    # Recheck live reservations before every ranked admission, including same-cycle
-    # orders. A protected trade or pending LIMIT still occupies one of five slots.
+    # One best new reservation per scan, with the existing entry-quality floor.
+    # A protected trade or pending LIMIT still occupies one of five slots.
     selected=admit_ranked(sc,book,pool,diag,now,allow_new=not bool(manual_selected))
     # Fair bounded probe allocation: one per policy per symbol and no duplicate episode.
     for c in quota.fair_candidates(watch_pool,RESEARCH_ROUTES):
