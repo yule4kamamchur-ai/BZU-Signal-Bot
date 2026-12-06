@@ -159,7 +159,7 @@
       const pending = item.phase === 'PENDING_LIMIT';
       return {label:pending?'ЛІМІТКА ОЧІКУЄ':'В УГОДІ',cls:pending?'ms-pill-watch':'ms-pill-intrade',
         direction:sideLabel||'—',directionSide:side,actionable:true,showLevels:usableLevels,
-        reason:!fresh?(pending?'Заявка в журналі · дані несвіжі':'Позиція в журналі · дані несвіжі'):pending?({KEEP:'Переаналіз: структуру не зламано',WATCH_OPPOSING_MOVE:'Переаналіз: спостерігаємо зустрічний рух',DATA_UNAVAILABLE:'Переаналіз: бракує свіжих даних',WAIT_STRUCTURE:'Переаналіз: очікуємо свіжі свічки'}[item.limit_review?.status] || 'Лімітна заявка ще не виконана'):'Позиція відкрита в PAPER',extra:item.grandfathered_5_7?'Позиція попередньої політики — супровід без збільшення ризику':''};
+        reason:!fresh?(pending?'Заявка в журналі · дані несвіжі':'Позиція в журналі · дані несвіжі'):pending?'Лімітна заявка ще не виконана':'Позиція відкрита в PAPER',extra:item.grandfathered_5_7?'Позиція попередньої політики — супровід без збільшення ризику':''};
     }
     if (!fresh) return {label:'ДАНІ НЕСВІЖІ',cls:'ms-pill-wait',direction:'—',directionSide:0,actionable:false,showLevels:false,reason:'Чекаємо актуальний аналіз',extra:''};
     if (status === 'READY' && usableLevels && sideLabel && item.valid !== false && !item.research_variant) {
@@ -185,7 +185,7 @@
     const candidate = !!(item.setup || item.family || item.candidate_count || sideLabel || reasons.length || status==='READY');
     return {label:candidate?'НЕ ВХОДИМО':'ЧЕКАЄМО',cls:candidate?'ms-pill-watch':'ms-pill-wait',
       direction:sideLabel?`${sideLabel} · ідея`:marketLabel,directionSide:0,actionable:false,showLevels:false,
-      reason:item.limit_review?.status==='CANCEL'?'Лімітку скасовано: ідея втратила актуальність':reasons[0] || (candidate?'Умови входу не виконано':'Немає підтвердженого входу'),
+      reason:reasons[0] || (candidate?'Умови входу не виконано':'Немає підтвердженого входу'),
       extra:[...reasons.slice(1,3),...(item.v168_best_potential?.net_tp_usd!=null?[`TP ${Number(item.v168_best_potential.tp).toPrecision(6)} · ${Number(item.v168_best_potential.net_tp_usd).toFixed(2)} USDT · SL ${Number(item.v168_best_potential.planned_loss_usd).toFixed(2)} USDT`]:[])].join(' · ')};
   }
 

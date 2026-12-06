@@ -460,11 +460,6 @@ def admit_ranked(sc,book,pool,diag,now,*,allow_new=True):
     for pick in ranked:
         sym=pick['symbol'];k=slot(sym);cap=budget(book)
         reason='V172_SYMBOL_RETIRED' if sym in universe.RETIRED_SYMBOLS else capacity_reason(book,sym,cap,now)
-        # Only actual admission: an invalidated thesis cannot be recycled as
-        # another route/target variant. Fresh episodes and the opposite side
-        # can qualify normally; no fixed extra cooldown or new ranking rule.
-        if not reason and any(h.get('reason')=='LIMIT_THESIS_INVALIDATED' and h.get('side')==pick.get('side') and isinstance(h.get('ts'),int) and 0<=now-h['ts']<=15*60000 and (int(pick.get('signal_known_ts') or 0)<=h['ts'] or pick.get('signal_event_key')==h.get('signal_event_key')) for h in book.get(k+'_unfilled',[])):
-            reason='LIMIT_THESIS_INVALIDATED'
         quality=admission_quality(pick)
         if not reason and floor is not None and (quality is None or quality<floor):
             reason='V168_NOT_SELECTED'
@@ -518,7 +513,7 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True,manual_requests=()):
                 book[k+'_active']=None
         if book.get(k+'_active'):
             position.register(book,book[k+'_active'],now)
-            sc._advance_single_slot(k,sc._slot_group(base['cluster']),{'instruments':[deepcopy(base)]},book,now_ms=now,advance_only=True,pending_limit_review=True,**({"manual_request":manual_selected[sym]} if sym in manual_selected else {}))
+            sc._advance_single_slot(k,sc._slot_group(base['cluster']),{'instruments':[deepcopy(base)]},book,now_ms=now,advance_only=True,**({"manual_request":manual_selected[sym]} if sym in manual_selected else {}))
             a=book.get(k+'_active')
             if a:position.register(book,a,now)
             if a and base.get('quote_valid') and 0<=now-base.get('quote_ts',0)<=60000 and 0<=now-int(a.get('processed_until_ts',0))<=120000 and (not a.get('v1713_policy') or base.get('quote_ts',0)>=int(a.get('stop_effective_ts') or 0)):a['v168_checked_ts']=now
@@ -538,9 +533,6 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True,manual_requests=()):
         series=(m1,m5,m15,h1,h4)
         event_index=None
         d=diag[sym]=dict(disposition='WATCH',candidates=0,rejections=[],target_options=[],entry_routes={},detected=0)
-        latest=book.get(slot(sym)+'_unfilled',[])
-        if latest and latest[-1].get('reason')=='LIMIT_THESIS_INVALIDATED' and 0<=now-latest[-1]['ts']<=240000:
-            d['limit_review']=latest[-1].get('limit_review')
         if base.get('retired_symbol') or sym in universe.RETIRED_SYMBOLS:
             d['entry_routes']=dict.fromkeys(ALL_ROUTES,'DRAIN_ONLY');continue
         if not allow_new or not (base.get('analysis_fresh') and base.get('quote_valid') and base.get('trend_tick_valid') and base.get('contract_spec') and 0<=now-base.get('quote_ts',0)<=60000):

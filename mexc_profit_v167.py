@@ -113,10 +113,6 @@ def recover_ok(c,unfilled,now,m1,atr_fn,quote):
     prior=[h for h in unfilled if h.get('symbol')==c['symbol'] and h.get('side')==c['side'] and h.get('family')==c['family'] and h.get('model_schema')==c['model_schema'] and isinstance(h.get('ts'),int) and 0<=now-h['ts']<=15*60000]
     if not prior:return True
     h=max(prior,key=lambda x:x['ts']);known=c.get('signal_known_ts',0);tick=c['tick'];level=h['entry'];s=c['side']
-    # Structural review is a deliberate cancellation, not an observed miss.
-    # Allow a genuinely new episode immediately; do not impose a 15m cooldown.
-    if h.get('reason')=='LIMIT_THESIS_INVALIDATED' and h.get('quality')=='REVIEW_CANCEL':
-        return known>h['ts'] and c.get('signal_event_key')!=h.get('signal_event_key')
     if h.get('quality') not in ('OBSERVED_M1','AMBIGUOUS_LIMIT_FILL','PARTIAL_ENTRY_BAR') or known<=h['ts'] or c.get('signal_event_key')==h.get('signal_event_key'):return False
     closed=closed_prefix(m1,60000,now);a=max(tick,atr_fn(closed));tol=min(.35*h['risk'],max(2*tick,.35*a));after=[b for b in closed if b.ts>=h['ts']]
     return bool(after and abs(c['entry']-level)<=tol and abs(quote-level)<=tol and any(b.low-tick<=level<=b.high+tick for b in after) and s*(after[-1].close-after[-1].open)>0)
