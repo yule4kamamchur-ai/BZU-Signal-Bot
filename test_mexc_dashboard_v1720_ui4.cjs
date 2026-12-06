@@ -36,10 +36,11 @@ const flush=()=>new Promise(r=>setImmediate(r));
  const bucket=Math.floor(now/1000/step)*step;
  const snapshot=(price)=>Array.from({length:100},(_,i)=>({t:bucket-(100-i)*step,o:price,h:price+2,l:price-2,c:price+1}));
  const a={...item,chart_candles_4h:snapshot(100)},b={...other,chart_candles_4h:snapshot(200)};
- q.setData({...data,instruments:[a,b]});fail=true;
+ const closedHistory=[{symbol:a.symbol,v1713_policy:'V1713_ADAPTIVE_RETENTION',side:1,closed_ts:(bucket-2*step+60)*1000,exit:101,net_usd:5.1,reason:'TP'},{symbol:a.symbol,v1713_policy:'V1713_ADAPTIVE_RETENTION',side:-1,closed_ts:(bucket-step+60)*1000,exit:102,net_usd:-4.2,reason:'SL'}];
+ q.setData({...data,instruments:[a,b],closed_history:closedHistory});fail=true;
  const beforeRequests=requests.length;
  q.select(a.symbol,'4h');q.renderChartFor(a);await flush();assert.equal(requests.length,beforeRequests);assert.equal(drawn.length,100);assert.equal(drawn[0].open,100);assert.match(el('ms-chart-note').textContent,/Історія H4: з бота/);
- assert(q.receiveKline(msg(bucket)));assert.equal(drawn.length,101);assert.equal(drawn.at(-1).close,101.5);
+ const exits=markers.filter(m=>m.shape==='square');assert.equal(exits.length,2);assert(exits.every(m=>m.text===''));assert.equal(exits[0].color,'#22c55e');assert.equal(exits[1].color,'#ef4444');assert.equal(exits[0].position,'aboveBar');assert.equal(exits[1].position,'belowBar');assert(q.receiveKline(msg(bucket)));assert.equal(drawn.length,101);assert.equal(drawn.at(-1).close,101.5);
  q.select(b.symbol,'4h');q.renderChartFor(b);await flush();assert.equal(requests.length,beforeRequests);assert.equal(drawn.length,100);assert.equal(drawn[0].open,200);assert(!q.receiveKline(msg(bucket)));
  const refreshed={...b,chart_candles_4h:snapshot(201)};q.setData({...data,instruments:[a,refreshed]});q.renderChartFor(refreshed);assert.equal(drawn[0].open,201);
  // Simulate an old snapshot without H4 and a lone WS candle: never display it

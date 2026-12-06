@@ -565,7 +565,7 @@
         if(!item.v1715_decision&&runnerState?.impulse==='EXHAUSTED')add((runnerState.impulse_signal_ts||runnerState.asof_ts)-1,isLong?'aboveBar':'belowBar','#ef4444','circle','Імпульс завершено');
       }
       const closed=(latestData?.closed_history||[]).filter(h=>h.symbol===item.symbol&&h.v1713_policy).sort((a,b)=>b.closed_ts-a.closed_ts).slice(0,3);
-      for(const h of closed){add(h.v1714_exit_evidence?.bar_start_ts??h.closed_ts,Number(h.side)===1?'aboveBar':'belowBar',Number(h.net_usd)>=0?'#22c55e':'#ef4444','square',`${h.reason==='V1715_THESIS_INVALIDATED'?'Втрата торгової ідеї':h.reason==='V1713_IMPULSE_EXHAUSTED'?'Завершення імпульсу':'Вихід'} ${fmtPrice(h.exit,item.tick)} · ${Number(h.net_usd).toFixed(2)}$`);}
+      for(const h of closed){add(h.v1714_exit_evidence?.bar_start_ts??h.closed_ts,Number(h.side)===1?'aboveBar':'belowBar',Number(h.net_usd)>=0?'#22c55e':'#ef4444','square','');}
       markers.sort((a,b)=>a.time-b.time);
       if(chartMarkers?.setMarkers)chartMarkers.setMarkers(markers);
       else {chartMarkers?.detach?.();chartMarkers=markers.length?window.LightweightCharts.createSeriesMarkers(candleSeries,markers):null;}
