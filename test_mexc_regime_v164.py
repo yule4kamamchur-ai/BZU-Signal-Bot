@@ -83,7 +83,7 @@ class Regime164Tests(unittest.TestCase):
             return mock_good(url)
         with patch.dict(os.environ,{'BZU_V164_PAPER':'false'}):base=sc.run_scan(fetcher=fetch,now_ms=now,apply_locks=False)
         with patch.dict(os.environ,{'BZU_V164_PAPER':'true','BZU_V164_FLOW':'true'}):other=sc.run_scan(fetcher=fetch,now_ms=now,apply_locks=False)
-        self.assertEqual(base['instruments'],other['instruments']);self.assertEqual(base['errors'],other['errors']);self.assertEqual(base['btc_macro'],other['btc_macro']);self.assertEqual(len(other['_v164_inputs']),9)
+        self.assertEqual(base['instruments'],other['instruments']);self.assertEqual(base['errors'],other['errors']);self.assertEqual(base['btc_macro'],other['btc_macro']);self.assertEqual(len(other['_v164_inputs']),8)
     def test_cycle_json_and_dashboard_schema(self):
         with tempfile.TemporaryDirectory() as d,patch.dict(os.environ,{'BZU_V164_PAPER':'true','BZU_V164_FLOW':'false','BZU_PORTFOLIO_RISK_PCT':'3','MEXC_SCAN_INTERVAL_SEC':'120'}):
             o,m=Path(d)/'state.json',Path(d)/'memory.json';z=sc.run_cycle(o,m,fetcher=mock_good);saved=json.loads(m.read_text())

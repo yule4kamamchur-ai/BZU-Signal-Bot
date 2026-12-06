@@ -1,0 +1,12 @@
+const vm=require('node:vm'),fs=require('node:fs'),assert=require('node:assert/strict');
+const src=fs.readFileSync('multi_scanner.js','utf8').replace(/\}\)\(\);\s*$/, 'globalThis.__test={formatLeverage,SYMBOLS,calcSizing,displayedSizing}; })();');
+const ctx={document:{readyState:'loading',addEventListener(){},querySelector(){return null},getElementById(){return null}},window:{},console,Date,Intl};
+vm.createContext(ctx);vm.runInContext(src,ctx);
+const t=ctx.__test;
+for(const v of [2,3,4,5])assert.equal(t.formatLeverage(v),String(v));
+assert.equal(t.formatLeverage(1.620432),'1.62');
+assert(!t.SYMBOLS.includes('UKOIL_USDT'));assert(!t.SYMBOLS.includes('XPT_USDT'));assert.equal(t.SYMBOLS.length,9);assert(t.SYMBOLS.includes('BTC_USDT'));
+assert.equal(t.calcSizing(100,91,125).effLev,'2');assert.equal(t.calcSizing(100,95,114).effLev,'3');assert.equal(t.calcSizing(100,97,108).effLev,'5');
+const s=t.displayedSizing({status:'IN_TRADE',sizing:{position_usdt:162,v168_margin_usd:100,v168_leverage:1.62,portfolio_reserved_risk_usd:5}});assert.equal(s.contractLev,'1.62');
+const html=fs.readFileSync('index.html','utf8');assert(!html.includes('MEXC Live · UKOIL'));assert(html.includes('data-hslot="OIL"'));assert(html.includes('id="ms-lev" type="number" value="5" min="2"'));
+console.log('Crypto universe, integer leverage display, historical leverage and local preview passed');

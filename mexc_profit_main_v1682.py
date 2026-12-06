@@ -4,7 +4,7 @@ Legacy is drain-only. Preserve separate ledgers, never merge or copy trades.
 import mexc_decision_v1688 as decision
 import mexc_universe_v1718 as universe
 import mexc_asset_dna_v171 as dna
-from mexc_profit_v168 import PROFILE, MIN_RISK, MAX_RISK, MIN_TP, budget, positions, rows, MAX_POSITIONS, POSITION_MARGIN, INITIAL_BALANCE, PORTFOLIO_RISK
+from mexc_profit_v168 import PROFILE, MIN_RISK, MAX_RISK, MIN_TP, budget, positions, rows, MAX_POSITIONS, POSITION_MARGIN, INITIAL_BALANCE, PORTFOLIO_RISK, MIN_LEVERAGE, MAX_LEVERAGE
 
 GROUPS=(('oil','OIL'),('cm','CRYPTO'),('metal','METAL'))
 
@@ -24,7 +24,7 @@ def publish(sc,state,memory):
         'slots':{k:state.get(k+'_slot',{}) for k,_ in GROUPS},'closed_history':state.get('closed_history',[])}
     state['main_profile']=PROFILE
     state['slot_layout']='V172_MULTI_POSITION'
-    state['main_policy']={'min_risk_usd':MIN_RISK,'max_risk_usd':MAX_RISK,'min_net_tp_usd':dna.MIN_TP if dna.enabled() else MIN_TP,'target_risk_usd':dna.RISK_TARGET if dna.enabled() else None,'strict_risk':dna.strict_risk() if dna.enabled() else False,'max_leverage':5.,'max_unprotected':MAX_POSITIONS,'max_positions':MAX_POSITIONS,'position_margin_usdt':POSITION_MARGIN,'initial_balance_usdt':INITIAL_BALANCE}
+    state['main_policy']={'min_risk_usd':MIN_RISK,'max_risk_usd':MAX_RISK,'min_net_tp_usd':dna.MIN_TP if dna.enabled() else MIN_TP,'target_risk_usd':dna.RISK_TARGET if dna.enabled() else None,'strict_risk':dna.strict_risk() if dna.enabled() else False,'max_leverage':MAX_LEVERAGE,'min_leverage':MIN_LEVERAGE,'max_unprotected':MAX_POSITIONS,'max_positions':MAX_POSITIONS,'position_margin_usdt':POSITION_MARGIN,'initial_balance_usdt':INITIAL_BALANCE}
     summary=state.get('parallel_v164',{}).get('accounts',{}).get(PROFILE,{})
     book=memory.get('parallel_v164',{}).get('books',{}).get(PROFILE,{})
     now=state['updated_ts']; valid=summary.get('mode')=='PAPER_SEPARATE_ACCOUNT' and summary.get('asof_ts')==now
@@ -35,7 +35,7 @@ def publish(sc,state,memory):
     state['main_summary']=summary if valid else {'mode':'ERROR','error':summary.get('error','PROFILE_UNAVAILABLE')}
     active=positions(book); hist=rows(book,'_history'); by_sym={a['symbol']:a for a in active}
     diag=summary.get('v168',{}) if valid else {}
-    groups={s['symbol']:sc._slot_group(s['cluster']) for s in sc.INSTRUMENTS};groups['XPT_USDT']='METAL'
+    groups={s['symbol']:sc._slot_group(s['cluster']) for s in sc.INSTRUMENTS};groups.update(XPT_USDT='METAL',UKOIL_USDT='OIL')
     day=sc._kyiv_day(now)
     all_hist=[]
     for k,g in GROUPS:
@@ -47,13 +47,14 @@ def publish(sc,state,memory):
         state[k+'_slot']=dict(occupied=bool(ah),active=ah[0] if ah else None,active_positions=ah,daily=daily,daily_all=daily,last_closed=hh[-1] if hh else None,history=hh[-50:])
     state['closed_history']=sorted(all_hist,key=lambda h:h['closed_ts'],reverse=True)[:120]
     cap=budget(book)
-    state['defaults']={'deposit_usdt':cap['deposit_usdt'],'risk_pct':100*MAX_RISK/POSITION_MARGIN,'max_leverage':5.,'position_margin_usdt':POSITION_MARGIN,'max_positions':MAX_POSITIONS}
+    state['defaults']={'deposit_usdt':cap['deposit_usdt'],'risk_pct':100*MAX_RISK/POSITION_MARGIN,'max_leverage':MAX_LEVERAGE,'min_leverage':MIN_LEVERAGE,'position_margin_usdt':POSITION_MARGIN,'max_positions':MAX_POSITIONS}
     state['portfolio']={**cap,'risk_policy':'V172_MULTI_POSITION','allocation':'UP_TO_FIVE_POSITIONS','used_risk_usd':summary.get('reserved_usdt') if valid else None,'used_notional_usd':summary.get('reserved_notional_usdt') if valid else None,'margin_used_usdt':summary.get('margin_used_usdt') if valid else None,'open_count':len(active),'free_slots':max(0,MAX_POSITIONS-len(active)),'free_margin_usdt':summary.get('free_margin_usdt') if valid else None,'status':('OVER_CAP' if summary.get('over_cap') else 'OK') if valid else 'ERROR'}
     for row in state['instruments']:
         sym=row['symbol']; a=by_sym.get(sym); d=diag.get(sym,{})
         # Strip old trade/idea fields and never expose a legacy READY or position.
         row.update(main_profile=PROFILE,status='WATCH',status_ua='СПОСТЕРІГАЄМО',side=0,side_ua='—',setup=None,setup_ua=None,family=None,entry=None,stop=None,tp=None,rr=None,sizing=None,order_type=None,phase=None,signal_id=None,signal_event_key=None,opened_ts=None,stop_effective_ts=None,be_trigger=None,be_armed=False,tp1=None,tp1_enabled=False,tp1_hit=False,stale_tightened=False,action_alert=None,time_stop_countdown_min=None,research_variant=None,geometry_reason=None,min_rr=None,cluster_locked=False,rejection_codes=[],candidate_count=d.get('candidates',0),reason_ua='Очікуємо структурну можливість',score=0)
         row['v168_diagnostics']=d
+        row['limit_review']=(a.get('limit_review') if a.get('phase')=='PENDING_LIMIT' else None) if a else d.get('limit_review') if valid else None
         if not valid:
             row.update(analysis_fresh=False,reason_ua='Профіль 5/7 не оновлено',status_ua='ДАНІ НЕСВІЖІ',rejection_codes=['V168_PROFILE_UNAVAILABLE'])
         else:

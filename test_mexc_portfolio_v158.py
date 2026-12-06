@@ -43,7 +43,7 @@ class PortfolioV158(unittest.TestCase):
         rows=signal_rows();self.assertEqual(h.signal(rows,NOW,prior_atr=True)['atr'],h.atr(rows[:-1]));self.assertNotEqual(h.signal(rows,NOW,prior_atr=True)['atr'],h.signal(rows,NOW)['atr'])
     def test_mixed_book_budget_and_isolation(self):
         from unittest.mock import patch
-        rows=[item(s['symbol'],s['cluster']) for s in sc.INSTRUMENTS]
+        rows=[item(s['symbol'],s['cluster']) for s in (sc.instrument_spec('UKOIL_USDT'),*sc.INSTRUMENTS)]
         # Only the first row offers an H1 breakout; others offer an M15 reclaim.
         for row in rows[1:]: row['_trend_h1']=[];row['bid']=95.99;row['ask']=96.01
         sig=dict(side=1,signal_ts=NOW,close=96,atr=.5,mean=100,swing=95.5,lower=95,upper=105,efficiency=.1,strength=1.,strategy='RANGE_M15')

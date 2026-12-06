@@ -81,7 +81,7 @@ class Performance17181(unittest.TestCase):
                     self.assertGreater(a['risk']/a['entry'],.03);self.assertLessEqual(a['risk']/a['entry'],.05)
                     self.assertGreater(side*(a['v171_entry']['h1_anchor']-a['stop']),0)
                     a.update(tp=a['entry']+side*2.5*a['risk'],target_kind='V1684_CONFIRMED_ZONE',rr=2.5)
-                    a=dna.tag(p.tag_target(a));z=p.size(a,{});self.assertIsNotNone(z);self.assertLessEqual(z['portfolio_reserved_risk_usd'],5);self.assertLessEqual(z['effective_leverage'],5)
+                    a=dna.tag(p.tag_target(a));z=p.size(a,{});self.assertIsNotNone(z);self.assertLessEqual(z['portfolio_reserved_risk_usd'],15.);self.assertLessEqual(z['effective_leverage'],5)
                 self.assertEqual(dna.displaced({**c,'symbol':'ORDI_USDT'},s,[],NOW)[0],[])
                 self.assertTrue(all(a['v171_entry']['adaptive_profile']['policy']=='V17181_ADAPTIVE_ATR_SPREAD' for a in out))
 

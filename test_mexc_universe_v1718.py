@@ -18,9 +18,9 @@ from test_mexc_api_v1511 import mock_good
 class Universe1718(unittest.TestCase):
     def test_exact_universe(self):
         self.assertEqual(tuple(s['symbol'] for s in sc.INSTRUMENTS),u.ACTIVE_SYMBOLS)
-        self.assertEqual(len(u.ACTIVE_SYMBOLS),9);self.assertNotIn('POWER_USDT',u.ACTIVE_SYMBOLS)
+        self.assertEqual(len(u.ACTIVE_SYMBOLS),8);self.assertNotIn('POWER_USDT',u.ACTIVE_SYMBOLS)
         self.assertEqual(sc.instrument_spec('XPT_USDT')['cluster'],'METALS')
-        self.assertEqual(quota.GLOBAL,216)
+        self.assertEqual(quota.GLOBAL,192)
 
     def test_administrative_retirement_idempotent(self):
         x={'symbol':'XPT_USDT','entry':123.,'phase':'OPEN'}; a={'symbol':'SUI_USDT','phase':'OPEN'}
@@ -81,12 +81,12 @@ class Universe1718(unittest.TestCase):
 
     def test_new_symbols_risk_and_multiple_unprotected(self):
         c=dna.tag(p.tag_target(candidate(symbol='SUI_USDT',dist=1.8,rr=2.8)));z=p.size(c,{})
-        self.assertIsNotNone(z);self.assertLessEqual(z['portfolio_reserved_risk_usd'],5.);self.assertLessEqual(z['effective_leverage'],5.)
+        self.assertIsNotNone(z);self.assertLessEqual(z['portfolio_reserved_risk_usd'],15.);self.assertLessEqual(z['effective_leverage'],5.)
         k=p.slot(c['symbol']);b={'_v167_slots':[k],'_v168_asof':NOW,k+'_active':{**c,'sizing':z,'phase':'PENDING_LIMIT','pnl_usd':0.}}
-        for sym in ('NEAR_USDT','ATOM_USDT','UKOIL_USDT'):
+        for sym in ('NEAR_USDT','ATOM_USDT','SOL_USDT'):
             q=dna.tag(p.tag_target(candidate(symbol=sym,dist=1.8,rr=2.8)));self.assertIsNotNone(p.size(q,b))
 
-    def test_full_scanner_24_routes_all_nine(self):
+    def test_full_scanner_24_routes_all_eight(self):
         requested=[]
         def fetch(url):
             requested.append(url);r=mock_good(url)
@@ -95,9 +95,9 @@ class Universe1718(unittest.TestCase):
             return r
         with tempfile.TemporaryDirectory() as d,patch.dict(os.environ,{'BZU_V171_ASSET_DNA':'true','BZU_V168_PAPER':'true','BZU_V164_PAPER':'false','BZU_V164_FLOW':'false'}):
             state=sc.run_cycle(Path(d)/'state.json',Path(d)/'mem.json',fetcher=fetch)
-        self.assertEqual(state['main_status'],'OK',state.get('main_summary'));self.assertEqual(state['health']['fresh_quotes'],9)
-        self.assertEqual({r['symbol'] for r in state['instruments']},set(u.ACTIVE_SYMBOLS));self.assertFalse(any('/XPT_USDT' in q or '/POWER_USDT' in q for q in requested))
-        self.assertEqual(sorted(r['opportunity_rank'] for r in state['instruments']),list(range(1,10)))
+        self.assertEqual(state['main_status'],'OK',state.get('main_summary'));self.assertEqual(state['health']['fresh_quotes'],8)
+        self.assertEqual({r['symbol'] for r in state['instruments']},set(u.ACTIVE_SYMBOLS));self.assertFalse(any('/XPT_USDT' in q or '/POWER_USDT' in q or '/UKOIL_USDT' in q for q in requested))
+        self.assertEqual(sorted(r['opportunity_rank'] for r in state['instruments']),list(range(1,9)))
         ds=state['parallel_v164']['accounts'][p.PROFILE]['v168'];self.assertEqual(len(p.RESEARCH_ROUTES),24)
         for sym in u.ACTIVE_SYMBOLS:
             self.assertEqual(set(ds[sym]['research24']),set(p.RESEARCH_ROUTES))

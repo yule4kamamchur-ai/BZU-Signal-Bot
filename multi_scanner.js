@@ -9,7 +9,7 @@
   let fetchDetails = '';
   const snapshotClock = d => Math.max(Number(d?.updated_ts || 0), Number(d?.last_attempt_ts || 0));
   const MEXC_WS_URL = 'wss://contract.mexc.com/edge';
-  const SYMBOLS = ['UKOIL_USDT', 'SOL_USDT', 'LINK_USDT', 'LTC_USDT', 'APT_USDT', 'ORDI_USDT', 'SUI_USDT', 'NEAR_USDT', 'ATOM_USDT', 'BTC_USDT'];
+  const SYMBOLS = ['SOL_USDT', 'LINK_USDT', 'LTC_USDT', 'APT_USDT', 'ORDI_USDT', 'SUI_USDT', 'NEAR_USDT', 'ATOM_USDT', 'BTC_USDT'];
   let latestData = null;
   let scannerFetchError = false;
   let scanLoading = false;
@@ -28,6 +28,7 @@
 
   const $ = (id) => document.getElementById(id);
 
+  function formatLeverage(v) { const n=Number(v); return Number.isInteger(n)?String(n):n.toFixed(2); }
   function posNum(v) {
     if (v === null || v === undefined || v === '') return null;
     const n = Number(v);
@@ -78,25 +79,25 @@
 
   function getRiskInputs() {
     const dep = Math.max(10, Math.min(100, parseFloat($('ms-deposit')?.value || '100') || 100));
-    const riskPct = Math.max(0.5, Math.min(5, parseFloat($('ms-risk')?.value || '5') || 5));
-    const maxLev = Math.max(1, Math.min(5, parseFloat($('ms-lev')?.value || '5') || 5));
-    return { dep, riskPct, maxLev };
+    const riskUsd = Math.max(0.5, Math.min(15, parseFloat($('ms-risk')?.value || '15') || 15));
+    const maxLev = Math.max(2, Math.min(5, Math.floor(parseFloat($('ms-lev')?.value || '5') || 5)));
+    return { dep, riskUsd, maxLev };
   }
 
   function calcSizing(entry, stop, tp) {
     const e = posNum(entry), s = posNum(stop), t = posNum(tp);
     if (!e || !s || !t) return null;
-    const { dep, riskPct, maxLev } = getRiskInputs();
+    const { dep, riskUsd, maxLev } = getRiskInputs();
     const slPct = Math.abs(e - s) / e;
     const tpPct = Math.abs(t - e) / e;
     if (!Number.isFinite(slPct) || slPct <= 0) return null;
-    const targetRisk = dep * (riskPct / 100);
+    const targetRisk = riskUsd;
     const maxNotional = dep * maxLev;
     const notional = Math.min(maxNotional, targetRisk / slPct);
-    const effLev = notional / dep;
+    const effLev = Math.min(maxLev, Math.max(2, Math.ceil(notional / dep - 1e-12)));
     return {
       notional: notional.toFixed(0),
-      effLev: effLev.toFixed(2),
+      effLev: formatLeverage(effLev),
       riskUsd: (notional * slPct).toFixed(2),
       profitUsd: (notional * tpPct).toFixed(2),
       slPct: (slPct * 100).toFixed(2),
@@ -107,7 +108,7 @@
   function displayedSizing(item) {
     if ((item.status === 'IN_TRADE' || item.status === 'READY') && item.sizing) {
       const a=item.sizing;
-      return {notional:Number(a.position_usdt || 0).toFixed(2),marginUsd:a.v168_margin_usd!=null?Number(a.v168_margin_usd).toFixed(2):null,effLev:Number(a.v168_leverage ?? a.effective_leverage ?? 0).toFixed(2),riskUsd:Number(a.portfolio_reserved_risk_usd ?? a.risk_usd ?? 0).toFixed(2),profitUsd:Number(a.v168_net_tp_usd ?? a.target_profit_usd ?? 0).toFixed(2),netTarget:a.v168_net_tp_usd!=null,contractLev:a.v168_leverage!=null?Number(a.v168_leverage).toFixed(2):null,slPct:Number(a.sl_pct || 0).toFixed(2),tpPct:Number(a.tp_pct || 0).toFixed(2)};
+      return {notional:Number(a.position_usdt || 0).toFixed(2),marginUsd:a.v168_margin_usd!=null?Number(a.v168_margin_usd).toFixed(2):null,effLev:formatLeverage(a.v168_leverage ?? a.effective_leverage ?? 0),riskUsd:Number(a.portfolio_reserved_risk_usd ?? a.risk_usd ?? 0).toFixed(2),profitUsd:Number(a.v168_net_tp_usd ?? a.target_profit_usd ?? 0).toFixed(2),netTarget:a.v168_net_tp_usd!=null,contractLev:a.v168_leverage!=null?formatLeverage(a.v168_leverage):null,slPct:Number(a.sl_pct || 0).toFixed(2),tpPct:Number(a.tp_pct || 0).toFixed(2)};
     }
     return calcSizing(item.entry,item.stop,item.tp);
   }
@@ -133,7 +134,7 @@
     SMC_NO_LIVE_ZONE:'Немає актуальної структурної зони',SMC_WAIT_RETEST:'Очікуємо ретест',SMC_NO_STRUCTURAL_TARGET:'Немає структурної цілі',V1688_NEGATIVE_POLICY:'Накопичена негативна статистика цієї політики',V1688_UNGROUNDED_TARGET:'Немає підтвердженої зони або структурної проєкції TP',V1688_INVALID_STRUCTURAL_PILOT:'Некоректна структурна конструкція',V168_FORECAST_UNCERTAIN:'Недостатньо підстав для PAPER-входу',V168_NEGATIVE_EVIDENCE:'Негативна історія сумісних входів',INVALIDATED:'Структуру зламано',CHASE_OR_REVERSED:'Ціна відійшла від точки входу',STOP_OR_SPREAD:'Непридатний SL або спред',DATA_GAP_AFTER_TRIGGER:'Розрив даних після сигналу',
     V172_MAX_POSITIONS:'Зайнято 5 із 5 позицій',V172_PORTFOLIO_RISK:'Вичерпано загальний бюджет ризику',V168_NOT_SELECTED:'Інша можливість має пріоритет',V168_NO_CONFIRMED_ROUTE:'Очікуємо структурний вхід',
     V1718_DNA_DATA_UNAVAILABLE:'Недостатньо даних Asset-DNA',V1718_SPREAD_TOO_WIDE:'Завеликий спред',V17181_NO_ENTRY_ZONE:'Немає актуальної LIMIT-зони',V17181_NO_H1_ANCHOR:'Немає підтвердженої H1-опори',V17181_H1_STOP_OUTSIDE_BAND:'Структурний SL поза ATR-коридором',
-    V171_NET_TP_LT_8:'Структурний орієнтир менше 8 USDT',V171_FULL_RISK_UNAVAILABLE:'Повний ризик 4,50–5 USDT недоступний',V171_H1_STRUCTURE_UNAVAILABLE:'Недостатньо свіжої H1-структури',V171_NO_DISPLACED_STRUCTURE:'Немає зони входу / H1 SL',V171_NEGATIVE_EXACT_POLICY:'Негативна статистика нової політики',V1711_PRIOR_ROUTE_WEAK:'Слабка статистика — Shadow',V1711_IGNITION_NEEDS_LOCAL_STRUCTURE:'Імпульс M1 без підтримки локальної структури M5',V1711_FLAT_WITHOUT_BREAK:'Флет без локального розширення або sweep',V1711_LOCAL_OPPOSING:'Сильний зустрічний локальний рух',V168_RISK_LT_4_40:'Старе правило мінімального ризику (історія)',V168_NET_TP_LT_7:'Чистий потенціал менше 7 USDT',V168_ACTIVE_RISK_BUSY:'Ризик зайнятий',V168_PRIOR_UNCERTAIN_OR_NONPOSITIVE:'Немає позитивної оцінки — Shadow',V168_STOP_TOO_TIGHT:'SL менше структурного мінімуму активу',V168_TARGET_R_RANGE:'Ціль поза 1,8R / непідтверджена дальня ціль',V168_MARGIN:'Недостатньо маржі',V168_SYMBOL_BUSY:'Актив уже зайнятий',V168_ROUTE_REVALIDATION:'Маршрут не підтверджено',V168_PROFILE_UNAVAILABLE:'Профіль 5/7 не оновлено',V168_RISK_OVER_5:'Ризик перевищує 5 USDT',ST_NO_M1_PULLBACK:'Немає мікровідкату M1',ST_FLAT_REGIME:'Флет',ST_STOP_OR_SPREAD:'SL або спред',ST_DATA_UNAVAILABLE:'Недостатньо даних',ST_CONSUMED:'Сигнал використано',ST_INVALIDATED:'Структуру зламано',ST_LATE_OR_REVERSED:'Рух уже пройшов або розвернувся',
+    V171_NET_TP_LT_8:'Структурний орієнтир менше 8 USDT',V171_FULL_RISK_UNAVAILABLE:'Мінімальний ризик 4,50 USDT недоступний',V171_H1_STRUCTURE_UNAVAILABLE:'Недостатньо свіжої H1-структури',V171_NO_DISPLACED_STRUCTURE:'Немає зони входу / H1 SL',V171_NEGATIVE_EXACT_POLICY:'Негативна статистика нової політики',V1711_PRIOR_ROUTE_WEAK:'Слабка статистика — Shadow',V1711_IGNITION_NEEDS_LOCAL_STRUCTURE:'Імпульс M1 без підтримки локальної структури M5',V1711_FLAT_WITHOUT_BREAK:'Флет без локального розширення або sweep',V1711_LOCAL_OPPOSING:'Сильний зустрічний локальний рух',V168_RISK_LT_4_40:'Старе правило мінімального ризику (історія)',V168_NET_TP_LT_7:'Чистий потенціал менше 7 USDT',V168_ACTIVE_RISK_BUSY:'Ризик зайнятий',V168_PRIOR_UNCERTAIN_OR_NONPOSITIVE:'Немає позитивної оцінки — Shadow',V168_STOP_TOO_TIGHT:'SL менше структурного мінімуму активу',V168_TARGET_R_RANGE:'Ціль поза 1,8R / непідтверджена дальня ціль',V168_MARGIN:'Недостатньо маржі',V168_SYMBOL_BUSY:'Актив уже зайнятий',V168_ROUTE_REVALIDATION:'Маршрут не підтверджено',V168_PROFILE_UNAVAILABLE:'Профіль 5/7 не оновлено',V168_RISK_OVER_5:'Старий ліміт ризику 5 USDT',V172_RISK_OVER_15:'Ризик перевищує 15 USDT',V172_SYMBOL_RETIRED:'Актив в архіві',ST_NO_M1_PULLBACK:'Немає мікровідкату M1',ST_FLAT_REGIME:'Флет',ST_STOP_OR_SPREAD:'SL або спред',ST_DATA_UNAVAILABLE:'Недостатньо даних',ST_CONSUMED:'Сигнал використано',ST_INVALIDATED:'Структуру зламано',ST_LATE_OR_REVERSED:'Рух уже пройшов або розвернувся',
     MISSING_CONTRACT_SPEC:'Немає параметрів контракту MEXC', BELOW_MIN_RISK_BUDGET:'Недостатньо вільного ризику', BELOW_MIN_ALLOCATED_RISK:'Надто малий фактичний ризик', BELOW_MIN_NOTIONAL:'Номінал менше 5 USDT', BELOW_MIN_CONTRACTS:'Менше мінімуму контрактів', INVALID_INPUT_OR_BUDGET:'Некоректні дані для розміру позиції', BUDGET_ROUNDING_ERROR:'Перевищення бюджету після округлення',
     PORTFOLIO_BUDGET:'Вичерпано бюджет ризику', CLUSTER_BUSY:'Торговий слот зайнятий',
     CYCLE_AFTER_CLOSE:'Чекаємо наступний цикл', SIGNAL_CONSUMED:'Сигнал уже використано',
@@ -158,7 +159,7 @@
       const pending = item.phase === 'PENDING_LIMIT';
       return {label:pending?'ЛІМІТКА ОЧІКУЄ':'В УГОДІ',cls:pending?'ms-pill-watch':'ms-pill-intrade',
         direction:sideLabel||'—',directionSide:side,actionable:true,showLevels:usableLevels,
-        reason:!fresh?(pending?'Заявка в журналі · дані несвіжі':'Позиція в журналі · дані несвіжі'):pending?'Лімітна заявка ще не виконана':'Позиція відкрита в PAPER',extra:item.grandfathered_5_7?'Позиція попередньої політики — супровід без збільшення ризику':''};
+        reason:!fresh?(pending?'Заявка в журналі · дані несвіжі':'Позиція в журналі · дані несвіжі'):pending?({KEEP:'Переаналіз: структуру не зламано',WATCH_OPPOSING_MOVE:'Переаналіз: спостерігаємо зустрічний рух',DATA_UNAVAILABLE:'Переаналіз: бракує свіжих даних',WAIT_STRUCTURE:'Переаналіз: очікуємо свіжі свічки'}[item.limit_review?.status] || 'Лімітна заявка ще не виконана'):'Позиція відкрита в PAPER',extra:item.grandfathered_5_7?'Позиція попередньої політики — супровід без збільшення ризику':''};
     }
     if (!fresh) return {label:'ДАНІ НЕСВІЖІ',cls:'ms-pill-wait',direction:'—',directionSide:0,actionable:false,showLevels:false,reason:'Чекаємо актуальний аналіз',extra:''};
     if (status === 'READY' && usableLevels && sideLabel && item.valid !== false && !item.research_variant) {
@@ -184,7 +185,7 @@
     const candidate = !!(item.setup || item.family || item.candidate_count || sideLabel || reasons.length || status==='READY');
     return {label:candidate?'НЕ ВХОДИМО':'ЧЕКАЄМО',cls:candidate?'ms-pill-watch':'ms-pill-wait',
       direction:sideLabel?`${sideLabel} · ідея`:marketLabel,directionSide:0,actionable:false,showLevels:false,
-      reason:reasons[0] || (candidate?'Умови входу не виконано':'Немає підтвердженого входу'),
+      reason:item.limit_review?.status==='CANCEL'?'Лімітку скасовано: ідея втратила актуальність':reasons[0] || (candidate?'Умови входу не виконано':'Немає підтвердженого входу'),
       extra:[...reasons.slice(1,3),...(item.v168_best_potential?.net_tp_usd!=null?[`TP ${Number(item.v168_best_potential.tp).toPrecision(6)} · ${Number(item.v168_best_potential.net_tp_usd).toFixed(2)} USDT · SL ${Number(item.v168_best_potential.planned_loss_usd).toFixed(2)} USDT`]:[])].join(' · ')};
   }
 
@@ -1129,7 +1130,7 @@
         if(z.v167) {const detail=document.createElement('p');detail.className='ms-portfolio';detail.textContent=Object.entries(z.v167).map(([sym,d])=>`${sym.replace('_USDT','')}: ${d.disposition==='IN_TRADE'?'в угоді '+(d.route||''):'кандидатів '+(d.candidates||0)}${d.expected?.expected_usd!=null?' · E$ '+fmtSigned(d.expected.expected_usd):''}`).join(' · ');v164.appendChild(detail);}
         if(z.v168) {
           if(z.research24_validation){const g=document.createElement('p');g.className='ms-portfolio';g.textContent=`R24 · кандидатів на незалежну перевірку ${z.research24_validation.review_ready_routes}/24 · PF > ${z.research24_validation.min_pf_strict}, n ≥ ${z.research24_validation.min_n} · лише Shadow`;v164.appendChild(g);}
-          const reasons={V1688_NEGATIVE_POLICY:'негативна статистика політики',V1688_UNGROUNDED_TARGET:'немає структурної цілі',V1688_INVALID_STRUCTURAL_PILOT:'некоректна структура',V168_FORECAST_UNCERTAIN:'прогноз непереконливий — Shadow',V168_NEGATIVE_EVIDENCE:'негативна історія',SMC_NO_STRUCTURAL_TARGET:'немає структурної цілі',V168_STOP_LT_1PCT:'старий поріг SL 1% (історія)',V171_NET_TP_LT_8:'Структурний орієнтир менше 8 USDT',V171_FULL_RISK_UNAVAILABLE:'Повний ризик 4,50–5 USDT недоступний',V171_H1_STRUCTURE_UNAVAILABLE:'Недостатньо свіжої H1-структури',V171_NO_DISPLACED_STRUCTURE:'Немає зони входу / H1 SL',V171_NEGATIVE_EXACT_POLICY:'Негативна статистика нової політики',V1711_PRIOR_ROUTE_WEAK:'Слабка статистика — Shadow',V1711_IGNITION_NEEDS_LOCAL_STRUCTURE:'Імпульс M1 без підтримки локальної структури M5',V1711_FLAT_WITHOUT_BREAK:'Флет без локального розширення або sweep',V1711_LOCAL_OPPOSING:'Сильний зустрічний локальний рух',V168_RISK_LT_4_40:'старе правило мінімального ризику (історія)',V168_STOP_TOO_TIGHT:'SL менше мінімуму активу / 2 тіків',V168_INVALID_STOP_SPEC:'некоректні параметри SL',V168_NET_TP_LT_7:'чиста ціль менше 7$',V168_ACTIVE_RISK_BUSY:'активний ризик зайнятий',V168_PRIOR_UNCERTAIN_OR_NONPOSITIVE:'недостатньо сумісних даних або E$ ≤ 0 — Shadow',V168_TARGET_R_RANGE:'структурна ціль поза 1,8R / непідтверджена дальня ціль',V168_ROUTE_REVALIDATION:'маршрут не підтверджено',V168_SYMBOL_BUSY:'актив зайнятий',V168_MARGIN:'недостатньо вільної маржі',V168_RISK_OVER_5:'плановий ризик понад 5$',V168_INVALID_GEOMETRY:'некоректна геометрія',V168_INVALID_COST:'некоректна оцінка витрат',V168_CONTRACT_LEVERAGE:'некоректне плече контракту',BELOW_MIN_CONTRACTS:'менше мінімуму контрактів',BELOW_MIN_ALLOCATED_RISK:'менше технічного мінімуму ризику',BELOW_MIN_NOTIONAL:'недостатній номінал',MISSING_CONTRACT_SPEC:'немає специфікації контракту'};
+          const reasons={V1688_NEGATIVE_POLICY:'негативна статистика політики',V1688_UNGROUNDED_TARGET:'немає структурної цілі',V1688_INVALID_STRUCTURAL_PILOT:'некоректна структура',V168_FORECAST_UNCERTAIN:'прогноз непереконливий — Shadow',V168_NEGATIVE_EVIDENCE:'негативна історія',SMC_NO_STRUCTURAL_TARGET:'немає структурної цілі',V168_STOP_LT_1PCT:'старий поріг SL 1% (історія)',V171_NET_TP_LT_8:'Структурний орієнтир менше 8 USDT',V171_FULL_RISK_UNAVAILABLE:'Мінімальний ризик 4,50 USDT недоступний',V171_H1_STRUCTURE_UNAVAILABLE:'Недостатньо свіжої H1-структури',V171_NO_DISPLACED_STRUCTURE:'Немає зони входу / H1 SL',V171_NEGATIVE_EXACT_POLICY:'Негативна статистика нової політики',V1711_PRIOR_ROUTE_WEAK:'Слабка статистика — Shadow',V1711_IGNITION_NEEDS_LOCAL_STRUCTURE:'Імпульс M1 без підтримки локальної структури M5',V1711_FLAT_WITHOUT_BREAK:'Флет без локального розширення або sweep',V1711_LOCAL_OPPOSING:'Сильний зустрічний локальний рух',V168_RISK_LT_4_40:'старе правило мінімального ризику (історія)',V168_STOP_TOO_TIGHT:'SL менше мінімуму активу / 2 тіків',V168_INVALID_STOP_SPEC:'некоректні параметри SL',V168_NET_TP_LT_7:'чиста ціль менше 7$',V168_ACTIVE_RISK_BUSY:'активний ризик зайнятий',V168_PRIOR_UNCERTAIN_OR_NONPOSITIVE:'недостатньо сумісних даних або E$ ≤ 0 — Shadow',V168_TARGET_R_RANGE:'структурна ціль поза 1,8R / непідтверджена дальня ціль',V168_ROUTE_REVALIDATION:'маршрут не підтверджено',V168_SYMBOL_BUSY:'актив зайнятий',V168_MARGIN:'недостатньо вільної маржі',V168_RISK_OVER_5:'старий ліміт ризику 5$',V172_RISK_OVER_15:'плановий ризик понад 15$',V172_SYMBOL_RETIRED:'актив в архіві',V168_INVALID_GEOMETRY:'некоректна геометрія',V168_INVALID_COST:'некоректна оцінка витрат',V168_CONTRACT_LEVERAGE:'некоректне плече контракту',BELOW_MIN_CONTRACTS:'менше мінімуму контрактів',BELOW_MIN_ALLOCATED_RISK:'менше технічного мінімуму ризику',BELOW_MIN_NOTIONAL:'недостатній номінал',MISSING_CONTRACT_SPEC:'немає специфікації контракту'};
           const detail=document.createElement('p');detail.className='ms-portfolio';
           detail.textContent=Object.entries(z.v168).map(([sym,d])=>`${sym.replace('_USDT','')}: ${d.disposition==='IN_TRADE'||d.disposition==='PENDING_LIMIT'?d.disposition+' '+(d.route||''):(d.rejections||[]).map(x=>reasons[x]||x).join(', ')||d.st_reason||'очікуємо'}${d.expected?.expected_usd!=null?' · E$ '+fmtSigned(d.expected.expected_usd):''}`).join(' · ');v164.appendChild(detail);
           // Only a compact target summary per asset. Estimates are not calibrated win probabilities.

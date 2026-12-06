@@ -17,7 +17,7 @@ class Decision1688(unittest.TestCase):
             b,m,f,q,h=fixture(side);b.update(candles_1m=pack(m),candles_5m=pack(f),candles_15m=pack(q),_trend_h1=pack(h))
             zone={'kind':'FVG','side':-side,'low':102.8 if side==1 else 96.8,'high':103.2 if side==1 else 97.2,'known':T-900000,'step':900000,'touches':0,'atr':.5}
             with patch.dict('os.environ',{'BZU_V168_STRUCTURAL_PILOT':'true'}),patch.object(smc,'structure_map',return_value=[zone]),patch.object(smc,'select',return_value=([],{})),patch.object(st,'select',return_value={'status':'WATCH'}),patch.object(p.entries,'select',return_value=([],{})),patch.object(p.setups,'select',return_value=([],{})),patch.object(pot,'analogues',return_value={}):
-                book={};r=p.update(sc,book,state_fixture(b,T),{b['symbol']:b});self.assertEqual(r['open_count'],1,r['v168']);a=p.positions(book)[0];self.assertEqual(a['side'],side);self.assertEqual(a['v167_expected']['status'],'PAPER_STRUCTURAL_EXPLORATION');self.assertFalse(a['v167_expected']['structural_pilot']['validated']);self.assertGreaterEqual(a['sizing']['v168_net_tp_usd'],7);self.assertLessEqual(a['sizing']['portfolio_reserved_risk_usd'],5)
+                book={};r=p.update(sc,book,state_fixture(b,T),{b['symbol']:b});self.assertEqual(r['open_count'],1,r['v168']);a=p.positions(book)[0];self.assertEqual(a['side'],side);self.assertEqual(a['v167_expected']['status'],'PAPER_STRUCTURAL_EXPLORATION');self.assertFalse(a['v167_expected']['structural_pilot']['validated']);self.assertGreaterEqual(a['sizing']['v168_net_tp_usd'],7);self.assertLessEqual(a['sizing']['portfolio_reserved_risk_usd'],15.)
                 self.assertIsNone(p.size({**a,'v168':True,'contract_spec':b['contract_spec'],'tick':b['tick']},book))
     def test_substantial_negative_evidence_and_unconfirmed_target(self):
         c={'status':'READY','target_kind':'V1684_CONFIRMED_ZONE','entry':100,'tp':102,'side':1,'order_type':'MARKET','v1685_features':{'target_atr':3}}
@@ -26,7 +26,7 @@ class Decision1688(unittest.TestCase):
         self.assertIsNone(d.structural_pilot(c,z,{'n':12,'effective_n':3,'expected_r':-.1},None))
         self.assertIsNone(d.structural_pilot({**c,'target_kind':'VOLATILITY_PROJECTION'},z,{},None))
         self.assertIsNone(d.structural_pilot(c,{**z,'v168_net_tp_usd':6.99},{},None))
-        self.assertIsNone(d.structural_pilot(c,{**z,'portfolio_reserved_risk_usd':5.01},{},None))
+        self.assertIsNone(d.structural_pilot(c,{**z,'portfolio_reserved_risk_usd':15.01},{},None))
     def test_nearer_target_preferred_not_larger_dollar_potential(self):
         c={'status':'READY','target_kind':'V1684_CONFIRMED_ZONE','entry':100,'tp':102,'side':1,'order_type':'MARKET','v1685_features':{'target_atr':3},'rr':2.0}
         z={'portfolio_reserved_risk_usd':3,'v168_net_tp_usd':8};a=d.structural_pilot(c,z,{},None);b=d.structural_pilot({**c,'tp':110,'v1685_features':{'target_atr':10}},{**z,'v168_net_tp_usd':30},{},None)

@@ -4,6 +4,7 @@ Historical transfer is weak evidence; exact-policy shadow probes remain distinct
 """
 from __future__ import annotations
 import math, os
+from mexc_risk_v172 import MAX_RISK, MIN_LEVERAGE, MAX_LEVERAGE
 import mexc_universe_v1718 as universe
 from copy import deepcopy
 import mexc_profit_v167 as prev
@@ -46,11 +47,9 @@ SCHEMAS+=tuple(prefix+cls+"_"+r+"_"+b for prefix in ("MEXC_V171_",dna.SCHEMA_PRE
 
 DAY=86400000
 MIN_RISK=0.0
-MAX_RISK=5.
 INITIAL_BALANCE=1000.
 POSITION_MARGIN=100.
 MAX_POSITIONS=5
-MAX_LEVERAGE=5.
 PORTFOLIO_RISK=MAX_POSITIONS*MAX_RISK
 CAPITAL_KEY="v172_capital"
 MIN_TP=7.
@@ -96,7 +95,7 @@ def budget(book):
     return dict(deposit_usdt=capital,equity_usdt=mark if math.isfinite(mark) else None,
         balance_usdt=bal if math.isfinite(bal) else None,risk_pct=100*PORTFOLIO_RISK/INITIAL_BALANCE,
         risk_usd=min(PORTFOLIO_RISK,capital),notional_usd=min(MAX_POSITIONS*POSITION_MARGIN*MAX_LEVERAGE,capital*MAX_LEVERAGE),
-        max_leverage=MAX_LEVERAGE,max_positions=MAX_POSITIONS,position_margin_usdt=POSITION_MARGIN,
+        max_leverage=MAX_LEVERAGE,min_leverage=MIN_LEVERAGE,max_positions=MAX_POSITIONS,position_margin_usdt=POSITION_MARGIN,
         max_trade_risk_usdt=MAX_RISK,initial_balance_usdt=INITIAL_BALANCE)
 
 def capacity_reason(book, symbol, cap, now, reserved=None):
@@ -140,7 +139,7 @@ def reservations(book,now):
     return sum(x[0] for x in e),sum(x[1] for x in e),sum(x[2] for x in e)
 
 def size(c,book,cap=None,*,research=False):
-    """Round contracts down; maximum planned loss $5, no mandatory loss floor."""
+    """Round contracts down; maximum planned loss $15; integer contract leverage 2–5; no new mandatory risk floor."""
     def fail(reason):c['alpha_execution_reason']=reason;return None
     if c.get('target_kind')=='SMC_PLACEHOLDER':return fail('SMC_NO_STRUCTURAL_TARGET')
     if not research and c.get('v167_route') in RESEARCH_ROUTES:return fail('V1684_RECONSTRUCTED_RESEARCH')
@@ -160,28 +159,31 @@ def size(c,book,cap=None,*,research=False):
     if rr>MAX_RR+1e-8 and not (c.get('target_kind') in ('V1684_CONFIRMED_ZONE','V1688_MEASURED_MOVE') and c.get('model_schema') in SCHEMAS and str(c.get('model_schema')).startswith(('MEXC_V1684_','MEXC_V171_',dna.SCHEMA_PREFIX))):return fail('V168_TARGET_R_RANGE')
     f=funding_rate_reserve(c); loss_cost=price_cost(c,stop,f); gain_cost=price_cost(c,tp,f)
     if not all(math.isfinite(x) and x>=0 for x in (f,loss_cost,gain_cost)):return fail('V168_INVALID_COST')
-    spec=c.get('contract_spec') or {}; lev=min(MAX_LEVERAGE,float(spec.get('maxLeverage',5.)))
-    if not math.isfinite(lev) or lev<1.:return fail('V168_CONTRACT_LEVERAGE')
+    spec=c.get('contract_spec') or {}
+    try: exchange_lev=float(spec.get('maxLeverage',MAX_LEVERAGE))
+    except (ValueError,TypeError,OverflowError):return fail('V168_CONTRACT_LEVERAGE')
+    if not math.isfinite(exchange_lev) or exchange_lev<MIN_LEVERAGE:return fail('V168_CONTRACT_LEVERAGE')
+    lev=min(MAX_LEVERAGE,math.floor(exchange_lev))
     # Notional and margin: retain original cap, also respect lower per-contract leverage.
     # Keep a cash buffer for entry/exit costs and stressed funding.
     # Reserve a 100-USDT margin allocation plus separate cost buffer. The original
-    # 5-USDT risk cap can require lower leverage; never widen SL or round up size.
+    # Risk cap can require lower leverage; never widen SL or round up size.
     room=max(0.,cap['deposit_usdt']-margin)
     # Prefer the full allocation, then reduce when cash is genuinely insufficient.
-    # For n >= margin allocation, margin is fixed; for n < allocation, leverage is 1x.
+    # Size at the permitted maximum, then select the smallest integer leverage that fits.
     margin_limit=min(POSITION_MARGIN,room/(1+lev*loss_cost/e))
     nb=min(cap['notional_usd']-nom,margin_limit*lev)
     z,reason=contract_size(e,stop,min(MAX_RISK,cap['risk_usd']-used),nb,loss_cost/(e+stop),spec,require_contract=True,min_risk_budget=0.)
     if z is None:return fail(reason)
     planned=z['reserve_usd'];net_tp=z['qty']*(s*(tp-e)-gain_cost)
-    if planned<=0 or planned>MAX_RISK+1e-8:return fail('V168_RISK_OVER_5')
+    if planned<=0 or planned>MAX_RISK+1e-8:return fail('V172_RISK_OVER_15')
     if not research and c.get('v171_runner') and net_tp<dna.minimum_tp(c)-1e-8:return fail('V171_NET_TP_LT_8' if dna.asset_class(c['symbol'])=='ALT' else 'V168_NET_TP_LT_7')
     if not research and c.get('v171_runner') and dna.full_risk_required(c) and planned<dna.RISK_TARGET-1e-8:return fail('V171_FULL_RISK_UNAVAILABLE')
     if not research and net_tp<MIN_TP-1e-8:return fail('V168_NET_TP_LT_7')
-    lev=min(lev,max(1.,z['notional']/margin_limit))
+    lev=min(lev,max(MIN_LEVERAGE,math.ceil(z['notional']/margin_limit-1e-12)))
     if z['notional']/lev>POSITION_MARGIN+1e-8 or z['notional']/lev+margin+z['qty']*loss_cost>cap['deposit_usdt']+1e-8:return fail('V168_MARGIN')
     c.pop('alpha_execution_reason',None)
-    return dict(**({'v171_risk_target':dna.RISK_TARGET,'v171_risk_status':'FULL' if planned>=dna.RISK_TARGET-1e-8 else 'MARGIN_OR_CONTRACT_CAPPED'} if c.get('v171_runner') else {}),deposit_usdt=cap['deposit_usdt'],risk_pct=100*planned/POSITION_MARGIN,account_risk_pct=100*planned/cap['deposit_usdt'],max_leverage=5.,position_usdt=z['notional'],risk_usd=z['risk_usd'],effective_leverage=lev,target_profit_usd=z['qty']*s*(tp-e),portfolio_reserved_risk_usd=planned,contracts=z['contracts'],contract_size=z['contract_size'],contract_step=z['contract_step'],portfolio_capped=True,v168_net_tp_usd=net_tp,v168_leverage=lev,v168_funding_reserve_rate=f,v168_margin_usd=z['notional']/lev,v172_margin_limit_usdt=POSITION_MARGIN,sl_pct=100*d/e,tp_pct=100*s*(tp-e)/e)
+    return dict(**({'v171_risk_target':dna.RISK_TARGET,'v171_risk_status':'FULL' if planned>=dna.RISK_TARGET-1e-8 else 'MARGIN_OR_CONTRACT_CAPPED'} if c.get('v171_runner') else {}),deposit_usdt=cap['deposit_usdt'],risk_pct=100*planned/POSITION_MARGIN,account_risk_pct=100*planned/cap['deposit_usdt'],max_leverage=MAX_LEVERAGE,min_leverage=MIN_LEVERAGE,position_usdt=z['notional'],risk_usd=z['risk_usd'],effective_leverage=lev,target_profit_usd=z['qty']*s*(tp-e),portfolio_reserved_risk_usd=planned,contracts=z['contracts'],contract_size=z['contract_size'],contract_step=z['contract_step'],portfolio_capped=True,v168_net_tp_usd=net_tp,v168_leverage=lev,v168_funding_reserve_rate=f,v168_margin_usd=z['notional']/lev,v172_margin_limit_usdt=POSITION_MARGIN,sl_pct=100*d/e,tp_pct=100*s*(tp-e)/e)
 
 def stop_floor(c):
     # Exchange contract metadata normally does not contain strategy stop floors.
@@ -457,7 +459,12 @@ def admit_ranked(sc,book,pool,diag,now,*,allow_new=True):
     ranked=sorted(pool,key=lambda c:(tuple(-v for v in decision.rank(c)),c.get('v1684_barrier_strength',0),c.get('v168_barrier_count',0),c['rr'],c['symbol']))
     for pick in ranked:
         sym=pick['symbol'];k=slot(sym);cap=budget(book)
-        reason=capacity_reason(book,sym,cap,now)
+        reason='V172_SYMBOL_RETIRED' if sym in universe.RETIRED_SYMBOLS else capacity_reason(book,sym,cap,now)
+        # Only actual admission: an invalidated thesis cannot be recycled as
+        # another route/target variant. Fresh episodes and the opposite side
+        # can qualify normally; no fixed extra cooldown or new ranking rule.
+        if not reason and any(h.get('reason')=='LIMIT_THESIS_INVALIDATED' and h.get('side')==pick.get('side') and isinstance(h.get('ts'),int) and 0<=now-h['ts']<=15*60000 and (int(pick.get('signal_known_ts') or 0)<=h['ts'] or pick.get('signal_event_key')==h.get('signal_event_key')) for h in book.get(k+'_unfilled',[])):
+            reason='LIMIT_THESIS_INVALIDATED'
         quality=admission_quality(pick)
         if not reason and floor is not None and (quality is None or quality<floor):
             reason='V168_NOT_SELECTED'
@@ -511,7 +518,7 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True,manual_requests=()):
                 book[k+'_active']=None
         if book.get(k+'_active'):
             position.register(book,book[k+'_active'],now)
-            sc._advance_single_slot(k,sc._slot_group(base['cluster']),{'instruments':[deepcopy(base)]},book,now_ms=now,advance_only=True,**({"manual_request":manual_selected[sym]} if sym in manual_selected else {}))
+            sc._advance_single_slot(k,sc._slot_group(base['cluster']),{'instruments':[deepcopy(base)]},book,now_ms=now,advance_only=True,pending_limit_review=True,**({"manual_request":manual_selected[sym]} if sym in manual_selected else {}))
             a=book.get(k+'_active')
             if a:position.register(book,a,now)
             if a and base.get('quote_valid') and 0<=now-base.get('quote_ts',0)<=60000 and 0<=now-int(a.get('processed_until_ts',0))<=120000 and (not a.get('v1713_policy') or base.get('quote_ts',0)>=int(a.get('stop_effective_ts') or 0)):a['v168_checked_ts']=now
@@ -531,7 +538,10 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True,manual_requests=()):
         series=(m1,m5,m15,h1,h4)
         event_index=None
         d=diag[sym]=dict(disposition='WATCH',candidates=0,rejections=[],target_options=[],entry_routes={},detected=0)
-        if base.get('retired_symbol'):
+        latest=book.get(slot(sym)+'_unfilled',[])
+        if latest and latest[-1].get('reason')=='LIMIT_THESIS_INVALIDATED' and 0<=now-latest[-1]['ts']<=240000:
+            d['limit_review']=latest[-1].get('limit_review')
+        if base.get('retired_symbol') or sym in universe.RETIRED_SYMBOLS:
             d['entry_routes']=dict.fromkeys(ALL_ROUTES,'DRAIN_ONLY');continue
         if not allow_new or not (base.get('analysis_fresh') and base.get('quote_valid') and base.get('trend_tick_valid') and base.get('contract_spec') and 0<=now-base.get('quote_ts',0)<=60000):
             d['entry_routes']=dict.fromkeys(ALL_ROUTES,'DATA_UNAVAILABLE' if allow_new else 'DRAIN_ONLY');continue

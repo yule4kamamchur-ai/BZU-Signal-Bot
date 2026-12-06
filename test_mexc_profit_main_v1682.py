@@ -12,7 +12,7 @@ class Main1682(unittest.TestCase):
     def test_minimum_risk_and_full_nominal(self):
         for side in (1,-1):
             c=candidate(side,dist=.5,rr=4);before=(c['entry'],c['stop'],c['tp']);z=p.size(c,{});self.assertIsNotNone(z);self.assertLess(z['portfolio_reserved_risk_usd'],4.4);self.assertGreaterEqual(z['v168_net_tp_usd'],7);self.assertEqual(before,(c['entry'],c['stop'],c['tp']))
-            c=candidate(side,dist=.8,rr=2.5);z=p.size(c,{});self.assertGreater(z['effective_leverage'],4.8);self.assertLessEqual(z['effective_leverage'],5);self.assertGreaterEqual(z['portfolio_reserved_risk_usd'],4.4);self.assertLessEqual(z['portfolio_reserved_risk_usd'],5);self.assertGreaterEqual(z['v168_net_tp_usd'],7)
+            c=candidate(side,dist=.8,rr=2.5);z=p.size(c,{});self.assertGreater(z['effective_leverage'],4.8);self.assertLessEqual(z['effective_leverage'],5);self.assertGreaterEqual(z['portfolio_reserved_risk_usd'],4.4);self.assertLessEqual(z['portfolio_reserved_risk_usd'],15.);self.assertGreaterEqual(z['v168_net_tp_usd'],7)
     def test_cancel_only_legacy_pending(self):
         live={'phase':'OPEN','symbol':'LINK_USDT','entry':9.333,'stop':9.405,'tp':9.179,'sizing':{'risk_usd':.792}}
         pending={'phase':'PENDING_LIMIT','symbol':'XPT_USDT','signal_id':'pending'}

@@ -49,7 +49,7 @@ class V1711(unittest.TestCase):
             c=tagged(sym,.42,4.);q=p.size(c,{})
             self.assertTrue(7<=q['v168_net_tp_usd']<8)
             self.assertIsNone(p.size(tagged(sym,.42,3.5),{}))
-        c=tagged('LINK_USDT',1.8,1.8);self.assertIsNone(p.size(c,{}));self.assertEqual(c['alpha_execution_reason'],'V171_NET_TP_LT_8')
+        c=tagged('LINK_USDT',1.8,1.8);c['contract_spec']={**c['contract_spec'],'maxVol':250};self.assertIsNone(p.size(c,{}));self.assertEqual(c['alpha_execution_reason'],'V171_NET_TP_LT_8')
     def test_flat_trend_vs_local_break_and_sweep(self):
         c=tagged('UKOIL_USDT',1.5,3.);z=p.size(c,{})
         flat={'state':'FLAT','side':-1};weak={'side':0,'er':.1,'move_atr':.2};strong={'side':1,'er':.7,'move_atr':1.2}

@@ -30,19 +30,19 @@ class GeometryTests(unittest.TestCase):
                     self.assertTrue(g['valid'])
                     self.assertEqual(g['target_kind'],'VOLATILITY_PROJECTION')
     def test_oil_floor_is_at_least_43_cents(self):
-        g=geometry(ms.INSTRUMENTS[0],{'structural_stop':91.57,'family':'LIQUIDITY_SWEEP'},91.72,1,.01,.16857142857142954,.30714285714286,[],[],.0005,.0001,True)
+        g=geometry(ms.instrument_spec('UKOIL_USDT'),{'structural_stop':91.57,'family':'LIQUIDITY_SWEEP'},91.72,1,.01,.16857142857142954,.30714285714286,[],[],.0005,.0001,True)
         self.assertGreaterEqual(g['risk']+1e-8,.43)
         self.assertGreater(g['tp'],92.17)
         self.assertTrue(g['valid'])
     def test_near_confirmed_target_not_artificially_extended(self):
         rows=[ms.Bar(T+i*900000,100,hi,99.8,100,1) for i,hi in enumerate([100.1,100.2,100.5,100.2,100.1])]
-        g=geometry(ms.INSTRUMENTS[0],{'structural_stop':99.8,'family':'LIQUIDITY_SWEEP'},100,1,.01,.2,.3,rows,[],.0005,.0001,True)
+        g=geometry(ms.instrument_spec('UKOIL_USDT'),{'structural_stop':99.8,'family':'LIQUIDITY_SWEEP'},100,1,.01,.2,.3,rows,[],.0005,.0001,True)
         self.assertEqual(g['target_kind'],'CONFIRMED_LIQUIDITY'); self.assertLess(g['tp'],100.5)
         self.assertFalse(g['valid']); self.assertIn('NEAR_LIQUIDITY',g['geometry_reason'])
     def test_distant_structure_is_not_clamped_inside_swing(self):
         for side in (1,-1):
             anchor=100-side*4
-            g=geometry(ms.INSTRUMENTS[0],{'structural_stop':anchor,'family':'MOMENTUM'},100,side,.01,.2,.3,[],[],.0005,.0001,True)
+            g=geometry(ms.instrument_spec('UKOIL_USDT'),{'structural_stop':anchor,'family':'MOMENTUM'},100,side,.01,.2,.3,[],[],.0005,.0001,True)
             self.assertFalse(g['valid']); self.assertIn('DISTANT_INVALIDATION',g['geometry_reason'])
             self.assertGreater(side*(anchor-g['stop']),0)
     def test_old_geometry_does_not_train_new_meta(self):

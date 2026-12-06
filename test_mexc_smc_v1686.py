@@ -84,6 +84,6 @@ class SMC1686(unittest.TestCase):
             # Actual admission, contract sizing and one-risk rule run unmocked.
             with patch.object(smc,'structure_map',return_value=[zone,target]),patch.object(st,'select',return_value={'status':'WATCH'}),patch.object(p.entries,'select',return_value=([],{})),patch.object(p.setups,'select',return_value=([],{})),patch.object(pp,'features',return_value={'target_atr':2.}),patch.object(pp,'analogues',return_value={'60':{'n':20,'tp':16,'p_tp':.77}}):
                 book={};res=p.update(sc,book,state_fixture(b,T),{b['symbol']:b})
-            self.assertEqual(res['open_count'],1,res['v168']);a=p.positions(book)[0];self.assertEqual(a['v167_route'],'SMC_ORDER_BLOCK');self.assertEqual(a['v167_expected']['status'],'PAPER_ANALOGUE_LOWER_BOUND');self.assertGreaterEqual(a['sizing']['v168_net_tp_usd'],7);self.assertLessEqual(a['sizing']['portfolio_reserved_risk_usd'],5)
+            self.assertEqual(res['open_count'],1,res['v168']);a=p.positions(book)[0];self.assertEqual(a['v167_route'],'SMC_ORDER_BLOCK');self.assertEqual(a['v167_expected']['status'],'PAPER_ANALOGUE_LOWER_BOUND');self.assertGreaterEqual(a['sizing']['v168_net_tp_usd'],7);self.assertLessEqual(a['sizing']['portfolio_reserved_risk_usd'],15.)
 
 if __name__=='__main__':unittest.main()

@@ -66,10 +66,10 @@ class MultiPosition172(unittest.TestCase):
         for a in active:
             z=a['sizing'];self.assertLessEqual(z['v168_margin_usd'],100+1e-8)
             self.assertLessEqual(z['v168_leverage'],5);self.assertLessEqual(z['position_usdt'],500)
-            self.assertLessEqual(z['portfolio_reserved_risk_usd'],5+1e-8)
+            self.assertLessEqual(z['portfolio_reserved_risk_usd'],15.+1e-8)
             self.assertGreaterEqual(z['v168_net_tp_usd'],7)
         risk,nom,margin=p.reservations(b,now)
-        self.assertLessEqual(risk,25+1e-8);self.assertLessEqual(nom,2500)
+        self.assertLessEqual(risk,75+1e-8);self.assertLessEqual(nom,2500)
         self.assertLessEqual(sum(a['sizing']['v168_margin_usd'] for a in active),500+1e-8)
         self.assertLess(margin,1000)
         for a in active:a.update(protected(a,a['sizing']))

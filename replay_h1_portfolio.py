@@ -91,7 +91,7 @@ def replay(path,start,end,interval=180,spread_bps=0.,deposit=100.,risk=3.,levera
         raise ValueError('Post-development validation requires strict coverage, start >= 2026-11-28, >= 7 days')
     if not start<end or interval<60 or interval%60 or not math.isfinite(spread_bps) or spread_bps<0: raise ValueError('Invalid period/cadence/spread')
     ticks=json.loads((path/'ticks.json').read_text()); metadata=json.loads((path/'contract_specs.json').read_text()) if (path/'contract_specs.json').exists() else {}; contracts=metadata.get('specs',{}); m5_series={}; series={}; coverage={}; book={}; cycles=0; status=None; observations=defaultdict(int)
-    specs=[x for x in sc.INSTRUMENTS if symbols is None or x['symbol'] in symbols]
+    specs=list(sc.INSTRUMENTS) if symbols is None else [x for x in sc.ALL_INSTRUMENTS if x['symbol'] in symbols]
     if not specs or (symbols is not None and set(symbols)!={x['symbol'] for x in specs}): raise ValueError('Invalid symbol selection')
     missing=[x['symbol'] for x in specs if intel.contract_spec(contracts.get(x['symbol'])) is None]
     for spec in specs:
@@ -146,7 +146,7 @@ def main():
     p=argparse.ArgumentParser();p.add_argument('--data',type=Path,required=True);p.add_argument('--start',required=True);p.add_argument('--end',required=True);p.add_argument('--download',action='store_true');p.add_argument('--interval',type=int,default=180);p.add_argument('--spread-bps',type=float,default=0.);p.add_argument('--profile',choices=intel.PROFILES,default='PEAK_CURRENT');p.add_argument('--symbols',nargs='+');p.add_argument('--require-contract-specs',action='store_true');p.add_argument('--forward',action='store_true');p.add_argument('--coverage-mode',choices=['strict','available'],default='strict');p.add_argument('--coverage-out',type=Path,default=Path('H1_M15_COVERAGE.json'));p.add_argument('--out',type=Path,default=Path('H1_PORTFOLIO_REPORT.json'));a=p.parse_args();start,end=map(iso_ms,(a.start,a.end))
     if not start<end: p.error('start must be before end')
     if a.forward and (start<iso_ms('2026-11-28') or end-start<7*DAY or a.coverage_mode!='strict'): p.error('Forward: strict, at least 7 days from 2026-11-28 or later')
-    if a.symbols is not None and not set(a.symbols).issubset({x['symbol'] for x in sc.INSTRUMENTS}): p.error('Invalid symbol selection')
+    if a.symbols is not None and not set(a.symbols).issubset({x['symbol'] for x in sc.ALL_INSTRUMENTS}): p.error('Invalid symbol selection')
     if a.download:download(sc,a.data,start-8*DAY,end,symbols=(a.symbols or [x['symbol'] for x in sc.INSTRUMENTS])+['BTC_USDT'],export_contracts=True)
     result=replay(a.data,start,end,a.interval,a.spread_bps,profile=a.profile,symbols=a.symbols,coverage_mode=a.coverage_mode,coverage_out=a.coverage_out,require_contract_specs=a.require_contract_specs,forward=a.forward);a.out.write_text(json.dumps(result,indent=2));print(json.dumps({k:result['final_snapshot'][k] for k in ('trades','realised_usdt','equity_usdt','pf','scan_mdd_usdt','open_count')},indent=2))
 if __name__=='__main__':main()

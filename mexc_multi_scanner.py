@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """BZU Multi-Asset Institutional Scanner for MEXC Futures (Oil + Platinum + Crypto).
 
-Scans UKOIL_USDT, SOL_USDT, LINK_USDT, LTC_USDT, APT_USDT, ORDI_USDT,
+Scans SOL_USDT, LINK_USDT, LTC_USDT, APT_USDT, ORDI_USDT,
 SUI_USDT, NEAR_USDT and ATOM_USDT using MEXC public futures REST API (no API keys required), applies
 independent LONG/SHORT local transitions, BTC as soft relative-strength context,
 three cluster slots with a shared risk and notional budget, structural ATR geometry,
@@ -46,7 +46,7 @@ from zoneinfo import ZoneInfo
 
 MEXC_BASE = (os.getenv("MEXC_FUTURES_BASE") or "https://api.mexc.com").rstrip("/")
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
-SCANNER_VERSION = "Atlas v17.2.0 Multi-Position PAPER"
+SCANNER_VERSION = "Atlas v17.2.0 Crypto Risk15 PAPER"
 SHADOW_IN_ACTIVE_HISTORY = False
 
 FAMILY_RISK_MULT = {
@@ -76,6 +76,7 @@ CLOSE_REASON_UA = {
     "TIME_EXIT": "Закриття за лімітом часу (18 год)",
     "LIMIT_EXPIRED": "Лімітка скасована (таймаут)",
     "LIMIT_MISSED_TARGET": "Ціна дійшла до TP без заповнення лімітки",
+    "LIMIT_THESIS_INVALIDATED": "Лімітку скасовано: торгова ідея втратила актуальність",
 }
 
 def close_reason_ua(reason: str | None) -> str:
@@ -196,7 +197,7 @@ LEGACY_INSTRUMENTS: tuple[dict[str, Any], ...] = (
     },
 )
 
-# Retain the historical XPT specification for replay and drain-only lifecycle.
+# Retain historical XPT/UKOIL specifications for explicit replay and drain-only lifecycle.
 _NEW_NAMES={'SUI_USDT':'Sui (SUI)','NEAR_USDT':'NEAR Protocol (NEAR)','ATOM_USDT':'Cosmos (ATOM)'}
 _NEW_TEMPLATE=next(s for s in LEGACY_INSTRUMENTS if s['symbol']=='SOL_USDT')
 ALL_INSTRUMENTS=LEGACY_INSTRUMENTS+tuple({**_NEW_TEMPLATE,'symbol':sym,'short':sym.split('_')[0],'label':name,
@@ -1023,6 +1024,7 @@ def _advance_single_slot(
     candidate_order=None,
     advance_only=False,
     manual_request=None,
+    pending_limit_review=False,
 ) -> dict[str, Any]:
     """Advance one paper slot, then admit a new candidate within shared budget."""
     v167=bool(memory.get("_v167_slots"))
@@ -1048,6 +1050,11 @@ def _advance_single_slot(
     if isinstance(active, dict) and active.get("symbol") in by_sym:
         item=by_sym[active["symbol"]]
         result=advance(active,item,now_ms,round_price=round_price,legacy_cursor=memory.get("last_run_ts",0))
+        if result is None and pending_limit_review and active.get("phase") == "PENDING_LIMIT":
+            from mexc_limit_review_v172 import review
+            result=review(active,item,now_ms)
+        elif pending_limit_review and active.get("phase") != "PENDING_LIMIT":
+            active.pop("limit_review",None)
         if result is None and manual_request is not None:
             from mexc_manual_v17165 import manual_result
             result=manual_result(active,item,now_ms,manual_request)
@@ -1056,7 +1063,7 @@ def _advance_single_slot(
         if result:
             closed_this_cycle=True
             if result["reason"].startswith("LIMIT_"):
-                memory.setdefault(f"{slot_key}_unfilled",[]).append({"signal_id":active.get("signal_id"),"reason":result["reason"],"quality":result["quality"],"ts":result["closed_ts"],**({k:active.get(k) for k in ("symbol","side","family","entry","risk","placed_ts","model_schema","alpha_exit_policy","signal_event_key","v167_route","order_type","v168_tp_band","v168_barrier_class","v1684_policy")} if v167 else {})})
+                memory.setdefault(f"{slot_key}_unfilled",[]).append({"signal_id":active.get("signal_id"),"reason":result["reason"],"quality":result["quality"],"ts":result["closed_ts"],**({k:active.get(k) for k in ("symbol","side","family","entry","risk","placed_ts","model_schema","alpha_exit_policy","signal_event_key","v167_route","order_type","v168_tp_band","v168_barrier_class","v1684_policy")} if v167 else {}),**({"limit_review":active["limit_review"]} if result["reason"]=="LIMIT_THESIS_INVALIDATED" and active.get("limit_review") else {})})
             else:
                 entry=float(active["entry"]); risk=float(active["risk"]); side=int(active["side"]); exit_price=result["exit"]
                 if active.get("tp1_hit") and active.get("tp1_fill_price") is not None:

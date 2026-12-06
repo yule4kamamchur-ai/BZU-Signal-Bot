@@ -48,7 +48,7 @@ class APIHealthTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             state, mem = Path(d)/'state.json', Path(d)/'memory.json'
             first=ms.run_cycle(state, mem, fetcher=mock_good)
-            self.assertEqual(first['health']['fresh_quotes'], 9)
+            self.assertEqual(first['health']['fresh_quotes'], 8)
             prior=first['updated_ts']
             # Simulate a later failed scan.
             time.sleep(.002)
@@ -65,8 +65,8 @@ class APIHealthTests(unittest.TestCase):
             self.assertEqual(json.loads(state.read_text()),failed)
             recovered=ms.run_cycle(state,mem,fetcher=mock_good)
             self.assertEqual(recovered['health']['status'],'OK')
-            self.assertEqual(recovered['health']['fresh_quotes'],9)
-            self.assertEqual(recovered['health']['fresh_analysis_count'],9)
+            self.assertEqual(recovered['health']['fresh_quotes'],8)
+            self.assertEqual(recovered['health']['fresh_analysis_count'],8)
             self.assertFalse(recovered['health']['access_denied'])
             self.assertGreater(recovered['updated_ts'],prior)
 
@@ -96,7 +96,7 @@ class APIHealthTests(unittest.TestCase):
         self.assertEqual(calls['/api/v1/contract/detail'],1)
         self.assertEqual(calls['/api/v1/contract/ticker'],2)
         self.assertFalse(result['health']['fanout_skipped'])
-        self.assertEqual(len(result['instruments']),9)
+        self.assertEqual(len(result['instruments']),8)
         self.assertEqual(result['ready_count'],0)
 
     def test_workflow_publishes_before_marking_failure(self):

@@ -3,6 +3,7 @@ No synthetic label, no probability from an empty sample, no live-order path.
 """
 from __future__ import annotations
 import math, os
+from mexc_risk_v172 import MAX_RISK
 from mexc_direction import contiguous, scale
 import mexc_early_v1687 as early
 import mexc_potential_v1684 as potential
@@ -77,7 +78,7 @@ def structural_pilot(c,z,meta,conditioned_result):
     if c.get('status')!='READY' or c.get('target_kind') not in TARGET_KINDS:return None
     if meta.get('n',0)>=12 and meta.get('effective_n',0)>=3 and meta.get('expected_r',0)<=0:return None
     loss=z['portfolio_reserved_risk_usd'];gain=z['v168_net_tp_usd']
-    if not (0<loss<=5+1e-8 and gain>=7-1e-8):return None
+    if not (0<loss<=MAX_RISK+1e-8 and gain>=7-1e-8):return None
     features=c.get('v1685_features') or {};e=float(c['entry']);distance=int(c['side'])*(float(c['tp'])-e)
     # Use target distance (in M5 ATR) and barriers, NOT gross dollar upside.
     # If ATR features are absent use price distance, not an invented probability.
