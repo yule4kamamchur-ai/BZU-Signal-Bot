@@ -96,7 +96,10 @@ def structural_pilot(c,z,meta,conditioned_result):
 
 def rank(c):
     meta=c.get('v167_expected') or {};pilot=meta.get('structural_pilot')
-    if c.get('v171_runner'):return (2,float(meta.get('v171_rank',-100.)),-c['rr'])
+    if c.get('v171_runner'):
+        q=meta.get('v172_quality') or {}
+        if q.get('version')=='V173_DIRECTIONAL_EVIDENCE':return (3,float(q['score']),-c['rr'])
+        return (2,float(meta.get('v171_rank',-100.)),-c['rr'])
     if pilot:
         f=pilot.get('conditioned') or {};score=pilot['rank_score']
         # Favor compatible signal-conditioned positive paths when available,

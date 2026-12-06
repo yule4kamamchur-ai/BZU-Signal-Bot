@@ -18,6 +18,7 @@ import mexc_confluence_v170 as confluence
 import mexc_early_v1687 as early
 import mexc_decision_v1688 as decision
 import mexc_asset_dna_v171 as dna
+import mexc_quality_v173 as quality_model
 import mexc_position_v1715 as position
 import mexc_manual_v17165 as manual
 from mexc_direction import closed_prefix
@@ -383,7 +384,7 @@ def probe_advance(sc,book,data,now):
             continue
         fund,status=funding_accrual(a,item,res['closed_ts']);e=a['entry'];d=a['risk'];x=res['exit']
         net=a['side']*(x-e)/d-cost_r(a,x,partial=False)-fund
-        out.append({**{f:a.get(f) for f in ('symbol','side','family','regime','model_schema','v167_route','signal_event_key','signal_id','opened_ts','placed_ts','alpha_exit_policy','entry','initial_stop','risk','tp','v168_tp_band','v168_barrier_count','v168_barrier_class','v1684_policy','v1684_predicted_tp','v1684_raw_tp','v1684_reject_reason','setup_timeframe','v1685_features','v1686_zone','v1686_target_zone','v171_runner','v171_asset_class','v171_entry','v1713_policy','v1713_migrated','spread_cost_rate')},'source':'SHADOW','route':a['order_type'],'exit':x,'reason':res['reason'],'net_r':net,'quality':'AMBIGUOUS_OHLC' if a.get('ambiguous_ohlc') else res['quality'],'cost_status':status,'closed_ts':res['closed_ts']})
+        out.append({**{f:a.get(f) for f in ('symbol','side','family','regime','model_schema','v167_route','signal_event_key','signal_id','opened_ts','placed_ts','alpha_exit_policy','entry','initial_stop','risk','tp','v168_tp_band','v168_barrier_count','v168_barrier_class','v1684_policy','v1684_predicted_tp','v1684_raw_tp','v1684_reject_reason','setup_timeframe','v1685_features','v1686_zone','v1686_target_zone','v171_runner','v171_asset_class','v171_entry','v1713_policy','v1713_migrated','spread_cost_rate')},**({'v172_quality':a['v172_quality']} if 'v172_quality' in a else {}),'source':'SHADOW','route':a['order_type'],'exit':x,'reason':res['reason'],'net_r':net,'quality':'AMBIGUOUS_OHLC' if a.get('ambiguous_ohlc') else res['quality'],'cost_status':status,'closed_ts':res['closed_ts']})
     from mexc_storage_v1716 import stage
     stage(book,'v168_probe_history',out[:-1800]);del out[:-1800]
 
@@ -399,6 +400,8 @@ def probe_start(book,c,now):
     seen[identity]=now
     fields=('symbol','side','entry','stop','tp','risk','tick','order_type','signal_id','signal_event_key','family','regime','model_schema','alpha_exit_policy','v167_route','fee_rate','slippage_rate','entry_fee_rate','exit_fee_rate','entry_slip_rate','exit_slip_rate','spread_cost_rate','geometry_policy','trail_start_r','trail_atr_m5','alpha_limit_strict','funding_rate','v168_tp_band','v168_barrier_count','v168_barrier_class','v1684_policy','v1684_predicted_tp','v1684_raw_tp','v1684_reject_reason','setup_timeframe','v1685_features','v1686_zone','v1686_target_zone','v171_runner','v171_asset_class','v171_entry','v1713_policy')
     a={f:c[f] for f in fields if f in c};limit=c['order_type']=='LIMIT'
+    q=(c.get('v167_expected') or {}).get('v172_quality')
+    if q is not None:a['v172_quality']={'version':q['version'],'features':q['features'],'score':q['score']}
     a.update(v168_funding_reserve_rate=funding_rate_reserve(c),phase='PENDING_LIMIT' if limit else 'OPEN',opened_ts=None if limit else now,placed_ts=now,initial_stop=c['stop'],processed_until_ts=now,stop_effective_ts=now,trail_start_ts=now,expires_ts=now+int(c.get('limit_ttl_min') or 8)*60000,quality='OBSERVED_M1',peak_r=0.,be_armed=False,tp1_enabled=False,idea_review_enabled=False,time_stop_enabled=False)
     pending[k]=a
 
@@ -442,20 +445,23 @@ def admission_quality(c):
         value=meta.get('expected_usd')
     try:
         if value is None or not math.isfinite(float(value)):return None
+        # The legacy floor must use the legacy score even after an experimental
+        # position has been opened; otherwise disabling the new rating deadlocks it.
+        if c.get('v171_runner'):return (2,float(value))
         tier,score,_=decision.rank(c)
         return (tier,score) if math.isfinite(score) else None
     except (KeyError,TypeError,ValueError,OverflowError):
         return None
 
 
-def admit_ranked(sc,book,pool,diag,now,*,allow_new=True):
+def admit_ranked(sc,book,pool,diag,now,*,allow_new=True,independent_quality=False):
     """Best executable new reservation per fresh scan, not a slot-filling loop.
-    While reservations exist, their strongest recorded entry quality is the
-    relative floor for another admission. No fixed score or new history state.
+    Asset-DNA uses independent ranking of structurally eligible candidates.
+    Legacy profiles retain their previous active-position floor.
     """
     selected=set()
     if not allow_new:return selected
-    floor=max((q for a in positions(book) if (q:=admission_quality(a)) is not None),default=None)
+    floor=None if independent_quality else max((q for a in positions(book) if (q:=admission_quality(a)) is not None),default=None)
     ranked=sorted(pool,key=lambda c:(tuple(-v for v in decision.rank(c)),c.get('v1684_barrier_strength',0),c.get('v168_barrier_count',0),c['rr'],c['symbol']))
     for pick in ranked:
         sym=pick['symbol'];k=slot(sym);cap=budget(book)
@@ -529,8 +535,10 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True,manual_requests=()):
     history=rows(book,'_history');learning_history=[h for h in history if not manual.is_manual(h)];unfilled=rows(book,'_unfilled');pool=[];watch_pool=[];cap=budget(book)
     dna_history=learning_history+book.get('v168_probe_history',[])
     dna_cache=dna.EvidenceCache(dna_history,now)
+    quality=quality_model.QualityModel(dna_history,now) if dna.enabled() and quality_model.enabled() and allow_new else None
     for sym,(base,raw,m1,m5,m15,h1,h4) in data.items():
         series=(m1,m5,m15,h1,h4)
+        market_context=quality_model.market_context(m1,m5,now) if quality is not None else None
         event_index=None
         d=diag[sym]=dict(disposition='WATCH',candidates=0,rejections=[],target_options=[],entry_routes={},detected=0)
         if base.get('retired_symbol') or sym in universe.RETIRED_SYMBOLS:
@@ -606,6 +614,11 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True,manual_requests=()):
                         option['reason']=c.get('alpha_execution_reason');rejections.append(option['reason']);continue
                     d['candidates']+=1
                     meta=dna.admission(c,z,dna_history,now,htf_ctx,local,evidence_cache=dna_cache);c['v167_expected']=meta
+                    if quality is not None:
+                        q=quality.score(c,z,market_context)
+                        if q is not None:
+                            meta['v172_quality']=q
+                            option['v172_quality']={k:v for k,v in q.items() if k!='features'}
                     option.update(v171_asset_class=c['v171_asset_class'],v171_entry=c.get('v171_entry'),v171_evidence=meta['v171_evidence'],v171_preferred=meta['v171_preferred'],net_tp_usd=z['v168_net_tp_usd'],planned_loss_usd=z['portfolio_reserved_risk_usd'],risk_status=z.get('v171_risk_status'),expected_usd=None)
                     watch_pool.append(c)
                     actual=size(c,book,cap)
@@ -620,7 +633,7 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True,manual_requests=()):
                         option.update(reason=reason,portfolio_reason=portfolio_reason,standalone_reason=standalone_reason,analysis_reason=meta['status']);rejections.append(reason)
                         if route_diag.get(name)!='ELIGIBLE':route_diag[name]=reason
                         continue
-                    c['sizing']=actual;c['rank_score']=meta['v171_rank'];option.update(eligible=True,admission=meta['status'],decision_rank=list(decision.rank(c)))
+                    c['sizing']=actual;c['rank_score']=decision.rank(c)[1];option.update(eligible=True,admission=meta['status'],decision_rank=list(decision.rank(c)))
                     pool.append(c);route_diag[name]='ELIGIBLE';d['expected']=meta;continue
                 forecast=potential.analogues(c,series,now)
                 option['horizons']=forecast
@@ -684,9 +697,9 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True,manual_requests=()):
                 c['sizing']=actual;meta.update(expected_usd=meta['p_fill']*actual['risk_usd']*meta['expected_r'],net_tp_usd=actual['v168_net_tp_usd'],planned_loss_usd=actual['portfolio_reserved_risk_usd']);c['rank_score']=decision.rank(c)[1];option['decision_rank']=list(decision.rank(c));pool.append(c);route_diag[name]='ELIGIBLE'
             d['target_options']=sorted(d['target_options'],key=lambda o:(bool(o.get('research_only')),not bool(o.get('eligible') and o.get('money_ok')),not bool(o.get('money_ok')),tuple(-v for v in decision.option_rank(o)),o.get('rr') or math.inf))[:64]
         d['rejections']=list(dict.fromkeys(d['rejections']))[:12]
-    # One best new reservation per scan, with the existing entry-quality floor.
+    # One best new reservation per scan, ranked independently for Asset-DNA.
     # A protected trade or pending LIMIT still occupies one of five slots.
-    selected=admit_ranked(sc,book,pool,diag,now,allow_new=not bool(manual_selected))
+    selected=admit_ranked(sc,book,pool,diag,now,allow_new=not bool(manual_selected),independent_quality=quality is not None)
     # Fair bounded probe allocation: one per policy per symbol and no duplicate episode.
     for c in quota.fair_candidates(watch_pool,RESEARCH_ROUTES):
         if id(c) not in selected:probe_start(book,c,now)
@@ -706,6 +719,7 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True,manual_requests=()):
     active=positions(book);bal,eq=account_equity(book);book['peak']=max(book.get('peak',INITIAL_BALANCE),eq);book['mdd']=max(book.get('mdd',0),book['peak']-eq);used,nom,margin=reservations(book,now);cap=budget(book);cut=now-7*DAY;covered=book.get('archived_last_closed_ts',0)<cut
     for a in active:diag.setdefault(a['symbol'],{}).update(disposition='PENDING_LIMIT' if a['phase']=='PENDING_LIMIT' else 'IN_TRADE',route=a.get('v167_route'),expected=a.get('v167_expected'))
     summary=dict(mode='PAPER_SEPARATE_ACCOUNT',started_ts=book['started_ts'],asof_ts=now,cycles=book['cycles'],initial_deposit=INITIAL_BALANCE,balance_usdt=bal,equity_usdt=eq,realised_usdt=net,policy_realised_usdt=net-book[CAPITAL_KEY]['pre_upgrade_realised_usdt'],capital_migration=dict(book[CAPITAL_KEY]),trades=n,wins=wins,wr_pct=100*wins/n if n else None,pf=gp/gl if gl else None,scan_mdd_usdt=book['mdd'],reserved_usdt=used,risk_budget_usdt=cap['risk_usd'],risk_policy='V172_MULTI_POSITION',max_positions=MAX_POSITIONS,position_margin_usdt=POSITION_MARGIN,max_trade_risk_usdt=MAX_RISK,free_slots=max(0,MAX_POSITIONS-len(active)),free_margin_usdt=max(0.,cap['deposit_usdt']-margin),reserved_notional_usdt=nom,margin_used_usdt=margin,notional_cap_usdt=cap['notional_usd'],over_cap=len(active)>MAX_POSITIONS or used>cap['risk_usd']+1e-6 or nom>cap['notional_usd']+1e-6 or margin>cap['deposit_usdt']+1e-6,open_count=len(active),open_positions=[{**{k:a.get(k) for k in ('symbol','side','entry','stop','tp','phase','pnl_usd','v167_route','v167_expected','v168_tp_band','v168_barrier_count','v171_runner','v171_asset_class','v171_entry','v171_locked','v1713_runner_state','v1713_release_status','v1713_policy','v1715_decision','v1715_policy')},'planned_loss_usd':exposure(a,now)[0],'net_tp_usd':a['sizing']['v168_net_tp_usd']} for a in active],recent_closed=sorted(hist,key=lambda h:h['closed_ts'],reverse=True)[:3],weekly_closed_usdt=sum(h['net_usd'] for h in hist if h['closed_ts']>=cut) if covered else None,weekly_full=covered and book['started_ts']<=cut,v168=diag,shadow_open=len(book.get('v168_probes',{})),shadow_closed=len(book.get('v168_probe_history',[])),allow_new=allow_new,admissions=book.get('admissions',0),extra_spread_bps=4)
+    if quality is not None:summary['entry_quality']={'version':quality_model.VERSION,'episodes':len(quality.rows),'scored':len(quality.cache),'independent':True,'validated':False}
     summary['dna_evidence_cache']={'hits':dna_cache.hits,'misses':dna_cache.misses}
     if position.enabled():summary['position_exit_comparison']=position.compare_summary(book)
     summary['asset_stats']=universe.asset_stats(book,hist)
