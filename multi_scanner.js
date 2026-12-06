@@ -236,7 +236,17 @@
   }
   // V17.1.7: display-only market feed. The scanner's closed candles and
   // committed trade state are never changed by these browser-side updates.
-  const KLINE_TF = {'1m':['Min1',60], '5m':['Min5',300], '15m':['Min15',900]};
+  const KLINE_TF = {'1m':['Min1',60], '5m':['Min5',300], '15m':['Min15',900], '4h':['Hour4',14400]};
+  const snapshotChartBars = (item,tf) => (tf==='1m'?item?.chart_candles_1m:tf==='5m'?item?.candles_5m:tf==='15m'?item?.candles_15m:null)||[];
+  // H4 is display-only: no scanner payload, storage, or extra background feed.
+  const H4_BACKFILL_BARS=100, H4_RETRY_MS=60000;
+  const h4AxisFormatter=new Intl.DateTimeFormat('uk-UA',{timeZone:'Europe/Kyiv',day:'2-digit',month:'2-digit',hour:'2-digit'});
+  const h4FullFormatter=new Intl.DateTimeFormat('uk-UA',{timeZone:'Europe/Kyiv',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit'});
+  function chartTimeLabel(t,full=false){
+    if(selectedTf!=='4h')return kyivChartTime(Number(t)*1000,full);
+    const date=new Date(Number(t)*1000);
+    return full?h4FullFormatter.format(date):h4AxisFormatter.format(date).replace(',', '');
+  }
   let klineFeed = null, klineSubscription = null, chartFeedKey = '', chartDisplayLast = 0;
   let chartNoteBase = '', chartQuoteText = '', wsLastMessage = 0;
   let chartMarkers = null, chartScaleLevels = [], chartTick = null;
@@ -271,7 +281,8 @@
     if(f){
       const now=Date.now();
       const forming=chartDisplayLast===Math.floor(now/1000/f.step)*f.step;
-      if(f.gap) extra=f.loading?' · Пропуск свічок: відновлюємо MEXC':f.recoveryFailed?' · Пропуск свічок: MEXC недоступний, повторимо':' · Пропуск свічок: очікуємо дані MEXC';
+      if(f.interval==='Hour4'&&!f.historyLoaded)extra=f.loading?' · Завантажуємо історію H4':f.recoveryFailed?' · MEXC недоступний, повторимо':' · Очікуємо історію H4';
+      else if(f.gap) extra=f.loading?' · Пропуск свічок: відновлюємо MEXC':f.recoveryFailed?' · Пропуск свічок: MEXC недоступний, повторимо':' · Пропуск свічок: очікуємо дані MEXC';
       else if(f.lastWs&&now-f.lastWs<=30000&&ws?.readyState===1)extra=forming?' · WS: поточна свічка формується':' · WS: свічки';
       else if(f.lastRest&&now-f.lastRest<=30000)extra=forming?' · REST: поточна свічка (знімок)':' · REST: свічки';
       else extra=' · Живі свічки: очікуємо MEXC';
@@ -286,6 +297,13 @@
       return;
     }
     const end=lastBars.at(-1)?.time||0;
+    const previous=chartDisplayLast;
+    // Once per new H4 bucket, rebuild from the bounded map so the series
+    // cannot grow beyond its cap and marker/date labels advance correctly.
+    if(feed.interval==='Hour4'&&bar&&bar.time>previous){
+      const item=latestData?.instruments?.find(x=>x.symbol===feed.symbol);
+      if(item){renderLevelsChart(item);return;}
+    }
     if(bar&&bar.time<=end){refreshChartNote();return;}
     if(bar&&bar.time>=chartDisplayLast&&typeof candleSeries.update==='function'){
       candleSeries.update(bar);chartDisplayLast=bar.time;
@@ -293,7 +311,8 @@
       const bars=mergedChartBars(lastBars,feed);
       candleSeries.setData(bars);chartDisplayLast=bars.at(-1)?.time||0;
     }
-    feed.gap=chartGap(feed);refreshChartNote();
+    if(feed.interval!=='Hour4'||!bar||bar.time!==previous)feed.gap=chartGap(feed);
+    refreshChartNote();
   }
   function storeLiveBar(feed,bar,source,received=Date.now()){
     const old=feed.bars.get(bar.time);
@@ -304,17 +323,20 @@
   }
   async function recoverKlines(feed=currentFeed(),force=false){
     if(!feed||feed!==currentFeed()||typeof fetch!=='function'||feed.loading)return;
-    const now=Date.now();if(!force&&now-feed.lastRequest<15000)return;
+    const now=Date.now();if(!force&&now-feed.lastRequest<(feed.interval==='Hour4'?H4_RETRY_MS:15000))return;
     feed.lastRequest=now;feed.loading=true;
     const controller=new AbortController();feed.controller=controller;const timer=setTimeout(()=>controller.abort(),6000);
     try{
       const end=Math.floor(now/1000);
       const item=latestData?.instruments?.find(x=>x.symbol===feed.symbol);
-      const snapshotBars=selectedTf==='1m'?item?.chart_candles_1m:selectedTf==='5m'?item?.candles_5m:item?.candles_15m;
+      const snapshotBars=snapshotChartBars(item,selectedTf);
       const combined=chartFeedKey===feed.key?mergedChartBars(lastBars,feed):[];
       const gapAt=combined.findIndex((b,i)=>i>0&&b.time-combined[i-1].time>feed.step);
       let from=gapAt>0?combined[gapAt-1].time+feed.step:(chartFeedKey===feed.key?lastBars.at(-1)?.time:Number(snapshotBars?.at(-1)?.t));
       if(from>=10000000000)from/=1000;
+      const h4=feed.interval==='Hour4', initialH4=h4&&!feed.historyLoaded;
+      if(initialH4)from=end-feed.step*H4_BACKFILL_BARS;
+      else if(h4&&gapAt<0)from=combined.at(-1)?.time||end-feed.step*H4_BACKFILL_BARS;
       if(!from)from=end-feed.step*100;
       const start=Math.max(end-feed.step*240,Math.min(from,end-feed.step*3));
       const url=`https://api.mexc.com/api/v1/contract/kline/${encodeURIComponent(feed.symbol)}?interval=${feed.interval}&start=${start}&end=${end}`;
@@ -334,7 +356,13 @@
         storeLiveBar(feed,bar,'REST',now);
       }
       if(!valid)throw new Error('No valid candles');
-      feed.lastRest=Date.now();feed.recoveryFailed=false;refreshLiveChart(feed);
+      feed.lastRest=Date.now();feed.recoveryFailed=false;
+      if(h4){
+        feed.historyLoaded=true;
+        // Refresh level/entry markers after backfill; fit only after the first history response.
+        if(item){const hadChart=chartFeedKey===feed.key;renderLevelsChart(latestData?.instruments?.find(x=>x.symbol===feed.symbol)||item);if(initialH4&&hadChart)chart?.timeScale().fitContent();}
+        else refreshLiveChart(feed);
+      }else refreshLiveChart(feed);
     }catch(_){feed.recoveryFailed=true;/* scanner history remains visible; no synthetic data */}
     finally{clearTimeout(timer);feed.loading=false;feed.controller=null;if(feed===currentFeed())refreshChartNote();}
   }
@@ -356,7 +384,11 @@
       if(force)recoverKlines(klineFeed,force);
     }
     const item=latestData?.instruments?.find(x=>x.symbol===selectedSymbol);
-    const bars=selectedTf==='1m'?item?.chart_candles_1m:selectedTf==='5m'?item?.candles_5m:item?.candles_15m;
+    if(selectedTf==='4h'){
+      if(!klineFeed.historyLoaded)recoverKlines(klineFeed);
+      return;
+    }
+    const bars=snapshotChartBars(item,selectedTf);
     let end=Number(bars?.at(-1)?.t||0);if(end>1e10)end/=1000;
     if(!end||Date.now()/1000-end>2*klineFeed.step+120)recoverKlines(klineFeed);
   }
@@ -385,7 +417,7 @@
 
     if (typeof window.LightweightCharts === 'undefined') { bzuBox.textContent = 'Графік рівнів недоступний: бібліотека не завантажилась. Оновіть сторінку, щоб повторити завантаження.'; if (legend) legend.hidden=true; return; }
     // Never substitute another timeframe or graft a live ticker onto a closed candle.
-    const raw = (selectedTf === '1m' ? item.chart_candles_1m : selectedTf === '5m' ? item.candles_5m : item.candles_15m) || [];
+    const raw = snapshotChartBars(item,selectedTf);
     const bars = raw
       .map((b) => ({
         time: Number(b.t),
@@ -399,9 +431,15 @@
     const feed=currentFeed();
     const displayBars=mergedChartBars(bars,feed);
     if (!displayBars.length) {
-      destroyLwc();bzuBox.innerHTML = '<div class="ms-empty">Очікуємо підтверджені свічки цього таймфрейму після наступного циклу…</div>';
+      destroyLwc();bzuBox.innerHTML = selectedTf==='4h'
+        ? '<div class="ms-empty">Очікуємо 4-годинні свічки MEXC…</div>'
+        : '<div class="ms-empty">Очікуємо підтверджені свічки цього таймфрейму після наступного циклу…</div>';
       const note = $('ms-chart-note');
-      if (note) note.hidden = true;
+      if (note) {
+        note.hidden = selectedTf!=='4h';
+        if(selectedTf==='4h'){chartNoteBase='Київ · H4, лише графік MEXC.';refreshChartNote();}
+      }
+      if(legend)legend.hidden=true;
       return;
     }
     const tick = item.tick || 0.01;
@@ -428,8 +466,8 @@
         horzLines: { color: 'rgba(148, 163, 184, 0.06)' },
       },
       rightPriceScale: { autoScale: true, borderColor: 'rgba(148, 163, 184, 0.16)', scaleMargins: { top: 0.12, bottom: 0.12 } },
-      localization: { timeFormatter: t => kyivChartTime(Number(t) * 1000, true) },
-      timeScale: { borderColor: 'rgba(148, 163, 184, 0.16)', timeVisible: true, secondsVisible: false, tickMarkFormatter: t => kyivChartTime(Number(t) * 1000) },
+      localization: { timeFormatter: t => chartTimeLabel(t,true) },
+      timeScale: { borderColor: 'rgba(148, 163, 184, 0.16)', timeVisible: true, secondsVisible: false, tickMarkFormatter: t => chartTimeLabel(t) },
     });
 
     const opts = {
@@ -498,11 +536,11 @@
     }
     // Entry marker refers to the containing bar, with the exact execution time in its label.
     const opened = Number(item.opened_ts || 0);
-    const step = selectedTf === '1m' ? 60 : selectedTf === '5m' ? 300 : 900;
-    const entryBucket = Math.floor(opened / 1000 / step) * step;
+    const step = KLINE_TF[selectedTf][1];
+    const markerBars=selectedTf==='4h'?displayBars:bars;
     if (typeof window.LightweightCharts.createSeriesMarkers === 'function') {
       const markers=[];const isLong=Number(item.side)===1;
-      const add=(ms,position,color,shape,text,size=0.7)=>{const time=Math.floor(Number(ms)/1000/step)*step;if(bars.some(b=>b.time===time))markers.push({time,position,color,shape,size,text});};
+      const add=(ms,position,color,shape,text,size=0.7)=>{const time=Math.floor(Number(ms)/1000/step)*step;if(markerBars.some(b=>b.time===time))markers.push({time,position,color,shape,size,text});};
       if(item.status==='IN_TRADE'&&item.phase!=='PENDING_LIMIT'&&opened>0){
         add(opened,isLong?'belowBar':'aboveBar','#f97316',isLong?'arrowUp':'arrowDown','',0.55);
         if(item.v171_runner&&Number(item.stop_effective_ts)>opened)add(item.stop_effective_ts,isLong?'belowBar':'aboveBar','#f59e0b','circle','SL активовано');
@@ -525,6 +563,10 @@
       note.hidden = false;
       const lastEnd = bars.length ? (bars[bars.length-1].time + step) * 1000 : 0;
       let msg = 'Київ · аналіз: закриті свічки до '+kyivChartTime(lastEnd,true)+'.';
+      if(selectedTf==='4h'){
+        const closedBar=displayBars.findLast(b=>b.time+step<=Date.now()/1000);
+        msg='Київ · H4, лише графік MEXC. '+(closedBar?'Закриті свічки до '+chartTimeLabel(closedBar.time+step,true)+'.':'Очікуємо закриту свічку H4.');
+      }
       if (item.status === 'IN_TRADE' && item.phase !== 'PENDING_LIMIT' && opened > 0) {
         msg += ' Вхід '+kyivChartTime(opened,true)+'. SL діє з '+kyivChartTime(Number(item.stop_effective_ts || opened),true)+'. Лінія не є історією стопа.';
       }
@@ -556,7 +598,7 @@
   function renderChartFor(item) {
     const titleEl = $('ms-chart-title');
     if (titleEl && item) {
-      titleEl.textContent = `${item.label} · ${selectedTf.toUpperCase()}`;
+      titleEl.textContent = `${item.label} · ${selectedTf==='4h'?'H4':selectedTf.toUpperCase()}`;
     }
     if (!item) return;
     syncKlineSubscription();
@@ -1794,6 +1836,35 @@
     }
   }
 
+  // Fullscreen changes the geometry of the existing chart only. autoSize handles resizing.
+  function wireChartFullscreen(){
+    const panel=$('ms-chart-panel'),btn=$('ms-chart-fullscreen'),label=$('ms-chart-fullscreen-label');
+    if(!panel||!btn)return;
+    let fallback=false,busy=false;
+    const active=()=>document.fullscreenElement===panel||fallback;
+    const paint=()=>{
+      const on=active(),text=on?'Згорнути графік':'Розгорнути графік на повний екран';
+      btn.setAttribute('aria-pressed',String(on));btn.setAttribute('aria-label',text);btn.title=text;
+      if(label)label.textContent=on?'Згорнути':'Повний екран';
+    };
+    const setFallback=on=>{fallback=on;panel.classList.toggle('atlas-chart-expanded',on);document.body.classList.toggle('atlas-chart-scroll-lock',on);paint();};
+    btn.addEventListener('click',async()=>{
+      if(busy)return;
+      if(fallback){setFallback(false);return;}
+      busy=true;
+      try{
+        if(document.fullscreenElement===panel){await document.exitFullscreen();}
+        else if(typeof panel.requestFullscreen==='function'&&document.fullscreenEnabled!==false){
+          try{await panel.requestFullscreen();if(document.fullscreenElement!==panel)setFallback(true);}catch(_){setFallback(true);}
+        }else setFallback(true);
+      }catch(_){/* Browser may already have exited fullscreen. */}
+      finally{busy=false;paint();}
+    });
+    document.addEventListener('fullscreenchange',paint);
+    document.addEventListener('keydown',e=>{if(e.key==='Escape'&&fallback){e.preventDefault();setFallback(false);btn.focus();}});
+    paint();
+  }
+
   function init() {
     const jump = $('ms-research-jump');
     if (jump) jump.addEventListener('click', () => { const details = $('ms-research-details'); if (details) details.open = true; });
@@ -1807,13 +1878,16 @@
       if (el) el.addEventListener('input', () => renderAll(true));
     });
 
-    const tfButtons = ['1m','5m','15m'].map(tf => [tf,$('ms-tf-'+tf)]);
+    wireChartFullscreen();
+    const tfButtons = ['1m','5m','15m','4h'].map(tf => [tf,$('ms-tf-'+tf)]);
     tfButtons.forEach(([tf,btn])=>{
       if (!btn) return;
       btn.addEventListener('click',()=>{
+        if(selectedTf===tf)return;
         selectedTf=tf;
         tfButtons.forEach(([other,el])=>{if(el) el.setAttribute('aria-pressed',String(tf===other));});
-        renderAll(true);
+        const item=latestData?.instruments?.find(x=>x.symbol===selectedSymbol);
+        if(item)renderChartFor(item);
       });
     });
 
@@ -1821,7 +1895,7 @@
     connectMexcWebSocket();
     setInterval(pollTradeEvents, 3000);
     document.addEventListener('visibilitychange',()=>{if(!document.hidden){pollTradeEvents();syncKlineSubscription();recoverKlines();}});
-    setInterval(()=>{const f=currentFeed();if(f&&(f.gap||!f.lastWs||Date.now()-f.lastWs>30000))recoverKlines(f);refreshChartNote();},15000);
+    setInterval(()=>{const f=currentFeed();if(f&&((f.interval==='Hour4'&&!f.historyLoaded)||f.gap||!f.lastWs||Date.now()-f.lastWs>30000))recoverKlines(f);refreshChartNote();},15000);
     setInterval(refreshDecisionStatus, 5000);
   }
 

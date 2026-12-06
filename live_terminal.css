@@ -2450,3 +2450,22 @@ body.bzu-multi-clean.atlas-studio {
 .atlas-studio .atlas-notification-center .ms-trade-event[data-unread="false"] strong { color:#9bafc6; font-weight:500; }
 .atlas-studio .atlas-notification-center time { flex:none; color:#91a4be; font-size:10px; font-variant-numeric:tabular-nums; }
 .atlas-studio .atlas-notification-center .atlas-notice-detail { display:block; color:#b7c5d8; font-size:10.5px; margin-top:2px; overflow-wrap:anywhere; }
+
+
+/* UI4: resize the one existing chart, never duplicate the canvas or feed. */
+#ms-chart-fullscreen { display:inline-flex; align-items:center; gap:5px; white-space:nowrap; }
+#ms-chart-fullscreen svg { flex:none; }
+#ms-chart-fullscreen:focus-visible { outline:2px solid #9fcef4; outline-offset:2px; }
+body.atlas-chart-scroll-lock { overflow:hidden!important; }
+.atlas-studio #ms-chart-panel:is(:fullscreen,.atlas-chart-expanded) {
+  position:fixed; inset:0; z-index:10050; box-sizing:border-box;
+  width:100%; max-width:none; height:100%; max-height:none; margin:0!important;
+  border:0; border-radius:0; padding:10px 12px!important;
+  background:#101722; display:flex; flex-direction:column; overflow:hidden;
+}
+.atlas-studio #ms-chart-panel:is(:fullscreen,.atlas-chart-expanded) .ms-chart-bar,
+.atlas-studio #ms-chart-panel:is(:fullscreen,.atlas-chart-expanded) .ms-chart-legend { flex:none; }
+.atlas-studio #ms-chart-panel:is(:fullscreen,.atlas-chart-expanded) .ms-chart-canvas {
+  flex:1 1 0; height:0; min-height:0!important; width:100%;
+}
+@media(max-width:550px){ #ms-chart-fullscreen { padding:5px 7px; } #ms-chart-fullscreen-label { font-size:10px; } }
