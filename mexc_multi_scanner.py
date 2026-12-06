@@ -1768,6 +1768,46 @@ def maybe_notify(state: dict[str, Any], memory_path: Path, *, cooldown_sec: int 
     return notified
 
 
+H4_CHART_LIMIT = 100
+
+
+def publish_h4_chart(state, output):
+    """Display only: reuse the H4 history already fetched by run_scan.
+
+    Do not touch trading memory, fetch additional data or synthesize candles.
+    On missing/short exchange history, preserve the previous bounded snapshot.
+    """
+    cutoff = int(state['updated_ts']) // 1000
+    prior = None
+
+    def clean(rows):
+        by_time = {}
+        for bar in rows or []:
+            try:
+                t = int(bar['t'])
+                o, h, l, c = (float(bar[k]) for k in ('o', 'h', 'l', 'c'))
+                if (0 < t and t % 14400 == 0 and t + 14400 <= cutoff
+                        and all(math.isfinite(x) for x in (o, h, l, c))
+                        and 0 < l <= min(o, c) <= max(o, c) <= h):
+                    by_time[t] = {'t': t, 'o': o, 'h': h, 'l': l, 'c': c}
+            except (KeyError, TypeError, ValueError, OverflowError):
+                continue
+        return by_time
+
+    for row in state['instruments']:
+        series = row.get('_potential_series', {})
+        current = clean(series.get('Hour4') or row.get('_trend_h4'))
+        if len(current) < H4_CHART_LIMIT:
+            if prior is None:
+                try:
+                    previous = json.loads(output.read_text(encoding='utf-8'))
+                    prior = {r['symbol']: r.get('chart_candles_4h', []) for r in previous.get('instruments', [])}
+                except (OSError, ValueError, KeyError, TypeError):
+                    prior = {}
+            current = {**clean(prior.get(row['symbol'])), **current}
+        row['chart_candles_4h'] = [current[t] for t in sorted(current)[-H4_CHART_LIMIT:]]
+
+
 @archival_cycle
 def run_cycle(output: Path, memory_path: Path, notify=False, *, fetcher=_http_json, manual_requests=()):
     output.parent.mkdir(parents=True,exist_ok=True); memory_path.parent.mkdir(parents=True,exist_ok=True)
@@ -1911,6 +1951,8 @@ def run_cycle(output: Path, memory_path: Path, notify=False, *, fetcher=_http_js
         if state.get('main_status')=='OK':
             state['manual_control']['results']=state['main_summary'].get('manual_results',[])
             state['close_origin_stats']=state['main_summary'].get('close_origin_stats',{})
+        # H4 display uses existing exchange history, after all trading decisions.
+        publish_h4_chart(state, output)
         # Execution bars are internal. Keep the public snapshot small and do not duplicate long catch-up history.
         for r in state["instruments"]:
             r["chart_candles_1m"]=(r.pop("candles_1m",None) or [])[-100:]

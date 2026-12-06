@@ -237,11 +237,16 @@
   // V17.1.7: display-only market feed. The scanner's closed candles and
   // committed trade state are never changed by these browser-side updates.
   const KLINE_TF = {'1m':['Min1',60], '5m':['Min5',300], '15m':['Min15',900], '4h':['Hour4',14400]};
-  const snapshotChartBars = (item,tf) => (tf==='1m'?item?.chart_candles_1m:tf==='5m'?item?.candles_5m:tf==='15m'?item?.candles_15m:null)||[];
-  // H4 is display-only: no scanner payload, storage, or extra background feed.
+  const snapshotChartBars = (item,tf) => (tf==='1m'?item?.chart_candles_1m:tf==='5m'?item?.candles_5m:tf==='15m'?item?.candles_15m:tf==='4h'?item?.chart_candles_4h:null)||[];
+  // H4 uses the existing scanner snapshot first; direct REST is a fallback for old snapshots.
   const H4_BACKFILL_BARS=100, H4_RETRY_MS=60000;
   const h4AxisFormatter=new Intl.DateTimeFormat('uk-UA',{timeZone:'Europe/Kyiv',day:'2-digit',month:'2-digit',hour:'2-digit'});
   const h4FullFormatter=new Intl.DateTimeFormat('uk-UA',{timeZone:'Europe/Kyiv',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit'});
+  function h4SnapshotBars(feed){
+    const item=latestData?.instruments?.find(x=>x.symbol===feed?.symbol);
+    const bars=snapshotChartBars(item,'4h'),last=bars.at(-1);
+    return last&&validMarketBar(last.t,last.o,last.h,last.l,last.c,14400)&&Number(last.t)+14400<=Date.now()/1000?bars:[];
+  }
   function chartTimeLabel(t,full=false){
     if(selectedTf!=='4h')return kyivChartTime(Number(t)*1000,full);
     const date=new Date(Number(t)*1000);
@@ -266,9 +271,10 @@
   }
   function mergedChartBars(base,feed=currentFeed()) {
     const byTime=new Map();const first=base[0]?.time||0;
-    if(feed)for(const {bar} of feed.bars.values())if(bar.time>=first)byTime.set(bar.time,bar);
+    if(feed)for(const {bar} of feed.bars.values())if(bar.time>=first||(feed.interval==='Hour4'&&base.length<2))byTime.set(bar.time,bar);
     for(const bar of base)byTime.set(bar.time,bar);
-    return [...byTime.values()].sort((a,b)=>a.time-b.time);
+    const sorted=[...byTime.values()].sort((a,b)=>a.time-b.time);
+    return feed?.interval==='Hour4'?sorted.slice(-240):sorted;
   }
   function chartGap(feed=currentFeed()) {
     if(!feed)return false;
@@ -281,7 +287,12 @@
     if(f){
       const now=Date.now();
       const forming=chartDisplayLast===Math.floor(now/1000/f.step)*f.step;
-      if(f.interval==='Hour4'&&!f.historyLoaded)extra=f.loading?' · Завантажуємо історію H4':f.recoveryFailed?' · MEXC недоступний, повторимо':' · Очікуємо історію H4';
+      if(f.interval==='Hour4'&&h4SnapshotBars(f).length>=2){
+        const history=h4SnapshotBars(f),last=Number(history.at(-1).t);
+        const stale=now/1000-last-14400>14400;
+        extra=' · Історія H4: з бота ('+history.length+' св.)'+(stale?' · останні доступні дані':'')+(f.lastWs&&now-f.lastWs<=30000&&ws?.readyState===1?' · WS: свічки':' · очікуємо живі свічки');
+      }
+      else if(f.interval==='Hour4'&&!f.historyLoaded)extra=f.loading?' · Завантажуємо історію H4':f.recoveryFailed?' · MEXC недоступний, повторимо':' · Очікуємо історію H4';
       else if(f.gap) extra=f.loading?' · Пропуск свічок: відновлюємо MEXC':f.recoveryFailed?' · Пропуск свічок: MEXC недоступний, повторимо':' · Пропуск свічок: очікуємо дані MEXC';
       else if(f.lastWs&&now-f.lastWs<=30000&&ws?.readyState===1)extra=forming?' · WS: поточна свічка формується':' · WS: свічки';
       else if(f.lastRest&&now-f.lastRest<=30000)extra=forming?' · REST: поточна свічка (знімок)':' · REST: свічки';
@@ -293,7 +304,8 @@
     if(feed!==currentFeed())return;
     if(!candleSeries||chartFeedKey!==feed.key){
       const item=latestData?.instruments?.find(x=>x.symbol===feed.symbol);
-      if(item&&feed.bars.size)renderLevelsChart(item);
+      if(item&&feed.bars.size&&!(feed.interval==='Hour4'&&mergedChartBars(h4SnapshotBars(feed).map(b=>({time:Number(b.t)})),feed).length<2)){renderLevelsChart(item);}
+      else refreshChartNote();
       return;
     }
     const end=lastBars.at(-1)?.time||0;
@@ -323,6 +335,9 @@
   }
   async function recoverKlines(feed=currentFeed(),force=false){
     if(!feed||feed!==currentFeed()||typeof fetch!=='function'||feed.loading)return;
+    // The scanner already publishes closed H4 history. Never request it again
+    // from the browser, even for scheduled market gaps (e.g. oil weekends).
+    if(feed.interval==='Hour4'&&h4SnapshotBars(feed).length>=2){feed.historyLoaded=true;return;}
     const now=Date.now();if(!force&&now-feed.lastRequest<(feed.interval==='Hour4'?H4_RETRY_MS:15000))return;
     feed.lastRequest=now;feed.loading=true;
     const controller=new AbortController();feed.controller=controller;const timer=setTimeout(()=>controller.abort(),6000);
@@ -344,7 +359,7 @@
       if(!resp.ok)throw new Error('HTTP '+resp.status);
       const payload=await resp.json(),d=payload?.data;
       if(payload.success===false||!Array.isArray(d?.time))throw new Error('Invalid MEXC candles');
-      if(feed!==currentFeed())return;
+      if(feed!==currentFeed()||(feed.interval==='Hour4'&&h4SnapshotBars(feed).length>=2))return;
       let valid=0;
       for(let i=0;i<d.time.length;i++){
         let t=Number(d.time[i]);if(t>=10000000000)t/=1000;
@@ -358,7 +373,7 @@
       if(!valid)throw new Error('No valid candles');
       feed.lastRest=Date.now();feed.recoveryFailed=false;
       if(h4){
-        feed.historyLoaded=true;
+        feed.historyLoaded=[...feed.bars.values()].filter(x=>x.bar.time+feed.step<=now/1000).length>1;
         // Refresh level/entry markers after backfill; fit only after the first history response.
         if(item){const hadChart=chartFeedKey===feed.key;renderLevelsChart(latestData?.instruments?.find(x=>x.symbol===feed.symbol)||item);if(initialH4&&hadChart)chart?.timeScale().fitContent();}
         else refreshLiveChart(feed);
@@ -385,7 +400,8 @@
     }
     const item=latestData?.instruments?.find(x=>x.symbol===selectedSymbol);
     if(selectedTf==='4h'){
-      if(!klineFeed.historyLoaded)recoverKlines(klineFeed);
+      if(h4SnapshotBars(klineFeed).length>=2){klineFeed.historyLoaded=true;klineFeed.controller?.abort();}
+      else if(!klineFeed.historyLoaded)recoverKlines(klineFeed);
       return;
     }
     const bars=snapshotChartBars(item,selectedTf);
@@ -426,13 +442,14 @@
         low: Number(b.l),
         close: Number(b.c),
       }))
-      .filter((b) => Number.isFinite(b.time) && b.open > 0 && b.high >= b.low);
+      .filter((b) => selectedTf==='4h' ? Boolean(validMarketBar(b.time,b.open,b.high,b.low,b.close,14400)) && b.time+14400<=Date.now()/1000 : Number.isFinite(b.time) && b.open > 0 && b.high >= b.low);
+    if(selectedTf==='4h')bars.sort((a,b)=>a.time-b.time);
 
     const feed=currentFeed();
     const displayBars=mergedChartBars(bars,feed);
-    if (!displayBars.length) {
+    if (!displayBars.length || (selectedTf==='4h'&&displayBars.length<2)) {
       destroyLwc();bzuBox.innerHTML = selectedTf==='4h'
-        ? '<div class="ms-empty">Очікуємо 4-годинні свічки MEXC…</div>'
+        ? '<div class="ms-empty">Історія H4 ще недоступна. Очікуємо дані бота…</div>'
         : '<div class="ms-empty">Очікуємо підтверджені свічки цього таймфрейму після наступного циклу…</div>';
       const note = $('ms-chart-note');
       if (note) {

@@ -31,5 +31,22 @@ const flush=()=>new Promise(r=>setImmediate(r));
  await btn.click();listeners.keydown({key:'Escape',preventDefault(){}});assert(!panel.classList.contains('atlas-chart-expanded'));assert(!doc.body.classList.contains('atlas-chart-scroll-lock'));assert.equal(btn.attrs['aria-pressed'],'false');
  // Aborted response must not overwrite a newly selected asset or timeframe.
  pending={};const old=q.feed(),oldReq=q.recoverKlines(old,true);await flush();const resolve=pending.resolve;pending=null;response=rest([t0]);q.select(other.symbol,'15m');q.renderChartFor(other);await flush();const switched=JSON.stringify(drawn);assert(requests.find(x=>x.url.includes('Hour4')&&x.signal.aborted));resolve({ok:true,json:async()=>rest([t0])});await oldReq;assert.equal(JSON.stringify(drawn),switched);assert.notEqual(q.feed(),old);assert.equal(sent.at(-1).param.interval,'Min15');
+ // UI4.1: browser REST is entirely blocked, but the existing scanner snapshot
+ // contains 100 closed H4 candles. No direct REST call or secondary feed needed.
+ const bucket=Math.floor(now/1000/step)*step;
+ const snapshot=(price)=>Array.from({length:100},(_,i)=>({t:bucket-(100-i)*step,o:price,h:price+2,l:price-2,c:price+1}));
+ const a={...item,chart_candles_4h:snapshot(100)},b={...other,chart_candles_4h:snapshot(200)};
+ q.setData({...data,instruments:[a,b]});fail=true;
+ const beforeRequests=requests.length;
+ q.select(a.symbol,'4h');q.renderChartFor(a);await flush();assert.equal(requests.length,beforeRequests);assert.equal(drawn.length,100);assert.equal(drawn[0].open,100);assert.match(el('ms-chart-note').textContent,/Історія H4: з бота/);
+ assert(q.receiveKline(msg(bucket)));assert.equal(drawn.length,101);assert.equal(drawn.at(-1).close,101.5);
+ q.select(b.symbol,'4h');q.renderChartFor(b);await flush();assert.equal(requests.length,beforeRequests);assert.equal(drawn.length,100);assert.equal(drawn[0].open,200);assert(!q.receiveKline(msg(bucket)));
+ const refreshed={...b,chart_candles_4h:snapshot(201)};q.setData({...data,instruments:[a,refreshed]});q.renderChartFor(refreshed);assert.equal(drawn[0].open,201);
+ // Simulate an old snapshot without H4 and a lone WS candle: never display it
+ // as a complete 4-hour history, and do not send REST in a tight retry loop.
+ q.setData(data);q.select(item.symbol,'4h');q.renderChartFor(item);await flush();const unavailableRequests=requests.length;
+ assert(q.receiveKline(msg(bucket)));assert.equal(created-removed,0);assert.match(el('ms-chart-note').textContent,/H4/);
+ for(let i=0;i<100;i++)q.renderChartFor(item);assert.equal(requests.length,unavailableRequests);
+ console.log('UI4.1 H4: scanner-first history with offline browser REST, correct symbols, live update, snapshot refresh, lone-candle guard and bounded retry passed');
  console.log('UI4 H4: historical and live candles, markers, single subscription, bounded 240 bars, stale-response abort, 400 fullscreen actions passed');
 })().catch(e=>{console.error(e);process.exitCode=1});
