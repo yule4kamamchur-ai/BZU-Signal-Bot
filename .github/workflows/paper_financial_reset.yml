@@ -1,0 +1,222 @@
+name: Atlas - PAPER Financial Reset
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  scan:
+    concurrency:
+      group: bzu-mexc-hybrid-memory
+      cancel-in-progress: false
+    if: ${{ github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 4
+    env:
+      PYTHONUNBUFFERED: '1'
+      BZU_PAPER_FINANCIAL_RESET: 'true'
+      BZU_RESET_SERVER_MODE: ${{ vars.BZU_SERVER_MODE }}
+      MEXC_SCAN_INTERVAL_SEC: ${{ vars.MEXC_SCAN_INTERVAL_SEC || '120' }}
+      MEXC_FUTURES_BASE: 'https://api.mexc.com'
+      BZU_ALLOW_M1_ENTRY: ${{ vars.BZU_ALLOW_M1_ENTRY || 'true' }}
+      BZU_PORTFOLIO_RISK_PCT: ${{ vars.BZU_PORTFOLIO_RISK_PCT || vars.BZU_RISK_PCT || '3' }}
+      MEXC_TAKER_FEE_RATE: ${{ vars.MEXC_TAKER_FEE_RATE || '0.0002' }}
+      MEXC_MAKER_FEE_RATE: ${{ vars.MEXC_MAKER_FEE_RATE || '0.0002' }}
+      MEXC_SLIPPAGE_RATE: ${{ vars.MEXC_SLIPPAGE_RATE || '0.0001' }}
+      BZU_DEPOSIT_USDT: ${{ vars.BZU_DEPOSIT_USDT || '100' }}
+      BZU_RISK_PCT: ${{ vars.BZU_RISK_PCT || '3' }}
+      BZU_MAX_LEVERAGE: ${{ vars.BZU_MAX_LEVERAGE || '5' }}
+      BZU_H1_DEPOSIT_USDT: '100'
+      BZU_H1_RISK_PCT: '3'
+      BZU_ALPHA_EXECUTION_V161: ${{ vars.BZU_ALPHA_EXECUTION_V161 || 'true' }}
+      BZU_EXECUTION_SHADOW_V162: ${{ vars.BZU_EXECUTION_SHADOW_V162 || 'false' }}
+      BZU_SLOT_SHADOW_V1622: ${{ vars.BZU_SLOT_SHADOW_V1622 || 'false' }}
+      BZU_V164_PAPER: ${{ vars.BZU_V164_PAPER || 'true' }}
+      BZU_V164_FLOW: ${{ vars.BZU_V164_FLOW || 'true' }}
+      BZU_V165_EQUITY_RISK: ${{ vars.BZU_V165_EQUITY_RISK || 'true' }}
+      BZU_V168_STRUCTURAL_PILOT: ${{ vars.BZU_V168_STRUCTURAL_PILOT || 'true' }}
+      BZU_V171_ASSET_DNA: ${{ vars.BZU_V171_ASSET_DNA || 'true' }}
+      BZU_V1713_RETENTION: ${{ vars.BZU_V1713_RETENTION || 'true' }}
+      BZU_V1715_POSITION_INTELLIGENCE: ${{ vars.BZU_V1715_POSITION_INTELLIGENCE || 'true' }}
+      BZU_V171_STRICT_RISK: ${{ vars.BZU_V171_STRICT_RISK || 'false' }}
+      BZU_V170_CONFLUENCE: ${{ vars.BZU_V170_CONFLUENCE || 'true' }}
+      BZU_V168_PAPER: ${{ vars.BZU_V168_PAPER || 'true' }}
+      BZU_V168_H1_DRAIN: ${{ vars.BZU_V168_H1_DRAIN || 'true' }}
+      BZU_V167_PAPER: ${{ vars.BZU_V167_PAPER || 'false' }}
+      BZU_V166_PAPER: ${{ vars.BZU_V166_PAPER || 'true' }}
+      BZU_V165_PAPER: ${{ vars.BZU_V165_PAPER || 'false' }}
+      BZU_V165_RISK5_PAPER: ${{ vars.BZU_V165_RISK5_PAPER || 'false' }}
+      BZU_V160_RESEARCH: ${{ vars.BZU_V160_RESEARCH || 'false' }}
+    outputs:
+      data_status: ${{ steps.scan.outputs.data_status }}
+      reset_status: ${{ steps.scan.outputs.reset_status }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 1
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - name: Verify PAPER reset is installed and scanner owns the state
+        run: |
+          set -euo pipefail
+          if [ "$BZU_RESET_SERVER_MODE" = 'WORKER' ]; then
+            echo '::error::WORKER mode is active. Do not reset from GitHub Actions while another writer owns the state.'
+            exit 1
+          fi
+          python -m py_compile mexc_paper_session_reset.py mexc_profit_v168.py mexc_profit_main_v1682.py mexc_notification_center_v172.py
+          python -m unittest test_mexc_paper_session_reset -q
+      - name: Run one-time PAPER financial reset
+        id: scan
+        env:
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+        run: |
+          python -m py_compile mexc_universe_v1718.py mexc_multi_scanner.py mexc_storage_v1716.py mexc_storage_v17181.py mexc_lifecycle.py mexc_profit_v168.py mexc_position_v1715.py
+          python mexc_multi_scanner.py --notify
+          python mexc_dashboard_events_v1717.py
+          python - <<'PYCODE'
+          import json, os
+          h=json.load(open('multi_scanner_state.json'))['health']
+          status=h['status']
+          with open(os.environ['GITHUB_OUTPUT'],'a') as f: f.write(f'data_status={status}\n')
+          with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as f:
+              f.write(f"### MEXC data: {status}\nAPI: {h.get('api_base')} · fresh quotes: {h.get('fresh_quotes',0)}/{h.get('expected_assets',9)} · analysed: {h.get('fresh_analysis_count',0)}/{h.get('expected_assets',9)}\nHTTP errors: {h.get('api_http_statuses',{})}\n")
+          snapshot=json.load(open('multi_scanner_state.json'))
+          memory=json.load(open('multi_scanner_memory.json'))
+          from mexc_paper_session_reset import KEY, RESET_ID
+          from mexc_profit_v168 import PROFILE, INITIAL_BALANCE, positions, account_equity
+          summary=snapshot.get('main_summary') or {}
+          result=summary.get('financial_reset_result') or {}
+          book=memory.get('parallel_v164',{}).get('books',{}).get(PROFILE,{})
+          session=book.get(KEY) or {}
+          reset_status=result.get('status','NOT_COMPLETED')
+          if (str(h.get('run_id')) != os.environ['GITHUB_RUN_ID'] or
+              str(h.get('run_attempt')) != os.environ['GITHUB_RUN_ATTEMPT'] or
+              snapshot.get('main_profile') != PROFILE or snapshot.get('main_status') != 'OK'):
+              reset_status='NOT_COMPLETED'
+          elif reset_status in ('RESET_DONE','ALREADY_RESET'):
+              if session.get('id') != RESET_ID or (summary.get('financial_session') or {}).get('id') != RESET_ID:
+                  reset_status='RESET_VERIFICATION_FAILED'
+              elif reset_status=='RESET_DONE':
+                  balance,equity=account_equity(book)
+                  if (positions(book) or abs(balance-INITIAL_BALANCE)>0.005 or abs(equity-INITIAL_BALANCE)>0.005 or
+                      summary.get('trades') != 0 or abs(float(summary.get('realised_usdt') or 0))>0.005 or
+                      snapshot.get('portfolio',{}).get('open_count') != 0 or snapshot.get('closed_history')):
+                      reset_status='RESET_VERIFICATION_FAILED'
+          if reset_status not in ('RESET_DONE','ALREADY_RESET','WAITING_FRESH_QUOTE','NOT_COMPLETED','RESET_VERIFICATION_FAILED'):
+              reset_status='NOT_COMPLETED'
+          with open(os.environ['GITHUB_OUTPUT'],'a') as f:
+              f.write(f'reset_status={reset_status}\n')
+          with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as f:
+              f.write(f"\n### PAPER financial reset: {reset_status}\n")
+              if reset_status=='RESET_DONE':
+                  f.write(f"Closed: {result.get('closed',0)}; cancelled LIMIT: {result.get('cancelled',0)}; new balance: {INITIAL_BALANCE:.2f} USDT.\n")
+              elif reset_status=='ALREADY_RESET':
+                  f.write('Session already exists. No second financial reset was applied.\n')
+              elif reset_status=='WAITING_FRESH_QUOTE':
+                  f.write('No financial reset applied: fresh quotes unavailable. Retry this workflow.\n')
+              else:
+                  f.write('Reset could not be verified. Inspect the scanner logs and saved state.\n')
+          storage=snapshot.get('system_storage',{})
+          with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as f:
+              f.write(f"\nStorage: hot memory {storage.get('memory_bytes',0)/1e6:.2f} MB; dashboard {storage.get('dashboard_bytes',0)/1e6:.2f} MB; cold chunks {storage.get('archive_chunks',0)}\n")
+          archive=storage.get('archive_health',{})
+          if archive.get('status')=='INCOMPLETE': print(f"::warning::Archive integrity: missing {len(archive.get('missing',[]))}, invalid {len(archive.get('invalid',[]))}. Do not compact Git history.")
+          if status=='FAILED_DATA': print('::warning::Market data unavailable. Publishing failure heartbeat before marking run failed.')
+          PYCODE
+      - name: Persist small MEXC state only
+        id: persist
+        if: ${{ steps.scan.outcome == 'success' }}
+        env:
+          BOT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -f multi_scanner_state.json multi_scanner_memory.json multi_scanner_events.json
+          if compgen -G "research_archive/*.json.gz" > /dev/null; then git add -f research_archive/*.json.gz; fi
+          if ! git diff --cached --quiet; then
+            git commit -m 'PAPER financial reset scan [skip ci]'
+            for attempt in 1 2 3; do
+              if git push origin "HEAD:${BOT_BRANCH}"; then exit 0; fi
+              base=$(git rev-parse HEAD^)
+              git fetch --depth=1 origin "$BOT_BRANCH"
+              remote=$(git rev-parse FETCH_HEAD)
+              if ! git diff --quiet "$base" "$remote" -- multi_scanner_state.json multi_scanner_memory.json multi_scanner_events.json research_archive; then
+                echo '::error::Another MEXC writer changed the state; refusing overwrite.'
+                exit 1
+              fi
+              git rebase --onto "$remote" "$base" HEAD
+            done
+            exit 1
+          fi
+      - name: Preserve state on failure
+        if: ${{ always() && steps.persist.outcome != 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: mexc-reset-recovery-${{ github.run_id }}
+          path: |
+            multi_scanner_state.json
+            multi_scanner_events.json
+            multi_scanner_memory.json
+            research_archive/*.json.gz
+          if-no-files-found: warn
+      - name: Prepare dashboard files
+        env:
+          BOT_BRANCH: ${{ github.event.repository.default_branch }}
+          REPO_PRIVATE: ${{ github.event.repository.private }}
+        if: ${{ steps.persist.outcome == 'success' }}
+        run: |
+          mkdir -p pages-artifact
+          cp index.html live_terminal.css multi_scanner.js multi_scanner_state.json multi_scanner_events.json pages-artifact/
+          # Public repo only; no token, no private file access from browser.
+          python - <<'PY'
+          import os, html
+          from pathlib import Path
+          from urllib.parse import quote
+          if os.environ.get('REPO_PRIVATE','true').lower() == 'false':
+              src = 'https://raw.githubusercontent.com/' + os.environ['GITHUB_REPOSITORY'] + '/' + quote(os.environ['BOT_BRANCH'],safe='') + '/multi_scanner_state.json'
+              p = Path('pages-artifact/index.html')
+              p.write_text(p.read_text().replace('name="bzu-state-source" content=""', 'name="bzu-state-source" content="'+html.escape(src,quote=True)+'"'))
+          PY
+      - name: Upload dashboard
+        if: ${{ steps.persist.outcome == 'success' }}
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: pages-artifact
+  deploy-pages:
+    concurrency:
+      group: bzu-mexc-pages-only
+      cancel-in-progress: false
+    needs: scan
+    if: ${{ needs.scan.result == 'success' && vars.BZU_SERVER_MODE != 'WORKER' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Publish dashboard
+        id: deployment
+        uses: actions/deploy-pages@v4
+      - name: Verify reset and market data after publication
+        env:
+          DATA_STATUS: ${{ needs.scan.outputs.data_status }}
+          RESET_STATUS: ${{ needs.scan.outputs.reset_status }}
+        run: |
+          case "$RESET_STATUS" in
+            RESET_DONE) echo 'PAPER financial reset completed and published.' ;;
+            ALREADY_RESET) echo 'No second reset was applied.' ;;
+            WAITING_FRESH_QUOTE) echo '::error::Reset deferred because fresh quotes were unavailable. Retry manually.'; exit 1 ;;
+            *) echo "::error::Reset not verified: $RESET_STATUS. Inspect the scan summary."; exit 1 ;;
+          esac
+          case "$DATA_STATUS" in
+            OK) echo 'Market data OK' ;;
+            DEGRADED) echo '::warning::Partial market data; inspect scan summary' ;;
+            *) echo '::error::Market data unavailable; dashboard diagnostics published. Inspect scan summary.'; exit 1 ;;
+          esac
