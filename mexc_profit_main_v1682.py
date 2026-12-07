@@ -4,6 +4,7 @@ Legacy is drain-only. Preserve separate ledgers, never merge or copy trades.
 import mexc_decision_v1688 as decision
 import mexc_universe_v1718 as universe
 import mexc_asset_dna_v171 as dna
+from mexc_paper_session_reset import session_history
 from mexc_profit_v168 import PROFILE, MIN_RISK, MAX_RISK, MIN_TP, budget, positions, rows, MAX_POSITIONS, POSITION_MARGIN, INITIAL_BALANCE, PORTFOLIO_RISK, MIN_LEVERAGE, MAX_LEVERAGE
 
 GROUPS=(('oil','OIL'),('cm','CRYPTO'),('metal','METAL'))
@@ -33,7 +34,7 @@ def publish(sc,state,memory):
         state['health']['status']='DEGRADED'
         state['health']['main_profile_error']=summary.get('error','PROFILE_UNAVAILABLE')
     state['main_summary']=summary if valid else {'mode':'ERROR','error':summary.get('error','PROFILE_UNAVAILABLE')}
-    active=positions(book); hist=rows(book,'_history'); by_sym={a['symbol']:a for a in active}
+    active=positions(book); hist=session_history(book,rows(book,'_history')); by_sym={a['symbol']:a for a in active}
     diag=summary.get('v168',{}) if valid else {}
     groups={s['symbol']:sc._slot_group(s['cluster']) for s in sc.INSTRUMENTS};groups.update(XPT_USDT='METAL',UKOIL_USDT='OIL')
     day=sc._kyiv_day(now)

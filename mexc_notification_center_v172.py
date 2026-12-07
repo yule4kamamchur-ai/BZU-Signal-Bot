@@ -77,16 +77,22 @@ def journal(state, previous=None):
     if previous.get('main_profile') != PROFILE or old.get('schema') != SCHEMA:
         old = {}
     events = list(old.get('events') or [])[-LIMIT:]
+    session_id=old.get('financial_session_id') or (previous.get('main_summary') or {}).get('financial_session',{}).get('id')
     asof = stamp(old.get('asof_ts'))
     tracked = dict(old.get('active') or {})
     if not asof and valid(previous):
         asof, tracked = stamp(previous['updated_ts']), active_snapshot(previous)
     now = stamp(state.get('updated_ts'))
     def result():
-        return {'schema': SCHEMA, 'asof_ts': asof, 'active': dict(list(tracked.items())[-TRACK_LIMIT:]), 'events': events[-LIMIT:]}
+        return {'schema': SCHEMA, 'asof_ts': asof, 'active': dict(list(tracked.items())[-TRACK_LIMIT:]), 'events': events[-LIMIT:], **({'financial_session_id':session_id} if session_id else {})}
     if not valid(state) or now <= asof:
         return result()
     current = active_snapshot(state)
+    new_session=(state.get("main_summary") or {}).get("financial_session",{}).get("id")
+    if new_session and new_session != session_id:
+        # Start the UI journal at the new PAPER session, not fake close alerts.
+        events=[];asof,tracked=now,current;session_id=new_session
+        return result()
     if not asof:
         # Fresh installation without a trustworthy previous state: establish baseline.
         asof, tracked = now, current

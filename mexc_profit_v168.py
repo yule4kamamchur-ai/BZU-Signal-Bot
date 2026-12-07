@@ -21,6 +21,7 @@ import mexc_asset_dna_v171 as dna
 import mexc_quality_v173 as quality_model
 import mexc_position_v1715 as position
 import mexc_manual_v17165 as manual
+import mexc_paper_session_reset as paper_session
 from mexc_direction import closed_prefix
 from mexc_equity_v165 import equity
 from mexc_geometry import POLICY, directional_round
@@ -523,6 +524,11 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True,manual_requests=()):
             a=book.get(k+'_active')
             if a:position.register(book,a,now)
             if a and base.get('quote_valid') and 0<=now-base.get('quote_ts',0)<=60000 and 0<=now-int(a.get('processed_until_ts',0))<=120000 and (not a.get('v1713_policy') or base.get('quote_ts',0)>=int(a.get('stop_effective_ts') or 0)):a['v168_checked_ts']=now
+    reset_result=None
+    if paper_session.requested():
+        reset_result=paper_session.attempt(sc,book,data,now)
+        # Never open a new position on the explicit reset cycle.
+        allow_new=False
     probe_advance(sc,book,data,now)
     # Rebuild the dedup index from recent real attempts before administrative pruning.
     # This also protects migrated books whose seen index is missing/incomplete.
@@ -699,7 +705,7 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True,manual_requests=()):
         d['rejections']=list(dict.fromkeys(d['rejections']))[:12]
     # One best new reservation per scan, ranked independently for Asset-DNA.
     # A protected trade or pending LIMIT still occupies one of five slots.
-    selected=admit_ranked(sc,book,pool,diag,now,allow_new=not bool(manual_selected),independent_quality=quality is not None)
+    selected=admit_ranked(sc,book,pool,diag,now,allow_new=allow_new and not bool(manual_selected),independent_quality=quality is not None)
     # Fair bounded probe allocation: one per policy per symbol and no duplicate episode.
     for c in quota.fair_candidates(watch_pool,RESEARCH_ROUTES):
         if id(c) not in selected:probe_start(book,c,now)
@@ -732,4 +738,6 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True,manual_requests=()):
     summary['shadow_quota']={'per_event':quota.PER_EVENT,'per_symbol':quota.PER_SYMBOL,'admin_cancelled_total':book.get('v168_quota_cancelled_total',0)}
     summary['research24_count']=len(RESEARCH_ROUTES)
     summary['research24_validation']=research_review(book.get('v168_probe_history',[]),now)
+    paper_session.present(book,summary,hist,now)
+    if reset_result is not None:summary['financial_reset_result']=reset_result
     book['last_summary']=summary;return summary
