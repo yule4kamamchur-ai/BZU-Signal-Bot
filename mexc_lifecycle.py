@@ -294,12 +294,13 @@ def advance(active, item, now, *, round_price, legacy_cursor=0):
                         review.update(executed_ts=now,execution_quote_ts=quote_ts,applied_stop=stop,stop_tightened=False)
                         if active.get('v1713_runner_state'):active['v1713_runner_state']['exit_pending']=False
                         active['v1714_exit_evidence']=dict(source='THESIS_QUOTE',quote=quote,quote_ts=quote_ts,applied_stop=stop,stop_effective_ts=active.get('stop_effective_ts'),processed_at_ts=now)
-                        return finish('V1715_THESIS_INVALIDATED',quote,now)
+                        return finish('V172_LOCAL_REVERSAL' if review.get('reason')=='LOCAL_REVERSAL_CONFIRMED' else 'V1715_THESIS_INVALIDATED',quote,now)
             stop=adaptive_protect(active,stop,peak,price,end,tick,trends,pos_ctx if intelligence else ctx,quality,review=review)
-            if intelligence and pos_mode in ('ADAPTIVE','EARLY_PROTECTION','EXPECTED_VALUE_HOLD') and review.get('early_stop') is not None and side*(review['early_stop']-stop)>tick*.5 and position.net_per_unit(active,review['early_stop'])>0:
+            if intelligence and pos_mode in ('ADAPTIVE','EARLY_PROTECTION','EXPECTED_VALUE_HOLD',position.local_exit.VARIANT) and review.get('early_stop') is not None and side*(review['early_stop']-stop)>tick*.5 and position.net_per_unit(active,review['early_stop'])>0:
                 stop=review['early_stop']
-                active.update(be_armed=True,trail_reason=position.POLICY)
-                active['action_alert']=dict(code=position.POLICY,level='success',ts=now,title_ua=f'Захист прибутку: SL {stop}',detail_ua='Підтверджений структурний рівень, діє з поточного сканування.')
+                policy=position.local_exit.POLICY if review.get('reason')=='LOCAL_STRUCTURAL_LOCK' else position.POLICY
+                active.update(be_armed=True,trail_reason=policy)
+                active['action_alert']=dict(code=policy,level='success',ts=now,title_ua=f'Захист прибутку: SL {stop}',detail_ua='Підтверджений структурний рівень, діє з поточного сканування.')
             rs=active['v1713_runner_state']
             rs.update(decision_ts=now,decision_bar_end_ts=end,decision_quote_ts=quote_ts if fresh_decision_quote else None)
             if intelligence:

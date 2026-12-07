@@ -8,13 +8,18 @@ from copy import deepcopy
 from statistics import mean, stdev
 from mexc_geometry import directional_round
 from mexc_runner_v1713 import atr, net_per_unit, dollars
+import mexc_local_exit_v172 as local_exit
 
 POLICY='V1715_POSITION_INTELLIGENCE'
 MODES=('ORIGINAL_RUNNER','STRUCTURE_HOLD','EARLY_PROTECTION','ADAPTIVE','EXPECTED_VALUE_HOLD')
 M5=300000; M15=900000; H1=3600000; MAX_HOLD=18*H1
 
 def enabled():return all(os.getenv(key,'false').lower() in ('true','1','yes') for key in ('BZU_V1713_RETENTION','BZU_V1715_POSITION_INTELLIGENCE'))
-def mode(a):return a.get('_v1715_variant','ADAPTIVE') if enabled() and a.get('v171_runner') and a.get('sizing') else 'ORIGINAL_RUNNER'
+def mode(a):
+    if not (enabled() and a.get('v171_runner') and a.get('sizing')):return 'ORIGINAL_RUNNER'
+    if a.get('_v1715_variant'):return a['_v1715_variant']
+    return local_exit.VARIANT if local_exit.setting()=='PAPER' and local_exit.eligible(a) else 'ADAPTIVE'
+
 
 def finite(x):
     try:return math.isfinite(float(x)) and float(x)>0
@@ -197,6 +202,8 @@ def assess(a,ctx,price,stop,peak,ts,now,tick):
             if candidate>0 and s*(candidate-stop)>tick*.5 and s*(price-candidate)>=max(2*tick,.35*atr(x5)) and net_per_unit(a,candidate)>0:
                 proposal=candidate;state,reason,next_action='PROTECT','EARLY_STRUCTURAL_LOCK','PROTECT_AND_HOLD'
     result=dict(policy=POLICY,asof_ts=now,evidence_bar_end_ts=ts,state=state,reason=reason,next_action=next_action,structure='UNKNOWN' if reason=='DATA_INSUFFICIENT' else 'BROKEN' if confirmed and quote_beyond else 'AT_RISK' if state in ('REVIEW','PROTECT') else 'INTACT',m5_direction=d5,m15_direction=d15,h1_direction=dh,origin_break=origin_break,anchor_break=anchor_break,pivot_break=pivot_break,exit_boundary=exit_boundary,confirmed_exit=bool(state=='EXIT'),remaining_target=target,remaining_net_usd=remaining,risk_ahead_usd=risk_ahead,analogue=ev,analogue_key=key,held_minutes=round((now-opened)/60000,1),last_progress_ts=progress,last_progress_r=progress_r,observed_peak_r=peak,early_stop=proposal,entry_evidence=t['provenance'],impulse=impulse,support_reaction=support,stalled=stalled,potential_status=potential_status,deadline_ts=opened+MAX_HOLD)
+    if mode(a)==local_exit.VARIANT:
+        result=local_exit.review(a,result,x5,x15,price,stop,peak,ts,now,tick,defended=defended,broken=broken)
     return result
 
 def stale(a,now):
@@ -220,7 +227,8 @@ def register(book,a,now):
     seed(a,now)
     phase='ENTRY' if not a.get('v1715_migrated') and int(a.get('processed_until_ts') or now)==a['opened_ts'] and a.get('stop')==a.get('initial_stop',a['stop']) else 'MID_TRADE'
     tracks={}
-    for variant in MODES:
+    variants=MODES+(local_exit.VARIANT,) if local_exit.setting() in ('SHADOW','PAPER') and local_exit.eligible(a) else MODES
+    for variant in variants:
         c=deepcopy(a);c['_v1715_variant']=variant;tracks[variant]=c
     root['active'][event]=dict(symbol=a['symbol'],side=a['side'],asset_class=a['v1715_thesis']['asset_class'],route=a.get('v167_route'),start_ts=now,opened_ts=a['opened_ts'],start_kind=phase,entry=a['entry'],tracks=tracks,outcomes={})
 
@@ -268,15 +276,16 @@ def compare_advance(sc,book,data,now):
 
 def compare_summary(book):
     root=book.get(COMPARE) or {};hist=root.get('history',[]);out={}
-    for mode_name in MODES[1:]:
+    variants=MODES[1:]+(local_exit.VARIANT,) if local_exit.setting() in ('SHADOW','PAPER') or any(local_exit.VARIANT in p.get('outcomes',{}) for p in hist) else MODES[1:]
+    for mode_name in variants:
         def matched(kind,strict):
             vals=[]
             for p in hist:
                 if p['start_kind']!=kind:continue
-                a=p['outcomes'].get('ORIGINAL_RUNNER',{});b=p['outcomes'].get(mode_name,{})
+                a=p['outcomes'].get('ADAPTIVE' if mode_name==local_exit.VARIANT else 'ORIGINAL_RUNNER',{});b=p['outcomes'].get(mode_name,{})
                 if a.get('net_usd') is None or b.get('net_usd') is None:continue
                 if strict and any(x.get('quality')!='OBSERVED_M1' or x.get('cost_status')!='FUNDING_SETTLED_RATE_MARK_PROXY' for x in (a,b)):continue
                 vals.append(b['net_usd']-a['net_usd'])
             return dict(n=len(vals),mean_delta_usd=round(mean(vals),4) if vals else None,sum_delta_usd=round(sum(vals),4) if vals else None)
-        out[mode_name]={'entry_observed_settled':matched('ENTRY',True),'entry_model_all':matched('ENTRY',False),'mid_trade_model_all':matched('MID_TRADE',False)}
+        out[mode_name]={'baseline':'ADAPTIVE' if mode_name==local_exit.VARIANT else 'ORIGINAL_RUNNER','entry_observed_settled':matched('ENTRY',True),'entry_model_all':matched('ENTRY',False),'mid_trade_model_all':matched('MID_TRADE',False)}
     return dict(policy=POLICY,active_pairs=len(root.get('active',{})),closed_pairs=len(hist),capacity_skipped=root.get('skipped_capacity',0),comparison_errors=root.get('comparison_errors',0),variants=out,automatic_policy_switch=False)

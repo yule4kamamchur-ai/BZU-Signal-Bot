@@ -70,6 +70,7 @@ CLOSE_REASON_UA = {
     "PROFIT_LOCK_STOP": "Profit-Lock / Runner",
     "V1713_IMPULSE_EXHAUSTED": "Runner: завершення імпульсу підтверджено",
     "V1715_THESIS_INVALIDATED": "Торгова ідея втратила актуальність",
+    "V172_LOCAL_REVERSAL": "Підтверджений локальний розворот",
     "STOP": "Стоп-лосс",
     "THESIS_DECAY": "Згасання торгової ідеї",
     "STALE_EXIT": "Дострокове закриття (Тайм-стоп Alpha Decay)",
