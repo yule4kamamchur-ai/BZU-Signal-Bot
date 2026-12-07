@@ -22,7 +22,7 @@ def malformed(sym, field, value):
 class LiveDataGuardTests(unittest.TestCase):
     def test_bad_btc_does_not_crash_basket(self):
         result = sc.run_scan(fetcher=malformed('BTC_USDT','lastPrice','N/A'))
-        self.assertEqual(len(result['instruments']), 8)
+        self.assertEqual(len(result['instruments']), 7)
         self.assertEqual(result['health']['status'], 'DEGRADED')
         self.assertEqual(result['btc_macro']['state'], 'UNKNOWN')
         self.assertEqual(result['btc_macro']['side'], 0)
@@ -33,7 +33,7 @@ class LiveDataGuardTests(unittest.TestCase):
         for field, value in [('fundingRate','NaN'),('bid1','NaN'),('lastPrice','N/A'),('timestamp',float('inf')),('ask1',0),('holdVol','inf'),('bid1',101)]:
             with self.subTest(field=field, value=value):
                 result = sc.run_scan(fetcher=malformed('SOL_USDT',field,value))
-                self.assertEqual(len(result['instruments']),8)
+                self.assertEqual(len(result['instruments']),7)
                 self.assertEqual(result['health']['status'],'DEGRADED')
                 row = next(r for r in result['instruments'] if r['symbol']=='SOL_USDT')
                 self.assertFalse(row['quote_valid'])
@@ -54,12 +54,12 @@ class LiveDataGuardTests(unittest.TestCase):
             state,mem=Path(d)/'state.json',Path(d)/'memory.json'
             result=sc.run_cycle(state,mem,fetcher=malformed('SOL_USDT','fundingRate','NaN'))
             self.assertEqual(result['health']['status'],'DEGRADED')
-            self.assertEqual(result['health']['fresh_quotes'],7)
-            self.assertEqual(result['health']['fresh_analysis_count'],7)
+            self.assertEqual(result['health']['fresh_quotes'],6)
+            self.assertEqual(result['health']['fresh_analysis_count'],6)
             self.assertEqual(json.loads(state.read_text()),result)
             recovered=sc.run_cycle(state,mem,fetcher=mock_good)
             self.assertEqual(recovered['health']['status'],'OK')
-            self.assertEqual(recovered['health']['fresh_quotes'],8)
+            self.assertEqual(recovered['health']['fresh_quotes'],7)
 
     def test_bad_ticker_list_member_does_not_discard_valid_rows(self):
         def fetch(url):
@@ -67,7 +67,7 @@ class LiveDataGuardTests(unittest.TestCase):
             if url.endswith('/ticker'): result['data'].insert(0,None)
             return result
         result=sc.run_scan(fetcher=fetch)
-        self.assertEqual(len(result['instruments']),8)
+        self.assertEqual(len(result['instruments']),7)
         self.assertTrue(all(r['quote_valid'] for r in result['instruments']))
 
 if __name__=='__main__': unittest.main()

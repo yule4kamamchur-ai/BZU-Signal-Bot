@@ -2,7 +2,7 @@
 """BZU Multi-Asset Institutional Scanner for MEXC Futures (Oil + Platinum + Crypto).
 
 Scans SOL_USDT, LINK_USDT, LTC_USDT, APT_USDT, ORDI_USDT,
-SUI_USDT, NEAR_USDT and ATOM_USDT using MEXC public futures REST API (no API keys required), applies
+SUI_USDT and NEAR_USDT using MEXC public futures REST API (no API keys required), applies
 independent LONG/SHORT local transitions, BTC as soft relative-strength context,
 three cluster slots with a shared risk and notional budget, structural ATR geometry,
 and sends deduplicated Ukrainian Telegram alerts for A+ setups.
@@ -196,7 +196,7 @@ LEGACY_INSTRUMENTS: tuple[dict[str, Any], ...] = (
     },
 )
 
-# Retain historical XPT/UKOIL specifications for explicit replay and drain-only lifecycle.
+# Retain historical XPT/UKOIL/ATOM specifications for explicit replay and drain-only lifecycle.
 _NEW_NAMES={'SUI_USDT':'Sui (SUI)','NEAR_USDT':'NEAR Protocol (NEAR)','ATOM_USDT':'Cosmos (ATOM)'}
 _NEW_TEMPLATE=next(s for s in LEGACY_INSTRUMENTS if s['symbol']=='SOL_USDT')
 ALL_INSTRUMENTS=LEGACY_INSTRUMENTS+tuple({**_NEW_TEMPLATE,'symbol':sym,'short':sym.split('_')[0],'label':name,

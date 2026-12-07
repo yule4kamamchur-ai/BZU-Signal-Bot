@@ -36,7 +36,7 @@ def publish(sc,state,memory):
     state['main_summary']=summary if valid else {'mode':'ERROR','error':summary.get('error','PROFILE_UNAVAILABLE')}
     active=positions(book); hist=session_history(book,rows(book,'_history')); by_sym={a['symbol']:a for a in active}
     diag=summary.get('v168',{}) if valid else {}
-    groups={s['symbol']:sc._slot_group(s['cluster']) for s in sc.INSTRUMENTS};groups.update(XPT_USDT='METAL',UKOIL_USDT='OIL')
+    groups={s['symbol']:sc._slot_group(s['cluster']) for s in sc.INSTRUMENTS};groups.update(XPT_USDT='METAL',UKOIL_USDT='OIL',ATOM_USDT='CRYPTO')
     day=sc._kyiv_day(now)
     all_hist=[]
     for k,g in GROUPS:

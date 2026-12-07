@@ -55,9 +55,9 @@ class H4ChartTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             out,mem=Path(d)/'state.json',Path(d)/'memory.json'
             result=ms.run_cycle(out,mem,fetcher=fetch)
-            self.assertEqual(len(calls),8)
+            self.assertEqual(len(calls),7)
             self.assertTrue(all(n==1 for n in calls.values()),calls)
-            self.assertEqual(len(result['instruments']),8)
+            self.assertEqual(len(result['instruments']),7)
             for r in result['instruments']:
                 self.assertEqual(len(r['chart_candles_4h']),100)
                 self.assertNotIn('_potential_series',r)

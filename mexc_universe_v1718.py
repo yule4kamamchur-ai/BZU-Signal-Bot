@@ -1,9 +1,11 @@
 """Atlas v17.1.8 universe migration. PAPER only; no new exposure on retired symbols."""
 import math
 
-ACTIVE_SYMBOLS=('SOL_USDT','LINK_USDT','LTC_USDT','APT_USDT','ORDI_USDT','SUI_USDT','NEAR_USDT','ATOM_USDT')
+ACTIVE_SYMBOLS=('SOL_USDT','LINK_USDT','LTC_USDT','APT_USDT','ORDI_USDT','SUI_USDT','NEAR_USDT')
+# Preserve the historical Asset-DNA classification for retired ATOM records.
 NEW_SYMBOLS=('SUI_USDT','NEAR_USDT','ATOM_USDT')
-RETIRED_SYMBOLS=('XPT_USDT','UKOIL_USDT')
+RETIRED_SYMBOLS=('XPT_USDT','UKOIL_USDT','ATOM_USDT')
+SUSPENDED_RESEARCH_SYMBOLS=('UKOIL_USDT','ATOM_USDT')
 
 
 def slots(book, active_slots):
@@ -23,7 +25,7 @@ def _contains_retired(row):
 
 def retire(memory, now):
     """Preserve complete unfinished research payloads outside learner queues.
-    Cancel unfilled PAPER orders administratively. Preserve open oil research
+    Cancel unfilled PAPER orders administratively. Preserve open retired research
     as suspended snapshots; never invent a close or remove a primary open trade.
     Safe to repeat. No financial outcomes or training labels are synthesized.
     """
@@ -45,12 +47,12 @@ def retire(memory, now):
             if not key.endswith('_active') or not isinstance(a,dict) or a.get('symbol') not in RETIRED_SYMBOLS or a.get('phase')!='PENDING_LIMIT':continue
             archived.setdefault(name+'_unfilled',{})[str(a.get('trade_id') or a.get('signal_id') or key)+':'+str(a.get('placed_ts'))]={'retired_ts':now,'reason':'ADMIN_SYMBOL_RETIRED','record':a}
             book[key]=None
-    # Research and legacy oil positions must not force ongoing oil market requests.
+    # Research and legacy retired positions must not force ongoing market requests.
     # Preserve the entire unfinished record; the primary account is drain-only if
-    # an oil position actually exists when this migration is installed.
+    # a retired position actually exists when this migration is installed.
     def suspend(owner, field, stream):
         row=owner.get(field)
-        if not isinstance(row,dict) or row.get('symbol')!='UKOIL_USDT':return
+        if not isinstance(row,dict) or row.get('symbol') not in SUSPENDED_RESEARCH_SYMBOLS:return
         key=str(row.get('trade_id') or row.get('signal_id') or field)+':'+str(row.get('placed_ts') or row.get('opened_ts'))
         archived.setdefault(stream,{})[key]={'retired_ts':now,'reason':'ADMIN_SYMBOL_SUSPENDED_OPEN','record':row}
         owner[field]=None
@@ -61,9 +63,11 @@ def retire(memory, now):
     for name,book in list(memory.items()):
         if not isinstance(book,dict):continue
         ps=book.get('positions')
-        if isinstance(ps,dict) and 'UKOIL_USDT' in ps:
-            suspend(ps,'UKOIL_USDT',name+'_suspended_open')
-            if ps.get('UKOIL_USDT') is None:ps.pop('UKOIL_USDT',None)
+        if isinstance(ps,dict):
+            for sym in SUSPENDED_RESEARCH_SYMBOLS:
+                if sym in ps:
+                    suspend(ps,sym,name+'_suspended_open')
+                    if ps.get(sym) is None:ps.pop(sym,None)
     return {name:len(v) for name,v in archived.items()}
 
 

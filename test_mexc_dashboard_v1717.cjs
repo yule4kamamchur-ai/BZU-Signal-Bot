@@ -31,9 +31,10 @@ async function candles(){
  resolveRest={};const oldFeed=t.feed(),oldRequest=t.recoverKlines(oldFeed,true);await flush();assert(resolveRest.resolve);const oldResolve=resolveRest.resolve;resolveRest=null;restData=rest([t0+120]);t.select(item.symbol,'1m');t.setData({instruments:[item,link]});t.renderChartFor(item);await flush();const switched=JSON.stringify(drawn);oldResolve({ok:true,json:async()=>rest([t0+120])});await oldRequest;assert.equal(JSON.stringify(drawn),switched);assert.notEqual(t.feed(),oldFeed);t.select(link.symbol,'1m');t.renderChartFor(link);await flush();
  const subs=sent.length;t.syncKlineSubscription();assert.equal(sent.length,subs);t.close();t.syncKlineSubscription(true);await flush();assert.equal(sent.at(-1).method,'sub.kline');assert.equal(sent.at(-1).param.symbol,'LINK_USDT');
  t.select(null,'1m');t.syncKlineSubscription();assert.equal(sent.at(-1).method,'unsub.kline');assert(!t.receiveKline(bar(t0+120,'Min1','LINK_USDT')));
- for(const symbol of ['SUI_USDT','NEAR_USDT','ATOM_USDT']){
+ for(const symbol of ['SUI_USDT','NEAR_USDT']){
    const next=mkItem(symbol,'1m',t0+60);restData=rest([t0+120]);t.setData({instruments:[next]});t.select(symbol,'1m');t.renderChartFor(next);await flush();assert.equal(sent.at(-1).param.symbol,symbol);assert.equal(sent.at(-1).param.interval,'Min1');assert(t.receiveKline(bar(t0+120,'Min1',symbol)));assert.equal(drawn.at(-1).close,2.52);assert(!t.receiveKline(bar(t0+120,'Min1','XPT_USDT')));
  }
+ const retired=mkItem('ATOM_USDT','1m',t0+60);t.setData({instruments:[retired]});t.select(retired.symbol,'1m');t.syncKlineSubscription();assert.equal(t.feed(),null);assert.equal(sent.at(-1).method,'unsub.kline');assert(!t.receiveKline(bar(t0+120,'Min1','ATOM_USDT')));
  console.log('live MEXC OHLC, independent ticker, validation, gaps, reconnect and snapshot reconciliation passed');
 }
 async function polling(){

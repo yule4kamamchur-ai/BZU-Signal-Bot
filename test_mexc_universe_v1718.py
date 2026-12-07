@@ -18,9 +18,9 @@ from test_mexc_api_v1511 import mock_good
 class Universe1718(unittest.TestCase):
     def test_exact_universe(self):
         self.assertEqual(tuple(s['symbol'] for s in sc.INSTRUMENTS),u.ACTIVE_SYMBOLS)
-        self.assertEqual(len(u.ACTIVE_SYMBOLS),8);self.assertNotIn('POWER_USDT',u.ACTIVE_SYMBOLS)
+        self.assertEqual(len(u.ACTIVE_SYMBOLS),7);self.assertNotIn('POWER_USDT',u.ACTIVE_SYMBOLS)
         self.assertEqual(sc.instrument_spec('XPT_USDT')['cluster'],'METALS')
-        self.assertEqual(quota.GLOBAL,192)
+        self.assertEqual(quota.GLOBAL,168)
 
     def test_administrative_retirement_idempotent(self):
         x={'symbol':'XPT_USDT','entry':123.,'phase':'OPEN'}; a={'symbol':'SUI_USDT','phase':'OPEN'}
@@ -52,6 +52,28 @@ class Universe1718(unittest.TestCase):
         b={'archived':{'trades':2},'v1718_archived_asset_stats':u.add_stats({},old)}
         d=u.asset_stats(b,[{'symbol':'ATOM_USDT','net_usd':3.,'net_r':1.}])['ATOM_USDT']
         self.assertEqual(d['trades'],3);self.assertEqual(d['net_usd'],4.);self.assertEqual(d['pf'],5.);self.assertTrue(d['complete'])
+
+    def test_atom_retirement_preserves_primary_and_completed_history(self):
+        atom={'symbol':'ATOM_USDT','phase':'OPEN','trade_id':'atom-main','opened_ts':NOW-1}
+        alt={**atom,'trade_id':'atom-research'}
+        other={'symbol':'LINK_USDT','phase':'OPEN','trade_id':'link-main'}
+        histrow={'symbol':'ATOM_USDT','net_usd':3.,'net_r':1.,'closed_ts':NOW-60000}
+        k=p.slot('ATOM_USDT'); lk=p.slot('LINK_USDT')
+        main={'_v167_slots':[k,lk],k+'_active':atom,lk+'_active':other,k+'_history':[histrow], 'v168_probes':{'atom':copy.deepcopy(atom)}}
+        m={'parallel_v164':{'books':{p.PROFILE:main,'CONTROL':{'cm_active':alt}}},'range_control_book':{'positions':{'ATOM_USDT':copy.deepcopy(alt)}},'opportunity_ledger':{'pending':{'atom':copy.deepcopy(atom)},'resolved':[histrow]}}
+        before=copy.deepcopy(main[k+'_history']);u.retire(m,NOW)
+        self.assertEqual(main[k+'_active'],atom);self.assertEqual(main[lk+'_active'],other)
+        self.assertEqual(main[k+'_history'],before);self.assertEqual(m['opportunity_ledger']['resolved'],before)
+        self.assertIsNone(m['parallel_v164']['books']['CONTROL']['cm_active']);self.assertFalse(m['range_control_book']['positions'])
+        self.assertFalse(main['v168_probes']);self.assertFalse(m['opportunity_ledger']['pending'])
+        self.assertFalse(u.asset_stats(main,before)['ATOM_USDT']['active'])
+        self.assertIn(k,u.slots(main,[lk]));snapshot=copy.deepcopy(m);u.retire(m,NOW+1);self.assertEqual(m,snapshot)
+
+    def test_atom_history_remains_in_crypto_dashboard(self):
+        k=p.slot('ATOM_USDT');b={'_v167_slots':[k],k+'_history':[{'symbol':'ATOM_USDT','net_usd':3.,'net_r':1.,'closed_ts':NOW-60000}]}
+        state={'updated_ts':NOW,'instruments':[],'health':{'status':'OK'},'parallel_v164':{'accounts':{p.PROFILE:{'mode':'PAPER_SEPARATE_ACCOUNT','asof_ts':NOW}}}}
+        pub.publish(sc,state,{'parallel_v164':{'books':{p.PROFILE:b}}})
+        self.assertEqual(state['closed_history'][0]['symbol'],'ATOM_USDT');self.assertEqual(state['cm_slot']['history'][0]['net_usd'],3.)
 
     def test_adaptive_geometry_both_directions_and_future_guard(self):
         for sym in u.NEW_SYMBOLS:
@@ -86,7 +108,7 @@ class Universe1718(unittest.TestCase):
         for sym in ('NEAR_USDT','ATOM_USDT','SOL_USDT'):
             q=dna.tag(p.tag_target(candidate(symbol=sym,dist=1.8,rr=2.8)));self.assertIsNotNone(p.size(q,b))
 
-    def test_full_scanner_24_routes_all_eight(self):
+    def test_full_scanner_24_routes_all_seven(self):
         requested=[]
         def fetch(url):
             requested.append(url);r=mock_good(url)
@@ -95,9 +117,9 @@ class Universe1718(unittest.TestCase):
             return r
         with tempfile.TemporaryDirectory() as d,patch.dict(os.environ,{'BZU_V171_ASSET_DNA':'true','BZU_V168_PAPER':'true','BZU_V164_PAPER':'false','BZU_V164_FLOW':'false'}):
             state=sc.run_cycle(Path(d)/'state.json',Path(d)/'mem.json',fetcher=fetch)
-        self.assertEqual(state['main_status'],'OK',state.get('main_summary'));self.assertEqual(state['health']['fresh_quotes'],8)
-        self.assertEqual({r['symbol'] for r in state['instruments']},set(u.ACTIVE_SYMBOLS));self.assertFalse(any('/XPT_USDT' in q or '/POWER_USDT' in q or '/UKOIL_USDT' in q for q in requested))
-        self.assertEqual(sorted(r['opportunity_rank'] for r in state['instruments']),list(range(1,9)))
+        self.assertEqual(state['main_status'],'OK',state.get('main_summary'));self.assertEqual(state['health']['fresh_quotes'],7)
+        self.assertEqual({r['symbol'] for r in state['instruments']},set(u.ACTIVE_SYMBOLS));self.assertFalse(any('/XPT_USDT' in q or '/POWER_USDT' in q or '/UKOIL_USDT' in q or '/ATOM_USDT' in q for q in requested))
+        self.assertEqual(sorted(r['opportunity_rank'] for r in state['instruments']),list(range(1,8)))
         ds=state['parallel_v164']['accounts'][p.PROFILE]['v168'];self.assertEqual(len(p.RESEARCH_ROUTES),24)
         for sym in u.ACTIVE_SYMBOLS:
             self.assertEqual(set(ds[sym]['research24']),set(p.RESEARCH_ROUTES))

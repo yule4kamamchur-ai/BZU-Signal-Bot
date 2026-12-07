@@ -36,10 +36,10 @@ def _make_klines(start_sec: int, step_sec: int, count: int, base: float, drift: 
 
 
 class MultiScannerTests(unittest.TestCase):
-    def test_basket_has_all_eight_requested_instruments(self):
+    def test_basket_has_all_seven_requested_instruments(self):
         syms = [s["symbol"] for s in ms.INSTRUMENTS]
         self.assertEqual(syms, [
-            "SOL_USDT", "LINK_USDT", "LTC_USDT", "APT_USDT", "ORDI_USDT", "SUI_USDT", "NEAR_USDT", "ATOM_USDT"
+            "SOL_USDT", "LINK_USDT", "LTC_USDT", "APT_USDT", "ORDI_USDT", "SUI_USDT", "NEAR_USDT"
         ])
 
     def test_position_sizing_respects_risk_and_max_leverage(self):
@@ -108,7 +108,7 @@ class MultiScannerTests(unittest.TestCase):
             raise AssertionError(f"Unexpected URL: {url}")
 
         state = ms.run_scan(fetcher=fake_fetcher, now_ms=now_ms, deposit=100.0, risk_pct=3.0, max_leverage=5.0)
-        self.assertEqual(len(state["instruments"]), 8)
+        self.assertEqual(len(state["instruments"]), 7)
         self.assertEqual(state["btc_macro"]["state"], "BULLISH")
 
         # Cluster lock: at most 1 READY in CRYPTO cluster even though both SOL and LINK swept

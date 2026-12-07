@@ -64,7 +64,7 @@ class CryptoRisk172(unittest.TestCase):
             return r
         with tempfile.TemporaryDirectory() as d,patch.dict('os.environ',{'BZU_V171_ASSET_DNA':'true','BZU_V168_PAPER':'true','BZU_V164_PAPER':'false','BZU_V164_FLOW':'false'}):
             state=sc.run_cycle(Path(d)/'state.json',Path(d)/'memory.json',fetcher=fetch)
-        self.assertEqual(state['health']['fresh_quotes'],8);self.assertEqual(state['main_status'],'OK');self.assertFalse(any('/UKOIL_USDT' in url or '/XPT_USDT' in url for url in seen));self.assertEqual(set(u.ACTIVE_SYMBOLS),{x['symbol'] for x in state['instruments']});self.assertEqual(len(p.RESEARCH_ROUTES),24)
+        self.assertEqual(state['health']['fresh_quotes'],7);self.assertEqual(state['main_status'],'OK');self.assertFalse(any('/UKOIL_USDT' in url or '/XPT_USDT' in url or '/ATOM_USDT' in url for url in seen));self.assertEqual(set(u.ACTIVE_SYMBOLS),{x['symbol'] for x in state['instruments']});self.assertEqual(len(p.RESEARCH_ROUTES),24)
     def test_structural_pilot_risk_cap(self):
         c={**candidate(),'status':'READY','target_kind':'V1684_CONFIRMED_ZONE'}
         z={'portfolio_reserved_risk_usd':15.,'v168_net_tp_usd':25.}
