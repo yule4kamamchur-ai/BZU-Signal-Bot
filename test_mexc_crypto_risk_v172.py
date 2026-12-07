@@ -67,7 +67,8 @@ class CryptoRisk172(unittest.TestCase):
         self.assertEqual(state['health']['fresh_quotes'],7);self.assertEqual(state['main_status'],'OK');self.assertFalse(any('/UKOIL_USDT' in url or '/XPT_USDT' in url or '/ATOM_USDT' in url for url in seen));self.assertEqual(set(u.ACTIVE_SYMBOLS),{x['symbol'] for x in state['instruments']});self.assertEqual(len(p.RESEARCH_ROUTES),24)
     def test_structural_pilot_risk_cap(self):
         c={**candidate(),'status':'READY','target_kind':'V1684_CONFIRMED_ZONE'}
-        z={'portfolio_reserved_risk_usd':15.,'v168_net_tp_usd':25.}
-        self.assertIsNotNone(decision.structural_pilot(c,z,{},None));self.assertIsNone(decision.structural_pilot(c,{**z,'portfolio_reserved_risk_usd':15.01},{},None))
+        z={'portfolio_reserved_risk_usd':5.,'v168_net_tp_usd':8.}
+        self.assertIsNotNone(decision.structural_pilot(c,z,{},None));self.assertIsNone(decision.structural_pilot(c,{**z,'portfolio_reserved_risk_usd':5.01},{},None))
+        self.assertIsNone(decision.structural_pilot(c,{'portfolio_reserved_risk_usd':15.,'v168_net_tp_usd':25.},{},None))
 
 if __name__=='__main__': unittest.main()

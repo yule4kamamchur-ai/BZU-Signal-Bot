@@ -4,6 +4,7 @@ Legacy is drain-only. Preserve separate ledgers, never merge or copy trades.
 import mexc_decision_v1688 as decision
 import mexc_universe_v1718 as universe
 import mexc_asset_dna_v171 as dna
+from mexc_risk_v172 import REFERENCE_BALANCE, REFERENCE_MAX_RISK
 from mexc_paper_session_reset import session_history
 from mexc_profit_v168 import PROFILE, MIN_RISK, MAX_RISK, MIN_TP, budget, positions, rows, MAX_POSITIONS, POSITION_MARGIN, INITIAL_BALANCE, PORTFOLIO_RISK, MIN_LEVERAGE, MAX_LEVERAGE
 
@@ -25,7 +26,7 @@ def publish(sc,state,memory):
         'slots':{k:state.get(k+'_slot',{}) for k,_ in GROUPS},'closed_history':state.get('closed_history',[])}
     state['main_profile']=PROFILE
     state['slot_layout']='V172_MULTI_POSITION'
-    state['main_policy']={'min_risk_usd':MIN_RISK,'max_risk_usd':MAX_RISK,'min_net_tp_usd':dna.MIN_TP if dna.enabled() else MIN_TP,'target_risk_usd':dna.RISK_TARGET if dna.enabled() else None,'strict_risk':dna.strict_risk() if dna.enabled() else False,'max_leverage':MAX_LEVERAGE,'min_leverage':MIN_LEVERAGE,'max_unprotected':MAX_POSITIONS,'max_positions':MAX_POSITIONS,'position_margin_usdt':POSITION_MARGIN,'initial_balance_usdt':INITIAL_BALANCE}
+    state['main_policy']={'reference_balance_usdt':REFERENCE_BALANCE,'reference_max_risk_usdt':REFERENCE_MAX_RISK,'min_risk_usd':MIN_RISK,'max_risk_usd':MAX_RISK,'min_net_tp_usd':dna.MIN_TP if dna.enabled() else MIN_TP,'target_risk_usd':dna.RISK_TARGET if dna.enabled() else None,'strict_risk':dna.strict_risk() if dna.enabled() else False,'max_leverage':MAX_LEVERAGE,'min_leverage':MIN_LEVERAGE,'max_unprotected':MAX_POSITIONS,'max_positions':MAX_POSITIONS,'position_margin_usdt':POSITION_MARGIN,'initial_balance_usdt':INITIAL_BALANCE}
     summary=state.get('parallel_v164',{}).get('accounts',{}).get(PROFILE,{})
     book=memory.get('parallel_v164',{}).get('books',{}).get(PROFILE,{})
     now=state['updated_ts']; valid=summary.get('mode')=='PAPER_SEPARATE_ACCOUNT' and summary.get('asof_ts')==now

@@ -4,7 +4,8 @@ Historical transfer is weak evidence; exact-policy shadow probes remain distinct
 """
 from __future__ import annotations
 import math, os
-from mexc_risk_v172 import MAX_RISK, MIN_LEVERAGE, MAX_LEVERAGE
+from mexc_risk_v172 import (MAX_RISK, MIN_LEVERAGE, MAX_LEVERAGE,
+                            REFERENCE_BALANCE, REFERENCE_MAX_RISK, REFERENCE_MAX_LEVERAGE)
 import mexc_universe_v1718 as universe
 from copy import deepcopy
 import mexc_profit_v167 as prev
@@ -140,15 +141,49 @@ def reservations(book,now):
     e=[exposure(a,now) for a in positions(book)]
     return sum(x[0] for x in e),sum(x[1] for x in e),sum(x[2] for x in e)
 
+def reference_size(c, *, research=False):
+    """Exact legacy standalone cash/risk/contract sizing at full 100-USDT capital.
+    This virtual account is never debited, reserved or added to PAPER history.
+    Research may bypass the money floors, just as in the old implementation.
+    """
+    return _size(c, {}, research=research, reference=True)
+
+
 def size(c,book,cap=None,*,research=False):
-    """Round contracts down; maximum planned loss $15; integer contract leverage 2–5; no new mandatory risk floor."""
+    """Admit on the old economics first; size real PAPER risk independently.
+    Called again by the execution path, so a stale/forged sizing cannot skip the gate.
+    Existing OPEN/PENDING_LIMIT records are never resized here.
+    """
+    if not research:
+        # The real exchange policy cannot execute below its minimum integer leverage.
+        try: exchange_lev=float((c.get('contract_spec') or {}).get('maxLeverage',MAX_LEVERAGE))
+        except (TypeError,ValueError,OverflowError):exchange_lev=math.nan
+        if not math.isfinite(exchange_lev) or exchange_lev<MIN_LEVERAGE:
+            c['alpha_execution_reason']='V168_CONTRACT_LEVERAGE';return None
+    ref=reference_size(c,research=research)
+    if research or ref is None:return ref
+    actual=_size(c,book,cap)
+    if actual is not None:
+        actual.update(reference_net_tp_usd=ref['v168_net_tp_usd'],
+                      reference_planned_loss_usd=ref['portfolio_reserved_risk_usd'],
+                      reference_position_usdt=ref['position_usdt'])
+    return actual
+
+
+def _size(c,book,cap=None,*,research=False,reference=False):
+    """Shared geometry, stressed costs, exchange rounding and original money floors."""
     def fail(reason):c['alpha_execution_reason']=reason;return None
     if c.get('target_kind')=='SMC_PLACEHOLDER':return fail('SMC_NO_STRUCTURAL_TARGET')
     if not research and c.get('v167_route') in RESEARCH_ROUTES:return fail('V1684_RECONSTRUCTED_RESEARCH')
-    cap=cap or budget(book); now=int(book.get('_v168_asof',0))
-    used,nom,margin=reservations(book,now)
-    reason=capacity_reason(book,c['symbol'],cap,now,(used,nom,margin))
-    if reason:return fail(reason)
+    if reference:
+        cap={'deposit_usdt':REFERENCE_BALANCE,'risk_usd':REFERENCE_MAX_RISK,
+             'notional_usd':REFERENCE_MAX_LEVERAGE*REFERENCE_BALANCE}
+        used=nom=margin=0.
+    else:
+        cap=cap or budget(book); now=int(book.get('_v168_asof',0))
+        used,nom,margin=reservations(book,now)
+        reason=capacity_reason(book,c['symbol'],cap,now,(used,nom,margin))
+        if reason:return fail(reason)
     e,stop,tp,d=map(float,(c['entry'],c['stop'],c['tp'],c['risk']));s=int(c['side'])
     if not all(math.isfinite(x) and x>0 for x in (e,stop,tp,d)) or s not in (-1,1) or abs(s*(e-stop)-d)>1e-8*e:return fail('V168_INVALID_GEOMETRY')
     try:
@@ -164,28 +199,32 @@ def size(c,book,cap=None,*,research=False):
     spec=c.get('contract_spec') or {}
     try: exchange_lev=float(spec.get('maxLeverage',MAX_LEVERAGE))
     except (ValueError,TypeError,OverflowError):return fail('V168_CONTRACT_LEVERAGE')
-    if not math.isfinite(exchange_lev) or exchange_lev<MIN_LEVERAGE:return fail('V168_CONTRACT_LEVERAGE')
-    lev=min(MAX_LEVERAGE,math.floor(exchange_lev))
-    # Notional and margin: retain original cap, also respect lower per-contract leverage.
-    # Keep a cash buffer for entry/exit costs and stressed funding.
-    # Reserve a 100-USDT margin allocation plus separate cost buffer. The original
-    # Risk cap can require lower leverage; never widen SL or round up size.
-    room=max(0.,cap['deposit_usdt']-margin)
-    # Prefer the full allocation, then reduce when cash is genuinely insufficient.
-    # Size at the permitted maximum, then select the smallest integer leverage that fits.
-    margin_limit=min(POSITION_MARGIN,room/(1+lev*loss_cost/e))
-    nb=min(cap['notional_usd']-nom,margin_limit*lev)
-    z,reason=contract_size(e,stop,min(MAX_RISK,cap['risk_usd']-used),nb,loss_cost/(e+stop),spec,require_contract=True,min_risk_budget=0.)
+    if reference:
+        # Identical to the original size(): fractional exchange cap and cash cost buffer.
+        if not math.isfinite(exchange_lev) or exchange_lev<=0:return fail('V168_CONTRACT_LEVERAGE')
+        lev=min(REFERENCE_MAX_LEVERAGE,exchange_lev)
+        nb=min(cap['notional_usd'],cap['deposit_usdt']/(1/lev+loss_cost/e))
+        risk_cap=REFERENCE_MAX_RISK
+    else:
+        if not math.isfinite(exchange_lev) or exchange_lev<MIN_LEVERAGE:return fail('V168_CONTRACT_LEVERAGE')
+        lev=min(MAX_LEVERAGE,math.floor(exchange_lev))
+        # Actual capital allocation retains the current integer-leverage policy.
+        room=max(0.,cap['deposit_usdt']-margin)
+        margin_limit=min(POSITION_MARGIN,room/(1+lev*loss_cost/e))
+        nb=min(cap['notional_usd']-nom,margin_limit*lev)
+        risk_cap=MAX_RISK
+    z,reason=contract_size(e,stop,min(risk_cap,cap['risk_usd']-used),nb,loss_cost/(e+stop),spec,require_contract=True,min_risk_budget=0.)
     if z is None:return fail(reason)
     planned=z['reserve_usd'];net_tp=z['qty']*(s*(tp-e)-gain_cost)
-    if planned<=0 or planned>MAX_RISK+1e-8:return fail('V172_RISK_OVER_15')
+    if planned<=0 or planned>risk_cap+1e-8:return fail('V168_RISK_OVER_5' if reference else 'V172_RISK_OVER_15')
     if not research and c.get('v171_runner') and net_tp<dna.minimum_tp(c)-1e-8:return fail('V171_NET_TP_LT_8' if dna.asset_class(c['symbol'])=='ALT' else 'V168_NET_TP_LT_7')
     if not research and c.get('v171_runner') and dna.full_risk_required(c) and planned<dna.RISK_TARGET-1e-8:return fail('V171_FULL_RISK_UNAVAILABLE')
     if not research and net_tp<MIN_TP-1e-8:return fail('V168_NET_TP_LT_7')
-    lev=min(lev,max(MIN_LEVERAGE,math.ceil(z['notional']/margin_limit-1e-12)))
-    if z['notional']/lev>POSITION_MARGIN+1e-8 or z['notional']/lev+margin+z['qty']*loss_cost>cap['deposit_usdt']+1e-8:return fail('V168_MARGIN')
+    if not reference:
+        lev=min(lev,max(MIN_LEVERAGE,math.ceil(z['notional']/margin_limit-1e-12)))
+    if (not reference and z['notional']/lev>POSITION_MARGIN+1e-8) or z['notional']/lev+margin+z['qty']*loss_cost>cap['deposit_usdt']+1e-8:return fail('V168_MARGIN')
     c.pop('alpha_execution_reason',None)
-    return dict(**({'v171_risk_target':dna.RISK_TARGET,'v171_risk_status':'FULL' if planned>=dna.RISK_TARGET-1e-8 else 'MARGIN_OR_CONTRACT_CAPPED'} if c.get('v171_runner') else {}),deposit_usdt=cap['deposit_usdt'],risk_pct=100*planned/POSITION_MARGIN,account_risk_pct=100*planned/cap['deposit_usdt'],max_leverage=MAX_LEVERAGE,min_leverage=MIN_LEVERAGE,position_usdt=z['notional'],risk_usd=z['risk_usd'],effective_leverage=lev,target_profit_usd=z['qty']*s*(tp-e),portfolio_reserved_risk_usd=planned,contracts=z['contracts'],contract_size=z['contract_size'],contract_step=z['contract_step'],portfolio_capped=True,v168_net_tp_usd=net_tp,v168_leverage=lev,v168_funding_reserve_rate=f,v168_margin_usd=z['notional']/lev,v172_margin_limit_usdt=POSITION_MARGIN,sl_pct=100*d/e,tp_pct=100*s*(tp-e)/e)
+    return dict(**({'v171_risk_target':dna.RISK_TARGET,'v171_risk_status':'FULL' if planned>=dna.RISK_TARGET-1e-8 else 'MARGIN_OR_CONTRACT_CAPPED'} if c.get('v171_runner') else {}),deposit_usdt=cap['deposit_usdt'],risk_pct=100*planned/POSITION_MARGIN,account_risk_pct=100*planned/cap['deposit_usdt'],max_leverage=MAX_LEVERAGE,min_leverage=MIN_LEVERAGE,position_usdt=z['notional'],risk_usd=z['risk_usd'],effective_leverage=z['notional']/cap['deposit_usdt'] if reference else lev,target_profit_usd=z['qty']*s*(tp-e),portfolio_reserved_risk_usd=planned,contracts=z['contracts'],contract_size=z['contract_size'],contract_step=z['contract_step'],portfolio_capped=True,v168_net_tp_usd=net_tp,v168_leverage=lev,v168_funding_reserve_rate=f,v168_margin_usd=z['notional']/lev,v172_margin_limit_usdt=POSITION_MARGIN,sl_pct=100*d/e,tp_pct=100*s*(tp-e)/e)
 
 def stop_floor(c):
     # Exchange contract metadata normally does not contain strategy stop floors.
@@ -610,7 +649,7 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True,manual_requests=()):
             for c in targets:
                 if use_dna:c=dna.tag(c)
                 # Each structural variant is sized on its actual target; no stretching SL.
-                z=size(c,{'_v168_asof':now,'_v167_slots':[]},cap,research=True)
+                z=reference_size(c,research=True)
                 option=dict(route=c['v167_route'],rr=c['rr'],tp=c['tp'],entry=c['entry'],stop=c['stop'],side=c['side'],order_type=c['order_type'],band=c.get('v168_tp_band'),barriers=c.get('v168_barrier_count',0),barrier_strength=c.get('v1684_barrier_strength',0),barrier_levels=c.get('v1684_barrier_levels',[])[:20],entry_zone=c.get('v1686_zone'),target_zone=c.get('v1686_target_zone'),target_kind=c.get('target_kind'),projection=c.get('v1688_projection'),stop_pct=100*c['risk']/c['entry'],research_only=name in RESEARCH_ROUTES,eligible=False,money_ok=False)
                 d['target_options'].append(option)
                 # Learn on economically rejected, but structurally and contract-valid, ideas.
@@ -618,6 +657,7 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True,manual_requests=()):
                 if use_dna:
                     if z is None:
                         option['reason']=c.get('alpha_execution_reason');rejections.append(option['reason']);continue
+                    option.update(reference_net_tp_usd=z['v168_net_tp_usd'],reference_planned_loss_usd=z['portfolio_reserved_risk_usd'],money_basis='LEGACY_100_RISK_5')
                     d['candidates']+=1
                     meta=dna.admission(c,z,dna_history,now,htf_ctx,local,evidence_cache=dna_cache);c['v167_expected']=meta
                     if quality is not None:
@@ -631,7 +671,7 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True,manual_requests=()):
                     option['money_ok']=z['v168_net_tp_usd']>=dna.minimum_tp(c)-1e-8 and (z['portfolio_reserved_risk_usd']>=dna.RISK_TARGET-1e-8 or not dna.full_risk_required(c))
                     option['decision_rank']=list(decision.rank(c))
                     option.update(v1711_regime=meta['v1711_regime'],v1711_local_expansion=meta['v1711_local_expansion'])
-                    if actual is not None:option.update(net_tp_usd=actual['v168_net_tp_usd'],planned_loss_usd=actual['portfolio_reserved_risk_usd'],risk_status=actual.get('v171_risk_status'))
+                    if actual is not None:option.update(net_tp_usd=actual['v168_net_tp_usd'],planned_loss_usd=actual['portfolio_reserved_risk_usd'],risk_status=actual.get('v171_risk_status'),money_basis='ACTUAL_PAPER')
                     if actual is None or not meta['eligible']:
                         portfolio_reason=c.get('alpha_execution_reason') if actual is None else None
                         standalone_reason=('V171_NET_TP_LT_8' if dna.asset_class(sym)=='ALT' else 'V168_NET_TP_LT_7') if z['v168_net_tp_usd']<dna.minimum_tp(c)-1e-8 else 'V171_FULL_RISK_UNAVAILABLE' if dna.full_risk_required(c) and z['portfolio_reserved_risk_usd']<dna.RISK_TARGET-1e-8 else None
@@ -639,7 +679,7 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True,manual_requests=()):
                         option.update(reason=reason,portfolio_reason=portfolio_reason,standalone_reason=standalone_reason,analysis_reason=meta['status']);rejections.append(reason)
                         if route_diag.get(name)!='ELIGIBLE':route_diag[name]=reason
                         continue
-                    c['sizing']=actual;c['rank_score']=decision.rank(c)[1];option.update(eligible=True,admission=meta['status'],decision_rank=list(decision.rank(c)))
+                    c['sizing']=actual;meta.update(reference_net_tp_usd=z['v168_net_tp_usd'],reference_planned_loss_usd=z['portfolio_reserved_risk_usd'],net_tp_usd=actual['v168_net_tp_usd'],planned_loss_usd=actual['portfolio_reserved_risk_usd']);c['rank_score']=decision.rank(c)[1];option.update(eligible=True,admission=meta['status'],decision_rank=list(decision.rank(c)))
                     pool.append(c);route_diag[name]='ELIGIBLE';d['expected']=meta;continue
                 forecast=potential.analogues(c,series,now)
                 option['horizons']=forecast
@@ -653,6 +693,7 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True,manual_requests=()):
                     option['reason']=c.get('alpha_execution_reason');rejections.append(option['reason']);
                     if route_diag.get(name) not in ('SHADOW','ELIGIBLE'):route_diag[name]=option['reason']
                     continue
+                option.update(reference_net_tp_usd=z['v168_net_tp_usd'],reference_planned_loss_usd=z['portfolio_reserved_risk_usd'],money_basis='LEGACY_100_RISK_5')
                 d['candidates']+=1;meta=estimate(c,learning_history,book.get('v168_probe_history',[]),transfers,unfilled,now,book.get('v168_probe_unfilled',[]))
                 meta.update(expected_usd=meta['p_fill']*z['risk_usd']*meta['expected_r'],net_tp_usd=z['v168_net_tp_usd'],planned_loss_usd=z['portfolio_reserved_risk_usd']);c['v167_expected']=meta
                 option.update(expected_usd=meta['expected_usd'],p_target=meta['p_target'],net_tp_usd=meta['net_tp_usd'],effective_n=meta['effective_n'],planned_loss_usd=z['portfolio_reserved_risk_usd'],eligible=False)
@@ -700,7 +741,11 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True,manual_requests=()):
                     if route_diag.get(name) not in ('SHADOW','ELIGIBLE'):route_diag[name]=option['reason']
                     continue
                 option['eligible']=True
-                c['sizing']=actual;meta.update(expected_usd=meta['p_fill']*actual['risk_usd']*meta['expected_r'],net_tp_usd=actual['v168_net_tp_usd'],planned_loss_usd=actual['portfolio_reserved_risk_usd']);c['rank_score']=decision.rank(c)[1];option['decision_rank']=list(decision.rank(c));pool.append(c);route_diag[name]='ELIGIBLE'
+                c['sizing']=actual
+                # Rank on the reference dollars, not on newly enlarged capital.
+                meta.update(expected_usd=meta['p_fill']*z['risk_usd']*meta['expected_r'],reference_net_tp_usd=z['v168_net_tp_usd'],reference_planned_loss_usd=z['portfolio_reserved_risk_usd'],net_tp_usd=actual['v168_net_tp_usd'],planned_loss_usd=actual['portfolio_reserved_risk_usd'])
+                option.update(net_tp_usd=actual['v168_net_tp_usd'],planned_loss_usd=actual['portfolio_reserved_risk_usd'],money_basis='ACTUAL_PAPER')
+                c['rank_score']=decision.rank(c)[1];option['decision_rank']=list(decision.rank(c));pool.append(c);route_diag[name]='ELIGIBLE'
             d['target_options']=sorted(d['target_options'],key=lambda o:(bool(o.get('research_only')),not bool(o.get('eligible') and o.get('money_ok')),not bool(o.get('money_ok')),tuple(-v for v in decision.option_rank(o)),o.get('rr') or math.inf))[:64]
         d['rejections']=list(dict.fromkeys(d['rejections']))[:12]
     # One best new reservation per scan, ranked independently for Asset-DNA.
