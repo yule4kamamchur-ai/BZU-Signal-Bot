@@ -12,7 +12,7 @@ from mexc_opportunity import rates, cost_r
 from mexc_universe_v1718 import ACTIVE_SYMBOLS
 
 VERSION = 'V173_DIRECTIONAL_EVIDENCE'
-DEFAULT_ENABLED = True
+DEFAULT_ENABLED = False
 
 def enabled():
     return os.getenv('BZU_V173_QUALITY', 'true' if DEFAULT_ENABLED else 'false').lower() in ('true', '1', 'yes')
