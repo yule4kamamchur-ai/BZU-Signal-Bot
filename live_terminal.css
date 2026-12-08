@@ -2472,3 +2472,11 @@ body.atlas-chart-scroll-lock { overflow:hidden!important; }
 
 /* Crypto-only dashboard: retired assets remain in the history modal. */
 @media(min-width:421px){.atlas-studio .ms-daily-bar{grid-template-columns:repeat(2,minmax(0,1fr));}}
+
+/* History periods: three local, clickable summaries; no layout changes above. */
+.atlas-studio .ms-history-periods {grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;}
+.atlas-studio .ms-history-periods .ms-daily-cell {margin:0;min-width:0;padding:11px 12px;}
+.atlas-studio .ms-history-periods .ms-daily-cell strong {font-size:14px;line-height:1.35;}
+.atlas-studio .ms-history-periods .ms-daily-cell small {line-height:1.45;overflow-wrap:anywhere;}
+.atlas-studio .ms-history-periods .ms-hist-link {margin-left:6px;}
+@media(max-width:740px){.atlas-studio .ms-history-periods{grid-template-columns:minmax(0,1fr);gap:7px;}}

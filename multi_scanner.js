@@ -1203,28 +1203,7 @@
       if(budget?.risk_policy==='EQUITY_CAPPED') port.textContent+=` · база ризику ${Number(budget.deposit_usdt).toFixed(2)} USDT (поточний капітал, без збільшення початкового ліміту)`;
       port.classList.toggle('ms-dn',['LEGACY_EXCEEDS_BUDGET','OVER_CAP','ERROR'].includes(budget?.status));
     }
-    const oilD = oilSlot.daily_all || oilSlot.daily || { trades: 0, net_r: 0, net_usd: 0 };
-    const cmD = cmSlot.daily_all || cmSlot.daily || { trades: 0, net_r: 0, net_usd: 0 };
-    const oilT = Number(oilD.trades || 0), oilR = Number(oilD.net_r || 0), oilU = Number(oilD.net_usd || 0);
-    const cmT = Number(cmD.trades || 0), cmR = Number(cmD.net_r || 0), cmU = Number(cmD.net_usd || 0);
-
-    const metalD=metalSlot.daily_all || metalSlot.daily || {};
-    const metalT=Number(metalD.trades||0),metalR=Number(metalD.net_r||0),metalU=Number(metalD.net_usd||0);
-    const dMetal=$('ms-day-metal'); if(dMetal){dMetal.textContent=`${metalT} уг. · ${fmtSigned(metalR)} R (${fmtSigned(metalU)} USDT)`;dMetal.className=metalU>0?'ms-up':metalU<0?'ms-dn':'';}
-    const dOil = $('ms-day-oil'), dCm = $('ms-day-cm'), dTot = $('ms-day-total');
-    if (dOil) {
-      dOil.textContent = `${oilT} уг. · ${fmtSigned(oilR)} R (${fmtSigned(oilU)} USDT)`;
-      dOil.className = oilU > 0 ? 'ms-up' : oilU < 0 ? 'ms-dn' : '';
-    }
-    if (dCm) {
-      dCm.textContent = `${cmT} уг. · ${fmtSigned(cmR)} R (${fmtSigned(cmU)} USDT)`;
-      dCm.className = cmU > 0 ? 'ms-up' : cmU < 0 ? 'ms-dn' : '';
-    }
-    if (dTot) {
-      const totT = oilT + cmT + metalT, totR = oilR + cmR + metalR, totU = oilU + cmU + metalU;
-      dTot.textContent = `${totT} уг. · ${fmtSigned(totR)} R (${fmtSigned(totU)} USDT)`;
-      dTot.className = totU > 0 ? 'ms-up' : totU < 0 ? 'ms-dn' : '';
-    }
+    renderHistorySummary();
     if (historyModalOpen) renderHistoryModal();
   }
 
@@ -1563,6 +1542,7 @@
         const merged = [...oilH, ...cmH,...metalH].sort((a, b) => Number(b.closed_ts || 0) - Number(a.closed_ts || 0));
         if (merged.length) {
           fallbackMemoryHistory = merged;
+          renderHistorySummary();
           if (historyModalOpen) renderHistoryModal();
           return;
         }
@@ -1570,7 +1550,7 @@
     }
   }
 
-  function getClosedHistoryRows() {
+  function getClosedHistoryRows(loadFallback = true) {
     // Empty primary history is authoritative; never fall back to legacy.
     if (latestData?.main_profile === 'V168_PROFIT_5_7') return latestData.closed_history || [];
     if (latestData && Array.isArray(latestData.closed_history) && latestData.closed_history.length) {
@@ -1581,24 +1561,98 @@
     const metalH=(latestData?.metal_slot?.history||[]).map(h=>({...h,slot:"METAL"}));
     const combined = [...oilH, ...cmH,...metalH].sort((a, b) => Number(b.closed_ts || 0) - Number(a.closed_ts || 0));
     if (combined.length) return combined;
-    if (!memoryFallbackLoaded) loadMemoryHistoryFallback();
+    if (loadFallback && !memoryFallbackLoaded) loadMemoryHistoryFallback();
     return fallbackMemoryHistory;
   }
 
-  function _todayPrefixKyiv() {
-    const dayStr = latestData?.oil_slot?.daily_all?.day || latestData?.cm_slot?.daily_all?.day || '';
-    if (/^\d{4}-\d{2}-\d{2}$/.test(dayStr)) {
-      const [, m, d] = dayStr.split('-');
-      return `${d}.${m}`;
+  // Calendar-day ordinals, not rolling 24h/48h intervals: Kyiv DST and year boundaries are safe.
+  const historyDayFormatter = new Intl.DateTimeFormat('en-CA', {
+    timeZone:'Europe/Kyiv', year:'numeric', month:'2-digit', day:'2-digit'
+  });
+  const historyDayMs = 86400000;
+  const historyPeriods = {TODAY:'Сьогодні', TWO_DAYS:'За 2 дні', WEEK:'Поточний тиждень', ALL:'Уся історія'};
+  function historyDay(ts) {
+    const value=Number(ts);
+    if (!Number.isFinite(value) || value<=0 || value>=8640000000000000) return null;
+    const parts=historyDayFormatter.formatToParts(new Date(value));
+    const get=k=>Number(parts.find(p=>p.type===k)?.value);
+    return Date.UTC(get('year'),get('month')-1,get('day'))/historyDayMs;
+  }
+  function historyBounds(period, now=Date.now()) {
+    const end=historyDay(now);
+    if (period==='ALL') return {start:-Infinity,end:Infinity};
+    if (end===null) return {start:Infinity,end:-Infinity};
+    const weekday=new Date(end*historyDayMs).getUTCDay();
+    const start=period==='WEEK'?end-(weekday+6)%7:period==='TWO_DAYS'?end-1:end;
+    return {start,end};
+  }
+  function historyRowDay(row) {
+    const day=historyDay(row.closed_ts);
+    if (day!==null) return day;
+    // Legacy rows without a timestamp are only dated when the year is explicit.
+    const match=/^(\d{2})\.(\d{2})\.(\d{4})(?:\s|$)/.exec(String(row.closed_kyiv||''));
+    if (!match) return null;
+    const [,d,m,y]=match.map(Number), stamp=Date.UTC(y,m-1,d), check=new Date(stamp);
+    return check.getUTCFullYear()===y&&check.getUTCMonth()===m-1&&check.getUTCDate()===d?stamp/historyDayMs:null;
+  }
+  function filterHistoryPeriod(rows, period, now=Date.now()) {
+    if (period==='ALL') return rows;
+    const {start,end}=historyBounds(period,now);
+    return rows.filter(r=>{const day=historyRowDay(r);return day!==null&&day>=start&&day<=end;});
+  }
+  function historyDateLabel(day) {
+    const date=new Date(day*historyDayMs);
+    return `${String(date.getUTCDate()).padStart(2,'0')}.${String(date.getUTCMonth()+1).padStart(2,'0')}.${date.getUTCFullYear()}`;
+  }
+  function historyRangeLabel(period,now=Date.now()) {
+    if (period==='ALL') return 'Усі доступні записи';
+    const {start,end}=historyBounds(period,now);
+    if (!Number.isFinite(start)||!Number.isFinite(end)) return '—';
+    return start===end?historyDateLabel(end):`${historyDateLabel(start)} – ${historyDateLabel(end)}`;
+  }
+  function historyTotals(rows) {
+    const out={trades:0,wins:0,losses:0,net_r:0,net_usd:0};
+    for(const r of rows){
+      const usd=Number(r.net_usd)||0, netR=Number(r.net_r)||0;
+      out.trades++; if(usd>0)out.wins++;else if(usd<0)out.losses++;
+      out.net_usd+=usd;out.net_r+=netR;
     }
-    return '';
+    return out;
+  }
+  function renderHistorySummary(now=Date.now()) {
+    if(!latestData)return;
+    // No memory download on the regular render path. Main history is authoritative.
+    const rows=getClosedHistoryRows(false);
+    const main=latestData.main_profile==='V168_PROFIT_5_7';
+    const incomplete=main&&(Number(latestData.main_summary?.trades)>rows.length||rows.length>=120);
+    for(const [period,id] of [['TODAY','ms-day-total'],['TWO_DAYS','ms-day-two'],['WEEK','ms-day-week']]){
+      const el=$(id), sub=$(id+'-sub'); if(!el&&!sub)continue;
+      let a=historyTotals(filterHistoryPeriod(rows,period,now));
+      // Preserve the historical daily aggregate for old legacy snapshots only.
+      if(!main&&period==='TODAY'){
+        const daily=['oil_slot','cm_slot','metal_slot'].map(k=>latestData[k]?.daily_all||latestData[k]?.daily).filter(Boolean);
+        const today=historyBounds('TODAY',now).end;
+        if(daily.length&&daily.every(d=>!d.day||d.day===new Date(today*historyDayMs).toISOString().slice(0,10))){
+          a={trades:0,wins:0,losses:0,net_r:0,net_usd:0};
+          for(const d of daily)for(const k of Object.keys(a))a[k]+=Number(d[k])||0;
+        }
+      }
+      if(el){el.textContent=`${a.trades} уг. · ${fmtSigned(a.net_usd)} USDT`;el.className=a.net_usd>0?'ms-up':a.net_usd<0?'ms-dn':'';}
+      if(sub)sub.textContent=`${historyRangeLabel(period,now)} · ${a.wins} + / ${a.losses} − · ${fmtSigned(a.net_r)} R${incomplete?' · доступні записи':''}`;
+    }
   }
 
-  function renderHistoryModal() {
+  function renderHistoryModal(now=Date.now()) {
     const tbody = $('ms-history-rows');
     const kpis = $('ms-history-kpis');
     if (!tbody || !kpis) return;
     let rows = getClosedHistoryRows();
+    const sub=$('ms-history-subtitle');
+    if(sub){
+      const main=latestData?.main_profile==='V168_PROFIT_5_7';
+      const incomplete=main&&(Number(latestData.main_summary?.trades)>rows.length||rows.length>=120);
+      sub.textContent=`${historyPeriods[historyPeriodFilter]||historyPeriods.TODAY} · ${historyRangeLabel(historyPeriodFilter,now)} · Київ${main?' · поточна PAPER-сесія':''}${incomplete?' · показано доступні записи':''}`;
+    }
     const assets=$('ms-asset-stats');
     if(assets){const stats=latestData?.main_summary?.asset_stats||{};
       assets.innerHTML=Object.entries(stats).map(([sym,a])=>`<div class="ms-hkpi"><small>${escapeHtml(sym.replace('_USDT',''))}${a.active?'':' · Архів'}</small><strong class="${a.net_usd>0?'ms-up':a.net_usd<0?'ms-dn':''}">${fmtSigned(Number(a.net_usd)||0)} USDT</strong><small>${a.trades} уг. · WR ${a.wr_pct==null?'—':Number(a.wr_pct).toFixed(1)+'%'} · PF ${a.pf==null?'—':Number(a.pf).toFixed(2)}</small></div>`).join('');
@@ -1607,10 +1661,7 @@
     if (historySlotFilter !== 'ALL') {
       rows = rows.filter((r) => (r.symbol==='UKOIL_USDT'?'OIL':r.symbol==='XPT_USDT'?'METAL':'CRYPTO') === historySlotFilter);
     }
-    const todayPref = _todayPrefixKyiv();
-    if (historyPeriodFilter === 'TODAY' && todayPref) {
-      rows = rows.filter((r) => String(r.closed_kyiv || '').startsWith(todayPref));
-    }
+    rows = filterHistoryPeriod(rows,historyPeriodFilter,now);
 
     const origin=r=>(r.close_origin==='MANUAL'||r.reason==='MANUAL_CLOSE')?'MANUAL':'BOT';
     const originStats=$('ms-origin-stats');
@@ -1672,17 +1723,21 @@
     }).join('');
   }
 
-  function openHistoryModal(slotFilter = 'ALL') {
+  function openHistoryModal(slotFilter = 'ALL', periodFilter = 'TODAY') {
     const modal = $('ms-history-modal');
     if (!modal) return;
     historySlotFilter = slotFilter || 'ALL';
+    historyPeriodFilter = Object.hasOwn(historyPeriods,periodFilter)?periodFilter:'TODAY';
+    historyOriginFilter = 'ALL';
     historyModalOpen = true;
     modal.hidden = false;
     modal.setAttribute('aria-hidden', 'false');
     document.querySelectorAll('[data-hslot]').forEach((b) => {
       b.setAttribute('aria-pressed', b.getAttribute('data-hslot') === historySlotFilter ? 'true' : 'false');
     });
-    if (!getClosedHistoryRows().length) { memoryFallbackLoaded = false; loadMemoryHistoryFallback(); }
+    document.querySelectorAll('[data-hperiod]').forEach(b=>b.setAttribute('aria-pressed',String(b.getAttribute('data-hperiod')===historyPeriodFilter)));
+    document.querySelectorAll('[data-horigin]').forEach(b=>b.setAttribute('aria-pressed',String(b.getAttribute('data-horigin')===historyOriginFilter)));
+    if (latestData?.main_profile !== 'V168_PROFIT_5_7' && !getClosedHistoryRows(false).length && !memoryFallbackLoaded) loadMemoryHistoryFallback();
     renderHistoryModal();
   }
 
@@ -1698,7 +1753,7 @@
     const modal = $('ms-history-modal');
     if (!modal) return;
     document.querySelectorAll('.ms-daily-clickable').forEach((el) => {
-      const open = () => openHistoryModal(el.getAttribute('data-slot-filter') || 'ALL');
+      const open = () => openHistoryModal(el.getAttribute('data-slot-filter') || 'ALL', el.getAttribute('data-history-period') || 'TODAY');
       el.addEventListener('click', open);
       el.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } });
     });
