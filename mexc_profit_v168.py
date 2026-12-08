@@ -20,6 +20,7 @@ import mexc_early_v1687 as early
 import mexc_decision_v1688 as decision
 import mexc_asset_dna_v171 as dna
 import mexc_quality_v173 as quality_model
+import mexc_geometry_trend_v174 as geometry_trend
 import mexc_position_v1715 as position
 import mexc_manual_v17165 as manual
 import mexc_paper_session_reset as paper_session
@@ -580,11 +581,14 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True,manual_requests=()):
     history=rows(book,'_history');learning_history=[h for h in history if not manual.is_manual(h)];unfilled=rows(book,'_unfilled');pool=[];watch_pool=[];cap=budget(book)
     dna_history=learning_history+book.get('v168_probe_history',[])
     dna_cache=dna.EvidenceCache(dna_history,now)
-    quality=quality_model.QualityModel(dna_history,now) if dna.enabled() and quality_model.enabled() and allow_new else None
+    geometry_enabled=dna.enabled() and geometry_trend.enabled() and allow_new
+    geometry_pairs=[]
+    quality=quality_model.QualityModel(dna_history,now) if not geometry_enabled and dna.enabled() and quality_model.enabled() and allow_new else None
     for sym,(base,raw,m1,m5,m15,h1,h4) in data.items():
         series=(m1,m5,m15,h1,h4)
         market_context=quality_model.market_context(m1,m5,now) if quality is not None else None
         event_index=None
+        geometry_context=None;geometry_context_ready=False
         d=diag[sym]=dict(disposition='WATCH',candidates=0,rejections=[],target_options=[],entry_routes={},detected=0)
         if base.get('retired_symbol') or sym in universe.RETIRED_SYMBOLS:
             d['entry_routes']=dict.fromkeys(ALL_ROUTES,'DRAIN_ONLY');continue
@@ -680,6 +684,12 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True,manual_requests=()):
                         if route_diag.get(name)!='ELIGIBLE':route_diag[name]=reason
                         continue
                     c['sizing']=actual;meta.update(reference_net_tp_usd=z['v168_net_tp_usd'],reference_planned_loss_usd=z['portfolio_reserved_risk_usd'],net_tp_usd=actual['v168_net_tp_usd'],planned_loss_usd=actual['portfolio_reserved_risk_usd']);c['rank_score']=decision.rank(c)[1];option.update(eligible=True,admission=meta['status'],decision_rank=list(decision.rank(c)))
+                    if geometry_enabled and dna.asset_class(sym)=='ALT':
+                        if not geometry_context_ready:
+                            geometry_context=geometry_trend.context(m5,m15,now);geometry_context_ready=True
+                        g=geometry_trend.score(c,geometry_context)
+                        if g is not None:meta['v174_geometry_trend']=g
+                        geometry_pairs.append((c,option))
                     pool.append(c);route_diag[name]='ELIGIBLE';d['expected']=meta;continue
                 forecast=potential.analogues(c,series,now)
                 option['horizons']=forecast
@@ -748,6 +758,18 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True,manual_requests=()):
                 c['rank_score']=decision.rank(c)[1];option['decision_rank']=list(decision.rank(c));pool.append(c);route_diag[name]='ELIGIBLE'
             d['target_options']=sorted(d['target_options'],key=lambda o:(bool(o.get('research_only')),not bool(o.get('eligible') and o.get('money_ok')),not bool(o.get('money_ok')),tuple(-v for v in decision.option_rank(o)),o.get('rr') or math.inf))[:64]
         d['rejections']=list(dict.fromkeys(d['rejections']))[:12]
+    geometry_applied=geometry_trend.apply_pool(pool) if geometry_enabled else False
+    if geometry_applied:
+        # Keep the original bounded diagnostic list, then restore any eligible
+        # variant pruned by the old rank before sorting on the new scale.
+        option_ids={sym:{id(o) for o in d['target_options']} for sym,d in diag.items()}
+        for c,option in geometry_pairs:
+            r=decision.rank(c);c['rank_score']=r[1];option['decision_rank']=list(r)
+            if id(option) not in option_ids[c['symbol']]:
+                diag[c['symbol']]['target_options'].append(option)
+                option_ids[c['symbol']].add(id(option))
+        for d in diag.values():
+            d['target_options']=sorted(d['target_options'],key=lambda o:(bool(o.get('research_only')),not bool(o.get('eligible') and o.get('money_ok')),not bool(o.get('money_ok')),tuple(-v for v in decision.option_rank(o)),o.get('rr') or math.inf))[:64]
     # One best new reservation per scan, ranked independently for Asset-DNA.
     # A protected trade or pending LIMIT still occupies one of five slots.
     selected=admit_ranked(sc,book,pool,diag,now,allow_new=allow_new and not bool(manual_selected),independent_quality=quality is not None)
@@ -770,6 +792,7 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True,manual_requests=()):
     active=positions(book);bal,eq=account_equity(book);book['peak']=max(book.get('peak',INITIAL_BALANCE),eq);book['mdd']=max(book.get('mdd',0),book['peak']-eq);used,nom,margin=reservations(book,now);cap=budget(book);cut=now-7*DAY;covered=book.get('archived_last_closed_ts',0)<cut
     for a in active:diag.setdefault(a['symbol'],{}).update(disposition='PENDING_LIMIT' if a['phase']=='PENDING_LIMIT' else 'IN_TRADE',route=a.get('v167_route'),expected=a.get('v167_expected'))
     summary=dict(mode='PAPER_SEPARATE_ACCOUNT',started_ts=book['started_ts'],asof_ts=now,cycles=book['cycles'],initial_deposit=INITIAL_BALANCE,balance_usdt=bal,equity_usdt=eq,realised_usdt=net,policy_realised_usdt=net-book[CAPITAL_KEY]['pre_upgrade_realised_usdt'],capital_migration=dict(book[CAPITAL_KEY]),trades=n,wins=wins,wr_pct=100*wins/n if n else None,pf=gp/gl if gl else None,scan_mdd_usdt=book['mdd'],reserved_usdt=used,risk_budget_usdt=cap['risk_usd'],risk_policy='V172_MULTI_POSITION',max_positions=MAX_POSITIONS,position_margin_usdt=POSITION_MARGIN,max_trade_risk_usdt=MAX_RISK,free_slots=max(0,MAX_POSITIONS-len(active)),free_margin_usdt=max(0.,cap['deposit_usdt']-margin),reserved_notional_usdt=nom,margin_used_usdt=margin,notional_cap_usdt=cap['notional_usd'],over_cap=len(active)>MAX_POSITIONS or used>cap['risk_usd']+1e-6 or nom>cap['notional_usd']+1e-6 or margin>cap['deposit_usdt']+1e-6,open_count=len(active),open_positions=[{**{k:a.get(k) for k in ('symbol','side','entry','stop','tp','phase','pnl_usd','v167_route','v167_expected','v168_tp_band','v168_barrier_count','v171_runner','v171_asset_class','v171_entry','v171_locked','v1713_runner_state','v1713_release_status','v1713_policy','v1715_decision','v1715_policy')},'planned_loss_usd':exposure(a,now)[0],'net_tp_usd':a['sizing']['v168_net_tp_usd']} for a in active],recent_closed=sorted(hist,key=lambda h:h['closed_ts'],reverse=True)[:3],weekly_closed_usdt=sum(h['net_usd'] for h in hist if h['closed_ts']>=cut) if covered else None,weekly_full=covered and book['started_ts']<=cut,v168=diag,shadow_open=len(book.get('v168_probes',{})),shadow_closed=len(book.get('v168_probe_history',[])),allow_new=allow_new,admissions=book.get('admissions',0),extra_spread_bps=4)
+    if geometry_enabled:summary['geometry_trend_ranking']={'version':geometry_trend.VERSION,'applied':geometry_applied,'scored':sum('v174_geometry_trend' in c['v167_expected'] for c,_ in geometry_pairs),'candidates':len(pool),'validated':False}
     if quality is not None:summary['entry_quality']={'version':quality_model.VERSION,'episodes':len(quality.rows),'scored':len(quality.cache),'independent':True,'validated':False}
     summary['dna_evidence_cache']={'hits':dna_cache.hits,'misses':dna_cache.misses}
     if position.enabled():summary['position_exit_comparison']=position.compare_summary(book)
