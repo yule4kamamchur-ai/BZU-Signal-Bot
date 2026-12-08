@@ -21,6 +21,7 @@ import mexc_decision_v1688 as decision
 import mexc_asset_dna_v171 as dna
 import mexc_quality_v173 as quality_model
 import mexc_geometry_trend_v174 as geometry_trend
+import mexc_btc_impulse_v175 as btc_impulse
 import mexc_position_v1715 as position
 import mexc_manual_v17165 as manual
 import mexc_paper_session_reset as paper_session
@@ -425,7 +426,7 @@ def probe_advance(sc,book,data,now):
             continue
         fund,status=funding_accrual(a,item,res['closed_ts']);e=a['entry'];d=a['risk'];x=res['exit']
         net=a['side']*(x-e)/d-cost_r(a,x,partial=False)-fund
-        out.append({**{f:a.get(f) for f in ('symbol','side','family','regime','model_schema','v167_route','signal_event_key','signal_id','opened_ts','placed_ts','alpha_exit_policy','entry','initial_stop','risk','tp','v168_tp_band','v168_barrier_count','v168_barrier_class','v1684_policy','v1684_predicted_tp','v1684_raw_tp','v1684_reject_reason','setup_timeframe','v1685_features','v1686_zone','v1686_target_zone','v171_runner','v171_asset_class','v171_entry','v1713_policy','v1713_migrated','spread_cost_rate')},**({'v172_quality':a['v172_quality']} if 'v172_quality' in a else {}),'source':'SHADOW','route':a['order_type'],'exit':x,'reason':res['reason'],'net_r':net,'quality':'AMBIGUOUS_OHLC' if a.get('ambiguous_ohlc') else res['quality'],'cost_status':status,'closed_ts':res['closed_ts']})
+        out.append({**{f:a.get(f) for f in ('symbol','side','family','regime','model_schema','v167_route','signal_event_key','signal_id','opened_ts','placed_ts','alpha_exit_policy','entry','initial_stop','risk','tp','v168_tp_band','v168_barrier_count','v168_barrier_class','v1684_policy','v1684_predicted_tp','v1684_raw_tp','v1684_reject_reason','setup_timeframe','v1685_features','v1686_zone','v1686_target_zone','v171_runner','v171_asset_class','v171_entry','v1713_policy','v1713_migrated','spread_cost_rate')},**({'v172_quality':a['v172_quality']} if 'v172_quality' in a else {}),**({btc_impulse.KEY:a[btc_impulse.KEY]} if btc_impulse.KEY in a else {}),'source':'SHADOW','route':a['order_type'],'exit':x,'reason':res['reason'],'net_r':net,'quality':'AMBIGUOUS_OHLC' if a.get('ambiguous_ohlc') else res['quality'],'cost_status':status,'closed_ts':res['closed_ts']})
     from mexc_storage_v1716 import stage
     stage(book,'v168_probe_history',out[:-1800]);del out[:-1800]
 
@@ -443,6 +444,8 @@ def probe_start(book,c,now):
     a={f:c[f] for f in fields if f in c};limit=c['order_type']=='LIMIT'
     q=(c.get('v167_expected') or {}).get('v172_quality')
     if q is not None:a['v172_quality']={'version':q['version'],'features':q['features'],'score':q['score']}
+    bq=(c.get('v167_expected') or {}).get(btc_impulse.KEY)
+    if bq is not None:a[btc_impulse.KEY]=dict(bq)
     a.update(v168_funding_reserve_rate=funding_rate_reserve(c),phase='PENDING_LIMIT' if limit else 'OPEN',opened_ts=None if limit else now,placed_ts=now,initial_stop=c['stop'],processed_until_ts=now,stop_effective_ts=now,trail_start_ts=now,expires_ts=now+int(c.get('limit_ttl_min') or 8)*60000,quality='OBSERVED_M1',peak_r=0.,be_armed=False,tp1_enabled=False,idea_review_enabled=False,time_stop_enabled=False)
     pending[k]=a
 
@@ -542,6 +545,8 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True,manual_requests=()):
         sym=row['symbol'];raw=deepcopy(inputs.get(sym) or {});base={**deepcopy(row),**{k:v for k,v in raw.items() if k!='_alpha_candidates' and not k.startswith('_v164_')}}
         for k in ('candles_1m','candles_5m','candles_15m','_trend_h1','_trend_h4','contract_spec','quote_valid','analysis_fresh','trend_tick_valid','quote_ts','bid','ask','price'):
             if k in row:base[k]=deepcopy(row[k])
+        # BTC context must come from this scan, not an alternate candidate.
+        base['relative_strength']=deepcopy(row.get('relative_strength'))
         fund=raw.get('_v164_funding_fields')
         if fund is not None:
             for k in ('funding_events','funding_data_status','funding_history_incomplete'):base.pop(k,None)
@@ -583,12 +588,14 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True,manual_requests=()):
     dna_cache=dna.EvidenceCache(dna_history,now)
     geometry_enabled=dna.enabled() and geometry_trend.enabled() and allow_new
     geometry_pairs=[]
+    btc_enabled=geometry_enabled and btc_impulse.enabled()
+    btc_summary=None
     quality=quality_model.QualityModel(dna_history,now) if not geometry_enabled and dna.enabled() and quality_model.enabled() and allow_new else None
     for sym,(base,raw,m1,m5,m15,h1,h4) in data.items():
         series=(m1,m5,m15,h1,h4)
         market_context=quality_model.market_context(m1,m5,now) if quality is not None else None
         event_index=None
-        geometry_context=None;geometry_context_ready=False
+        geometry_context=None;geometry_context_ready=False;btc_context=None
         d=diag[sym]=dict(disposition='WATCH',candidates=0,rejections=[],target_options=[],entry_routes={},detected=0)
         if base.get('retired_symbol') or sym in universe.RETIRED_SYMBOLS:
             d['entry_routes']=dict.fromkeys(ALL_ROUTES,'DRAIN_ONLY');continue
@@ -687,8 +694,13 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True,manual_requests=()):
                     if geometry_enabled and dna.asset_class(sym)=='ALT':
                         if not geometry_context_ready:
                             geometry_context=geometry_trend.context(m5,m15,now);geometry_context_ready=True
+                            if btc_enabled:btc_context=btc_impulse.context(base,m15,now,state.get('btc_macro'))
                         g=geometry_trend.score(c,geometry_context)
-                        if g is not None:meta['v174_geometry_trend']=g
+                        if g is not None:
+                            meta['v174_geometry_trend']=g
+                            if btc_enabled:
+                                q=btc_impulse.score(g['score'],c['side'],btc_context)
+                                if q is not None:meta[btc_impulse.KEY]=q
                         geometry_pairs.append((c,option))
                     pool.append(c);route_diag[name]='ELIGIBLE';d['expected']=meta;continue
                 forecast=potential.analogues(c,series,now)
@@ -758,7 +770,11 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True,manual_requests=()):
                 c['rank_score']=decision.rank(c)[1];option['decision_rank']=list(decision.rank(c));pool.append(c);route_diag[name]='ELIGIBLE'
             d['target_options']=sorted(d['target_options'],key=lambda o:(bool(o.get('research_only')),not bool(o.get('eligible') and o.get('money_ok')),not bool(o.get('money_ok')),tuple(-v for v in decision.option_rank(o)),o.get('rr') or math.inf))[:64]
         d['rejections']=list(dict.fromkeys(d['rejections']))[:12]
-    geometry_applied=geometry_trend.apply_pool(pool) if geometry_enabled else False
+    if btc_enabled:
+        pool,btc_summary=btc_impulse.screen(pool,geometry_pairs,diag)
+        geometry_applied=btc_summary['applied']
+    else:
+        geometry_applied=geometry_trend.apply_pool(pool) if geometry_enabled else False
     if geometry_applied:
         # Keep the original bounded diagnostic list, then restore any eligible
         # variant pruned by the old rank before sorting on the new scale.
@@ -792,7 +808,8 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True,manual_requests=()):
     active=positions(book);bal,eq=account_equity(book);book['peak']=max(book.get('peak',INITIAL_BALANCE),eq);book['mdd']=max(book.get('mdd',0),book['peak']-eq);used,nom,margin=reservations(book,now);cap=budget(book);cut=now-7*DAY;covered=book.get('archived_last_closed_ts',0)<cut
     for a in active:diag.setdefault(a['symbol'],{}).update(disposition='PENDING_LIMIT' if a['phase']=='PENDING_LIMIT' else 'IN_TRADE',route=a.get('v167_route'),expected=a.get('v167_expected'))
     summary=dict(mode='PAPER_SEPARATE_ACCOUNT',started_ts=book['started_ts'],asof_ts=now,cycles=book['cycles'],initial_deposit=INITIAL_BALANCE,balance_usdt=bal,equity_usdt=eq,realised_usdt=net,policy_realised_usdt=net-book[CAPITAL_KEY]['pre_upgrade_realised_usdt'],capital_migration=dict(book[CAPITAL_KEY]),trades=n,wins=wins,wr_pct=100*wins/n if n else None,pf=gp/gl if gl else None,scan_mdd_usdt=book['mdd'],reserved_usdt=used,risk_budget_usdt=cap['risk_usd'],risk_policy='V172_MULTI_POSITION',max_positions=MAX_POSITIONS,position_margin_usdt=POSITION_MARGIN,max_trade_risk_usdt=MAX_RISK,free_slots=max(0,MAX_POSITIONS-len(active)),free_margin_usdt=max(0.,cap['deposit_usdt']-margin),reserved_notional_usdt=nom,margin_used_usdt=margin,notional_cap_usdt=cap['notional_usd'],over_cap=len(active)>MAX_POSITIONS or used>cap['risk_usd']+1e-6 or nom>cap['notional_usd']+1e-6 or margin>cap['deposit_usdt']+1e-6,open_count=len(active),open_positions=[{**{k:a.get(k) for k in ('symbol','side','entry','stop','tp','phase','pnl_usd','v167_route','v167_expected','v168_tp_band','v168_barrier_count','v171_runner','v171_asset_class','v171_entry','v171_locked','v1713_runner_state','v1713_release_status','v1713_policy','v1715_decision','v1715_policy')},'planned_loss_usd':exposure(a,now)[0],'net_tp_usd':a['sizing']['v168_net_tp_usd']} for a in active],recent_closed=sorted(hist,key=lambda h:h['closed_ts'],reverse=True)[:3],weekly_closed_usdt=sum(h['net_usd'] for h in hist if h['closed_ts']>=cut) if covered else None,weekly_full=covered and book['started_ts']<=cut,v168=diag,shadow_open=len(book.get('v168_probes',{})),shadow_closed=len(book.get('v168_probe_history',[])),allow_new=allow_new,admissions=book.get('admissions',0),extra_spread_bps=4)
-    if geometry_enabled:summary['geometry_trend_ranking']={'version':geometry_trend.VERSION,'applied':geometry_applied,'scored':sum('v174_geometry_trend' in c['v167_expected'] for c,_ in geometry_pairs),'candidates':len(pool),'validated':False}
+    if geometry_enabled:summary['geometry_trend_ranking']={'version':geometry_trend.VERSION,'applied':geometry_applied,'scored':sum('v174_geometry_trend' in c['v167_expected'] for c,_ in geometry_pairs),'candidates':len(geometry_pairs) if btc_enabled else len(pool),'validated':False}
+    if btc_summary is not None:summary['btc_impulse_ranking']=btc_summary
     if quality is not None:summary['entry_quality']={'version':quality_model.VERSION,'episodes':len(quality.rows),'scored':len(quality.cache),'independent':True,'validated':False}
     summary['dna_evidence_cache']={'hits':dna_cache.hits,'misses':dna_cache.misses}
     if position.enabled():summary['position_exit_comparison']=position.compare_summary(book)

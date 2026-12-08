@@ -88,7 +88,7 @@ class GeometryTrend(unittest.TestCase):
         for mode,missing,winner in [('false',False,'rank-a'),('true',False,'rank-b'),('true',True,'rank-a')]:
             with self.subTest(mode=mode,missing=missing),ExitStack() as stack:
                 stack.enter_context(patch.dict(os.environ,{'BZU_V171_ASSET_DNA':'true','BZU_V174_GEOMETRY_TREND':mode,
-                    'BZU_V173_QUALITY':'false','BZU_V1713_RETENTION':'false','BZU_V1715_POSITION_INTELLIGENCE':'false'}))
+                    'BZU_V175_BTC_IMPULSE':'false','BZU_V173_QUALITY':'false','BZU_V1713_RETENTION':'false','BZU_V1715_POSITION_INTELLIGENCE':'false'}))
                 fixture_row=copy.deepcopy(b)
                 if missing:fixture_row['candles_15m']=fixture_row['candles_15m'][-15:]
                 for obj,attr,val in [(p.st,'select',raw),(p.entries,'select',([],{})),

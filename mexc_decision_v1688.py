@@ -97,6 +97,8 @@ def structural_pilot(c,z,meta,conditioned_result):
 def rank(c):
     meta=c.get('v167_expected') or {};pilot=meta.get('structural_pilot')
     if c.get('v171_runner'):
+        b=meta.get('v175_btc_impulse') or {}
+        if b.get('version')=='V175_BTC_IMPULSE_RELATIVE' and b.get('applied'):return (2,float(b['score']),-c['rr'])
         g=meta.get('v174_geometry_trend') or {}
         if g.get('version')=='V174_GEOMETRY_TREND' and g.get('applied'):return (2,float(g['score']),-c['rr'])
         q=meta.get('v172_quality') or {}
