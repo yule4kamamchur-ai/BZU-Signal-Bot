@@ -1,0 +1,341 @@
+name: ATLAS - Repository cleanup only
+on:
+  workflow_dispatch:
+    inputs:
+      cleanup_mode:
+        description: 'preview = inspect only; clean = backup and remove reviewed obsolete files'
+        type: choice
+        required: true
+        default: preview
+        options:
+          - preview
+          - clean
+permissions:
+  contents: write
+jobs:
+  cleanup-repository:
+    # The same lock as scan: never modify the repository during a bot write.
+    concurrency:
+      group: bzu-mexc-hybrid-memory
+      cancel-in-progress: false
+    if: ${{ github.event_name == 'workflow_dispatch' && github.ref_name == github.event.repository.default_branch }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 1
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - name: Plan safe Atlas cleanup
+        env:
+          CLEANUP_MODE: ${{ inputs.cleanup_mode }}
+        run: |
+          set -euo pipefail
+          python - <<'PYCODE'
+          import ast
+          import json
+          import os
+          import re
+          import subprocess
+          from collections import Counter
+          from pathlib import Path, PurePosixPath
+
+          # Exact tracked paths and Git blob hashes from the audited Atlas snapshot.
+          # New, changed, unrecognized and referenced files are NOT removed.
+          ALLOWLIST = r"""
+          a6b7af612233951d4be7aa52ef2f639ee6896e03 README_ADAPTIVE_ALPHA_V163.md
+          c93fda6b7f44791f8c021af9c6035c100fc38095 README_ADAPTIVE_PORTFOLIO_V158_UA.md
+          809444bb6e20518b656b2b05fe5e27e05c5aee0c README_ADAPTIVE_PORTFOLIO_V159_UA.md
+          d894aedfbf9ec22ad92fce77feebc0523158069a README_ALPHA_EXECUTION_V161_UA.md
+          0e7c68ad08cc37823385b092cdbd5b5f9a951960 README_API_FIX_V1511_UA.md
+          17fb78be664eb94e76ec3e439bb16d89a16faa8b README_COST_AWARE_V165.md
+          310433d8bb1cc64dd99941628919bb613fd2d9be README_EVIDENCE_V155_UA.md
+          22e78fad55b7937ef503ddf8c8484fac0023b1d4 README_HYBRID_V15_UA.md
+          10f83c06069b6272acb4097f7822e254f8fcb0a1 README_LIQUIDITY_UPDATE_UA.md
+          a80d6dc741f802e8db2bc20b2ee28dde6f6474cc README_LOCAL_EXIT_PROTECTION_UA.md
+          57f976926712f77f8615decc0a7bdb9fe19534b7 README_MARKET_MICROSTRUCTURE_V164.md
+          bceadf7d97c8a50f53538d6a2437a053c8a619ee README_OPPORTUNITY_TAIL_V1622_UA.md
+          ea0185c07c47961febb668a54ef3d49121995764 README_OPPORTUNITY_V154_UA.md
+          323b4052daf4b81de4b49b1c79e0af4b34264429 README_PAPER_FINANCIAL_RESET_UA.md
+          e7490dcc32651331edef7882f895b19a14bd235d README_PREDICTIVE_V162_UA.md
+          788abc2fe2775f7c722c54f2e7df6af200875d26 README_PRE_FORWARD_GUARD_V1621_UA.md
+          a62a5d24c622eae971c9b9775d5b7d9e7f2bb261 README_PROFIT_V167_UA.md
+          2c42c660d3f3578f567aee352dbb3a43079c1c31 README_PROFIT_V1681_FIX_UA.md
+          c62e7ea4398c2c4f16f4d193074581d5917425d5 README_PROFIT_V1682_UA.md
+          1917f6917e1b0acf2f5ddc4fd0c19d7757675f7d README_PROFIT_V1683_UA.md
+          7c5e45c4099a1912f6d0840efb6793d39d822d1d README_PROFIT_V1684.md
+          f7afb958d86ac8bfbe6665a62cf5c1dd8fe970ba README_PROFIT_V1685_UA.md
+          ce2cf0ca3ad00b74bd303fef8be4178eb565ee56 README_PROFIT_V1686_UA.md
+          86bec91305a7517cdca4773daabb6e9da4f21907 README_PROFIT_V1687_UA.md
+          f77ff63dbead7f8e108b273f38434aac1f4aeebe README_PROFIT_V1688_UA.md
+          d373682090e57f54f237dbb2d0d1c2833b094dea README_REPLAY_COVERAGE_V1582_UA.md
+          4eed58062116c0cd2d090f0c68a0e14a0b068027 README_SHADOW_MEMORY_GUARD_V1621_UA.md
+          91bc0bf5c14a690fdb1de57f8c38ed14b8a79773 README_STRUCTURAL_V151_UA.md
+          3b420ccde3ffd2f0c4cda1f26fd6154553cd82c2 README_SUPERTREND_V166_UA.md
+          54c187ac94ef9d149e061ce60766b0a4abd0c80b README_TREND_EVIDENCE_V160_UA.md
+          feb0ee4c73b070f96797a8917f5547814296a587 README_V1713_UA.md
+          9dacebcb73888b3326dbf199007df339d5550835 README_V1714_UA.md
+          3f5be95a121a0c492dd50401b30f4d14e6c1f005 README_V1715_UA.md
+          5a5f2402e5542bc0ed2a8a63adef4ad4ac6a560b README_V17165_UA.md
+          d0bc572bdcc2c86e86e585d465972d81bdc04ce2 README_V1716_UA.md
+          26e8ed9363fbe81c89782e0600ade6c4d3c4bdbf README_V1720_CRYPTO_RISK15_UA.md
+          26ad742555e6192d10279589b1ef8bb55191b0c7 README_V1720_LIMIT_REVIEW_UA.md
+          b577aff8d7790b5782c1ddac627a1fc3a5b0c059 README_V1720_UA.md
+          35c838ed157ef697723a98df1752bf8bd0344cbb README_V1720_UI2_UA.md
+          26b29f86825ac4d585366342020811e144c99a32 README_V1720_UI3_UA.md
+          fa4cfd8142437aa5926b9fde1eb771fefe5a95e1 README_V173_DIRECTIONAL_RATING_UA.md
+          6bb2df2b598afc2911f6adda89c0902881db9837 V12_6_IMPLEMENTATION_UA.md
+          7b9124e1801d5d931df1b21514768a47f022fee6 replay_adaptive_v163.py
+          3a028bcc85b3233d28d0952b75ec2602e4bc5fe1 replay_alpha_v161.py
+          bbb699363c25ebc325f4348ce7838391281300a6 replay_cost_v165.py
+          5fa6be1e808a15570d01b10327174bcdd10ef9f2 replay_execution_v162.py
+          17b488df48ed8e317a91f1552c656bbe10620d21 replay_h1_portfolio.py
+          58c3acce23a889363735e9995295182d10f03c5e replay_h1_trend.py
+          3d21b2cb689e5471794474dfc231240dd2f42f80 replay_profit_v167.py
+          881b19745018ed0ad9112e1c3174325a7d7b8866 replay_regime_v164.py
+          696644590b066df5514c7d85759eaf68439fafda replay_tail_v1622.py
+          15a366ef83099be8d60ac847f57881d936c73e89 research/baseline_v12_1.py
+          d8e574a250a2606eac8662bea59fb75b4f9ddd28 scripts/benchmark_dashboard_v172.py
+          47bc6798932d1acfd715d110509b556f0fead64a scripts/benchmark_notification_center_v172.py
+          c85274435c092c073ff155c0765b4d3bbd1b84dd scripts/benchmark_storage_v172_ui2.py
+          bd6a7300d2e81a55b0088956a46494f9b906a5d1 scripts/run_calibration_segment.sh
+          1f0481c299c0620d8c962d1599a2397ac93670c3 test_mexc_adaptive_v163.py
+          72c43506240db7b314b5d9e30abc345e9473dc39 test_mexc_alpha_v161.py
+          6ac190d2bf5e35a775c72e6f0ac555c9710d64c4 test_mexc_btc_impulse_v175.py
+          9cd8d8b275f9912c687729363ca55bea0fb071e5 test_mexc_crypto_risk_v172.py
+          b09b47131c8bbf21b2d025f1c3da1d9b79657fca test_mexc_dashboard_crypto_risk_v172.cjs
+          f317f7ed0b3190c3e4197f4e54440cf5f8be84b3 test_mexc_dashboard_limit_review_v172.cjs
+          c85b46586b2e1c699b0d10ea66059ab47c7ee410 test_mexc_dashboard_v151.cjs
+          3cc11d604218e2d7ae606ec9e7fd3f60a8d94200 test_mexc_dashboard_v153.cjs
+          181ff1ac70cb828fc2ea1a3612ab0a96a1b0d7ed test_mexc_dashboard_v157.cjs
+          0b0db3565101da83dd9970fbca0cc179ba348116 test_mexc_dashboard_v158.cjs
+          877d8abc8fc270d6c5586122fce9e5e0d20744ce test_mexc_dashboard_v164.cjs
+          d2fbfbbabecb1c1a88a736c0c2e29710c50b7fe9 test_mexc_dashboard_v166.cjs
+          766e9dff71519ea48d30695374b706c9599b296c test_mexc_dashboard_v1681.cjs
+          d2ae5db76f03b814709299835bb7df99ccdd9975 test_mexc_dashboard_v1713.cjs
+          8f8219a7f9ef9700364df2303c185c8759ef55e1 test_mexc_dashboard_v1715.cjs
+          c1b5a5734d0802306dcb94c5679888856fa94ab4 test_mexc_dashboard_v1716.cjs
+          cf3ffc3d2e4e95480fa170b2f4f83456963ce2d0 test_mexc_dashboard_v17161.cjs
+          65e4f03f0090bda4875d341063c63fdaca1b278b test_mexc_dashboard_v17162.cjs
+          8a0fb31bbfed7aef099527b7acc96edcec8f04b9 test_mexc_dashboard_v17163.cjs
+          40f5a153cbc81ac206d9c957d734c5b61573ab10 test_mexc_dashboard_v17164.cjs
+          6f05b92dedc0761626019a95ccca8038749b8918 test_mexc_dashboard_v17165.cjs
+          9f5b85b1240f0471ddd76e82a41d367b2e33b23b test_mexc_dashboard_v17167.cjs
+          c0dd29634fa410b9b4d9056ad909709b80771072 test_mexc_dashboard_v17168.cjs
+          69632859cb3c02e423b143c5689df1f2c3ef502f test_mexc_evidence_v155.py
+          203d0108d70c3a5d373f453abb7061b97c5b2329 test_mexc_execution_v162.py
+          fcdff7e4d665f179e6d7f56024ffd852688aa44b test_mexc_geometry_research.py
+          2b9584429c2d33c9722903bb810594a99d6183c4 test_mexc_geometry_trend_v174.py
+          8501162c3bea4f1a57d7e21b7533017897b27bb3 test_mexc_h1_portfolio.py
+          0bf8221253798b75fa8b6c44ef8393b48ee5e13f test_mexc_institutional_v152.py
+          7c16973a86f1380eabcd9f72766be3dea53a1c1b test_mexc_limit_review_v172.py
+          aeaf6a8ec25081a888fe6d705fdcfd276adfae5c test_mexc_local_exit_v172.py
+          eb481b1c3abbc0a48773d822a7d6a521893fe015 test_mexc_performance_v17181.py
+          8b1741162684f84cb70654049fdaf4225e484e58 test_mexc_portfolio_v158.py
+          356f12797c2f3338931414ebed11914436bc3ca6 test_mexc_portfolio_v159.py
+          5c7f19bce9373ba73025786273ba058d4daea95e test_mexc_portfolio_v172.py
+          d0b00ca86784251c09b9bfe1d166381bb7ddd8ff test_mexc_profit_v167.py
+          05839c8b4468885fc8a3c064a73bbe67639ac745 test_mexc_quality_v173.py
+          35608f0b24e6c4d2acdd171f6c402a2473adcb52 test_mexc_reference_admission_v172.py
+          e12049e861c77c49e8a22d1ce0fc796f674eea7f test_mexc_replay_coverage.py
+          83d99a2a4331f60ccc5bdbc68f5343ae709dd547 test_mexc_runner_v1714.py
+          b1c50eb413c0b4384aebd1c49d41f1acfce7e5d0 test_mexc_slot_opportunity_v1622.py
+          9e224ec24740d2aa8fa74ec6765d96d7258c6d2b test_mexc_slot_retention_v1622.py
+          c03ee76c299e7ab768e1bac20316b3a561b8d4fe test_mexc_tp_distance_v175.py
+          af283cca06109edea63c441ef86f33be5a8ac8c6 test_mexc_trend_v160.py
+          """
+
+          def git(*args):
+              return subprocess.check_output(["git", *args])
+
+          def tracked_tree():
+              result = {}
+              for record in git("ls-tree", "-r", "-z", "HEAD").split(b"\0"):
+                  if record:
+                      meta, path = record.split(b"\t", 1)
+                      mode, kind, sha = meta.decode("ascii").split()
+                      result[path.decode("utf-8")] = (mode, kind, sha)
+              return result
+
+          safe_extra = {
+              "research/baseline_v12_1.py",
+              "scripts/benchmark_dashboard_v172.py",
+              "scripts/benchmark_notification_center_v172.py",
+              "scripts/benchmark_storage_v172_ui2.py",
+              "scripts/run_calibration_segment.sh",
+              "V12_6_IMPLEMENTATION_UA.md",
+          }
+
+          def permitted(path):
+              p = PurePosixPath(path)
+              return path in safe_extra or (len(p.parts) == 1 and (
+                  re.fullmatch(r"test_mexc_[A-Za-z0-9_]+\.(?:py|cjs)", path)
+                  or re.fullmatch(r"README_[A-Za-z0-9_]+\.md", path)
+                  or re.fullmatch(r"replay_[A-Za-z0-9_]+\.py", path)
+              ))
+
+          if git("status", "--porcelain", "--untracked-files=no"):
+              raise SystemExit("Refusing cleanup: tracked working tree is not clean.")
+          base = git("rev-parse", "HEAD").decode().strip()
+          tree = tracked_tree()
+          protected = {".github/workflows/main.yml", ".github/workflows/main_cleanup.yml", "mexc_multi_scanner.py", "mexc_profit_v168.py",
+                       "index.html", "multi_scanner.js", "live_terminal.css", "multi_scanner_memory.json",
+                       "multi_scanner_state.json", "multi_scanner_events.json", "README.md",
+                       "README_RESTORE_UA.md", "README_PROFIT_LOCK_RELEASE_UA.md", "SETUP_RULES_UA.md",
+                       "test_mexc_profit_lock_release.py", "test_mexc_restore_single_asset.py",
+                       "test_mexc_telegram_v1712.py", "test_mexc_notification_center_v172.py",
+                       "test_mexc_dashboard_history_periods.cjs"}
+          required = {".github/workflows/main.yml", "mexc_multi_scanner.py", "mexc_profit_v168.py",
+                      "index.html", "multi_scanner.js", "live_terminal.css", "multi_scanner_memory.json",
+                      "multi_scanner_state.json", "multi_scanner_events.json"}
+          if not required.issubset(tree):
+              raise SystemExit("Unexpected repository layout: missing runtime or state files. No cleanup performed.")
+          for path in ("multi_scanner_state.json", "multi_scanner_memory.json", "multi_scanner_events.json"):
+              with open(path, encoding="utf-8") as f:
+                  obj = json.load(f)
+              if not isinstance(obj, (dict, list)) or (path != "multi_scanner_events.json" and not obj):
+                  raise SystemExit(f"Unexpected state data: {path}")
+
+          eligible = set()
+          skipped = []
+          for line in ALLOWLIST.strip().splitlines():
+              expected, path = line.split(" ", 1)
+              if not permitted(path) or path in protected or path.startswith("research_archive/"):
+                  raise SystemExit(f"Unsafe allowlist entry: {path}")
+              if path not in tree:
+                  skipped.append((path, "already absent"))
+                  continue
+              mode, kind, actual = tree[path]
+              if kind != "blob" or mode not in {"100644", "100755"} or actual != expected:
+                  skipped.append((path, "modified or unexpected file type; retained"))
+                  continue
+              eligible.add(path)
+
+          # Protect dependencies of remaining code and docs. Repeat until stable, as a
+          # retained research helper may itself depend on another candidate.
+          # Exclude only this maintenance workflow: its allowlist names all candidates.
+          # The normal main.yml and all other retained workflow files are checked.
+          source_text = {}
+          source_imports = {}
+          for path, (mode, kind, sha) in tree.items():
+              if kind != "blob" or mode not in {"100644", "100755"} or path.startswith("research_archive/") or path == ".github/workflows/main_cleanup.yml":
+                  continue
+              p = Path(path)
+              if p.suffix not in {".py", ".js", ".cjs", ".mjs", ".yml", ".yaml", ".sh", ".html", ".css", ".md"} and p.name != "Dockerfile":
+                  continue
+              text = p.read_text(encoding="utf-8", errors="replace")
+              source_text[path] = text
+              if p.suffix == ".py":
+                  mods = set()
+                  try:
+                      parsed = ast.parse(text)
+                      for n in ast.walk(parsed):
+                          if isinstance(n, ast.Import):
+                              mods.update(a.name.split(".")[0] for a in n.names)
+                          elif isinstance(n, ast.ImportFrom) and n.module:
+                              mods.add(n.module.split(".")[0])
+                  except SyntaxError:
+                      # Don't assume broken/new source is safe to prune: text guard remains.
+                      pass
+                  source_imports[path] = mods
+          while True:
+              retained = {k: v for k, v in source_text.items() if k not in eligible}
+              dependencies = {}
+              for path in sorted(eligible):
+                  p = PurePosixPath(path)
+                  for src, text in retained.items():
+                      if src.endswith(".md"):
+                          # Preserve Markdown links, but not historical prose mentioning tests.
+                          linked = bool(re.search(r"\]\(\s*(?:\./)?" + re.escape(path) + r"(?:#[^)]*)?\s*\)", text))
+                      else:
+                          linked = path in text or p.name in text
+                          if p.suffix == ".py" and p.stem in source_imports.get(src, set()):
+                              linked = True
+                      if linked:
+                          dependencies[path] = src
+                          break
+              if not dependencies:
+                  break
+              for path, src in dependencies.items():
+                  eligible.remove(path)
+                  skipped.append((path, f"referenced by {src}; retained"))
+
+          paths = sorted(eligible)
+          size = sum(Path(p).stat().st_size for p in paths)
+          archive = [p for p in tree if p.startswith("research_archive/")]
+          counts = Counter("tests" if p.startswith("test_") else "documentation" if p.endswith(".md") else "offline research/tools" for p in paths)
+          plan = {"base": base, "paths": paths, "blobs": {p: tree[p][2] for p in paths},
+                  "bytes": size, "counts": dict(counts), "archive_preserved": len(archive)}
+          Path(os.environ["RUNNER_TEMP"], "atlas-cleanup-plan.json").write_text(json.dumps(plan, indent=2), encoding="utf-8")
+          mode = os.environ["CLEANUP_MODE"]
+          lines = ["## Atlas repository cleanup", f"- Mode: `{mode}`", f"- Base commit: `{base}`",
+                   f"- Reviewed files to remove: **{len(paths)}** ({size:,} bytes)",
+                   f"- Archived trading-memory files preserved: **{len(archive)}**",
+                   "- Runtime code, strategy, memory, balance, events, dashboard and Telegram settings remain unchanged.",
+                   "- Git history will NOT be rewritten."]
+          lines.extend(f"- {k}: {v}" for k, v in sorted(counts.items()))
+          if mode == "preview":
+              lines.append("- Preview only: no Git changes or pushes.")
+          lines.extend(["", "### Exact removal list"] + [f"- `{p}`" for p in paths])
+          if skipped:
+              lines.extend(["", "### Retained or already absent"] + [f"- `{p}` — {reason}" for p, reason in sorted(skipped)])
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as out:
+              out.write("\n".join(lines) + "\n")
+          print(f"Atlas cleanup: {len(paths)} files, {size:,} bytes; {len(archive)} archive files preserved.")
+          PYCODE
+      - name: Archive and remove approved files only
+        if: ${{ inputs.cleanup_mode == 'clean' }}
+        env:
+          BOT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          python - <<'PYCODE'
+          import json
+          import os
+          import subprocess
+          from pathlib import Path
+
+          def git(*args):
+              return subprocess.check_output(["git", *args])
+
+          plan = json.loads(Path(os.environ["RUNNER_TEMP"], "atlas-cleanup-plan.json").read_text())
+          paths = plan["paths"]
+          base = plan["base"]
+          if git("rev-parse", "HEAD").decode().strip() != base or git("status", "--porcelain", "--untracked-files=no"):
+              raise SystemExit("Repository changed after planning. Cleanup cancelled.")
+          if not paths:
+              print("Nothing to clean; no commit or backup created.")
+              raise SystemExit(0)
+          for path in paths:
+              if git("rev-parse", f"HEAD:{path}").decode().strip() != plan["blobs"][path]:
+                  raise SystemExit(f"File changed after planning: {path}")
+          # Exact path list, never recursive or wildcard deletion.
+          subprocess.run(["git", "rm", "--", *paths], check=True)
+          deleted = set(git("diff", "--cached", "--no-renames", "--name-only", "--diff-filter=D", "-z").decode().rstrip("\0").split("\0"))
+          changed = set(git("diff", "--cached", "--no-renames", "--name-only", "-z").decode().rstrip("\0").split("\0"))
+          if deleted != set(paths) or changed != deleted or git("diff", "--name-only", "-z"):
+              raise SystemExit("Unexpected staged or unstaged changes; no push.")
+          # Syntax-only validation of all retained root Python modules and dashboard JS.
+          # Do not run the scanner or change financial state during cleanup.
+          import ast
+          for p in Path('.').glob('*.py'):
+              ast.parse(p.read_text(encoding='utf-8'), filename=str(p))
+          subprocess.run(["node", "--check", "multi_scanner.js"], check=True)
+          # Keep an independent remote reference to the exact pre-cleanup snapshot.
+          # No orphan commit, history compaction, force push or state-file commit.
+          branch = os.environ["BOT_BRANCH"]
+          backup = "archive/atlas-before-cleanup-" + os.environ["GITHUB_RUN_ID"] + "-" + os.environ["GITHUB_RUN_ATTEMPT"]
+          subprocess.run(["git", "config", "user.name", "github-actions[bot]"], check=True)
+          subprocess.run(["git", "config", "user.email", "41898282+github-actions[bot]@users.noreply.github.com"], check=True)
+          subprocess.run(["git", "push", "origin", f"{base}:refs/heads/{backup}"], check=True)
+          subprocess.run(["git", "commit", "-m", f"Archive {len(paths)} obsolete Atlas tests and research files [skip ci]"], check=True)
+          # Non-fast-forward will fail if another writer advanced main; never overwrite.
+          subprocess.run(["git", "push", "origin", f"HEAD:refs/heads/{branch}"], check=True)
+          new = git("rev-parse", "HEAD").decode().strip()
+          with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as out:
+              out.write(f"\n### Cleanup committed\n- Removed: **{len(paths)}** files\n- Backup branch: `{backup}`\n- Backup commit: `{base}`\n- New commit: `{new}`\n- Restore individual files from the backup branch; no financial-state rollback is needed.\n")
+          print(f"Cleanup committed: {len(paths)} files. Backup: {backup}. Commit: {new}")
+          PYCODE
