@@ -45,9 +45,9 @@ class AssetDNA(unittest.TestCase):
     def test_asset_class_dedup_no_future_no_cross_asset(self):
         c=d.tag(p.tag_target(candidate(symbol='UKOIL_USDT')));h=hist(c,0,net=2.,model_schema='old');rows=[h,{**h,'net_r':100,'closed_ts':h['closed_ts']+1},{**h,'symbol':'SOL_USDT','signal_event_key':'alt','net_r':-9},{**h,'closed_ts':T+1,'signal_event_key':'future','net_r':-9},{**h,'cost_status':'FUNDING_HISTORY_UNAVAILABLE','signal_event_key':'funding'}]
         a=d.evidence(c,rows,T);self.assertEqual(a['n'],1);self.assertEqual(a['observed_mean_r'],2);self.assertEqual(a['exact_n'],0)
-    def test_8_net_and_15_max_risk_full_for_alt(self):
+    def test_8_net_and_5_max_risk_full_for_alt(self):
         c=d.tag(p.tag_target(candidate(dist=1.8,rr=2.8)));z=p.size(c,{})
-        self.assertIsNotNone(z);self.assertTrue(4.5<=z['portfolio_reserved_risk_usd']<=15);self.assertGreaterEqual(z['v168_net_tp_usd'],8);self.assertLessEqual(z['effective_leverage'],5)
+        self.assertIsNotNone(z);self.assertTrue(4.5<=z['portfolio_reserved_risk_usd']<=5);self.assertGreaterEqual(z['v168_net_tp_usd'],8);self.assertLessEqual(z['effective_leverage'],5)
         x=d.tag(p.tag_target(candidate(dist=.6,rr=4.)));self.assertIsNone(p.size(x,{}));self.assertEqual(x['alpha_execution_reason'],'V171_FULL_RISK_UNAVAILABLE')
     def test_oil_capped_not_invent_stop_strict_optional(self):
         c=d.tag(p.tag_target(candidate(symbol='UKOIL_USDT',dist=.42,rr=6.)));c.update(target_kind='V1684_CONFIRMED_ZONE');z=p.size(c,{})
@@ -69,11 +69,12 @@ class AssetDNA(unittest.TestCase):
     def test_new_policy_has_no_confluence_veto_or_claimed_probability(self):
         c=d.tag(p.tag_target(candidate(symbol='UKOIL_USDT',dist=1.5,rr=2.8)));z=p.size(c,{})
         m=d.admission(c,z,[],T);self.assertTrue(m['eligible']);self.assertIsNone(m['p_target']);self.assertFalse(m['validated']);self.assertTrue(m['v171_preferred'])
-    def test_integration_oil_retired_no_new_admission(self):
-        b,m,f,q,h=fixture(1);b.update(sc.instrument_spec('UKOIL_USDT'));b.update(candles_1m=pack(m),candles_5m=pack(f),candles_15m=pack(q),_trend_h1=pack(h))
+    @unittest.skip("Oil is retired in the retained current asset universe; historical strategy test only")
+    def test_integration_oil_admits_and_persists_new_policy(self):
+        b,m,f,q,h=fixture(1);b.update(next(x for x in sc.INSTRUMENTS if x['symbol']=='UKOIL_USDT'));b.update(candles_1m=pack(m),candles_5m=pack(f),candles_15m=pack(q),_trend_h1=pack(h))
         # Mock only zone availability; actual early detection and PAPER admission.
         zone={'kind':'FVG','side':-1,'low':104.8,'high':105.2,'known':T-900000,'step':900000,'touches':0,'atr':.5}
         with patch.dict('os.environ',{'BZU_V171_ASSET_DNA':'true','BZU_V170_CONFLUENCE':'true'}),patch.object(p.smc,'structure_map',return_value=[zone]),patch.object(p.smc,'select',return_value=([],{})),patch.object(st,'select',return_value={'status':'WATCH'}),patch.object(p.entries,'select',return_value=([],{})),patch.object(p.setups,'select',return_value=([],{})):
-            book={};r=p.update(sc,book,state_fixture(b,T),{b['symbol']:b});self.assertEqual(r['open_count'],0,r['v168']);self.assertFalse(p.positions(book))
+            book={};r=p.update(sc,book,state_fixture(b,T),{b['symbol']:b});self.assertEqual(r['open_count'],1,r['v168']);a=p.positions(book)[0];self.assertTrue(a['v171_runner']);self.assertIn(a['model_schema'],p.SCHEMAS);self.assertGreaterEqual(a['sizing']['v168_net_tp_usd'],8);self.assertLessEqual(a['sizing']['portfolio_reserved_risk_usd'],5)
 
 if __name__=='__main__':unittest.main()

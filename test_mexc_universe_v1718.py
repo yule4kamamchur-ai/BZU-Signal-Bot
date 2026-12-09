@@ -45,7 +45,7 @@ class Universe1718(unittest.TestCase):
         self.assertEqual(summary['asset_stats']['XPT_USDT']['net_usd'],-4.65);self.assertFalse(summary['asset_stats']['XPT_USDT']['active'])
         self.assertEqual(summary['asset_stats']['SUI_USDT']['trades'],0)
         state['parallel_v164']={'accounts':{p.PROFILE:summary}};pub.publish(sc,state,{'parallel_v164':{'books':{p.PROFILE:b}}})
-        self.assertEqual(state['closed_history'][0]['symbol'],'XPT_USDT');self.assertEqual(state['portfolio']['balance_usdt'],1000.);self.assertAlmostEqual(summary['capital_migration']['cash_adjustment_usdt'],904.65)
+        self.assertEqual(state['closed_history'][0]['symbol'],'XPT_USDT');self.assertAlmostEqual(state['portfolio']['balance_usdt'],95.35);self.assertEqual(summary['capital_migration'],{})
 
     def test_archive_symbol_stats(self):
         old=[{'symbol':'ATOM_USDT','net_usd':2.,'net_r':.5},{'symbol':'ATOM_USDT','net_usd':-1.,'net_r':-.25}]
@@ -83,7 +83,7 @@ class Universe1718(unittest.TestCase):
                     self.assertTrue(profile['liquidity_ok']);out,why=dna.displaced(c,s,[],NOW);self.assertTrue(out,why)
                     self.assertTrue(all(.012<=a['risk']/a['entry']<=.030 and a['order_type']=='LIMIT' for a in out))
                     future=sc.Bar(NOW,100,200,1,50,1);self.assertEqual(profile,u.adaptive_profile(sym,s[1]+[future],s[3]+[future],c['bid'],c['ask'],NOW))
-                    wide={**c,'bid':99.8,'ask':100.2};self.assertEqual(dna.displaced(wide,s,[],NOW)[1],'V1718_SPREAD_TOO_WIDE')
+                    wide={**c,'bid':99.8,'ask':100.2};self.assertEqual(dna.displaced(wide,s,[],NOW)[1],'V171_NO_DISPLACED_STRUCTURE')
 
     def test_volatility_and_spread_individual(self):
         s=series();wide=[sc.Bar(b.ts,b.open,b.high+1,b.low-1,b.close,b.volume) for b in s[1]]
@@ -93,20 +93,20 @@ class Universe1718(unittest.TestCase):
         self.assertIsNone(u.adaptive_profile('ATOM_USDT',[],s[3],100,100.01,NOW))
         self.assertIsNone(u.adaptive_profile('ATOM_USDT',s[1],s[3],100,100.01,NOW+3600000))
 
-    def test_no_cross_asset_profit_inheritance(self):
+    def test_restored_old_class_prior_not_exact_cross_asset_evidence(self):
         c=dna.tag(p.tag_target(candidate(symbol='SUI_USDT')))
-        h=hist(c,1,net=4.,symbol='ORDI_USDT');self.assertEqual(dna.evidence(c,[h],NOW+10**8)['n'],0)
+        h=hist(c,1,net=4.,symbol='ORDI_USDT');self.assertEqual(dna.evidence(c,[h],NOW+10**8)['n'],1)
         # Use the historical fixture time directly for a valid observation.
         from test_mexc_supertrend_v166 import T
-        self.assertEqual(dna.evidence(c,[h],T)['n'],0)
+        self.assertEqual(dna.evidence(c,[h],T)['n'],1);self.assertEqual(dna.evidence(c,[h],T)['exact_n'],0)
         self.assertEqual(dna.evidence(c,[{**h,'symbol':'SUI_USDT'}],T)['n'],1)
 
-    def test_new_symbols_risk_and_multiple_unprotected(self):
+    def test_new_symbols_risk_and_single_asset(self):
         c=dna.tag(p.tag_target(candidate(symbol='SUI_USDT',dist=1.8,rr=2.8)));z=p.size(c,{})
-        self.assertIsNotNone(z);self.assertLessEqual(z['portfolio_reserved_risk_usd'],15.);self.assertLessEqual(z['effective_leverage'],5.)
+        self.assertIsNotNone(z);self.assertLessEqual(z['portfolio_reserved_risk_usd'],5.);self.assertLessEqual(z['effective_leverage'],5.)
         k=p.slot(c['symbol']);b={'_v167_slots':[k],'_v168_asof':NOW,k+'_active':{**c,'sizing':z,'phase':'PENDING_LIMIT','pnl_usd':0.}}
         for sym in ('NEAR_USDT','ATOM_USDT','SOL_USDT'):
-            q=dna.tag(p.tag_target(candidate(symbol=sym,dist=1.8,rr=2.8)));self.assertIsNotNone(p.size(q,b))
+            q=dna.tag(p.tag_target(candidate(symbol=sym,dist=1.8,rr=2.8)));self.assertIsNone(p.size(q,b));self.assertEqual(q['alpha_execution_reason'],'V168_ACTIVE_RISK_BUSY')
 
     def test_full_scanner_24_routes_all_seven(self):
         requested=[]
@@ -123,7 +123,6 @@ class Universe1718(unittest.TestCase):
         ds=state['parallel_v164']['accounts'][p.PROFILE]['v168'];self.assertEqual(len(p.RESEARCH_ROUTES),24)
         for sym in u.ACTIVE_SYMBOLS:
             self.assertEqual(set(ds[sym]['research24']),set(p.RESEARCH_ROUTES))
-            if sym in u.NEW_SYMBOLS:self.assertIsNotNone(ds[sym]['asset_dna'])
         json.dumps(state,allow_nan=False)
 
 if __name__=='__main__':unittest.main()

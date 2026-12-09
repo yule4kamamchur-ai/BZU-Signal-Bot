@@ -12,7 +12,7 @@ class Main1682(unittest.TestCase):
     def test_minimum_risk_and_full_nominal(self):
         for side in (1,-1):
             c=candidate(side,dist=.5,rr=4);before=(c['entry'],c['stop'],c['tp']);z=p.size(c,{});self.assertIsNotNone(z);self.assertLess(z['portfolio_reserved_risk_usd'],4.4);self.assertGreaterEqual(z['v168_net_tp_usd'],7);self.assertEqual(before,(c['entry'],c['stop'],c['tp']))
-            c=candidate(side,dist=.8,rr=2.5);z=p.size(c,{});self.assertGreater(z['effective_leverage'],4.8);self.assertLessEqual(z['effective_leverage'],5);self.assertGreaterEqual(z['portfolio_reserved_risk_usd'],4.4);self.assertLessEqual(z['portfolio_reserved_risk_usd'],15.);self.assertGreaterEqual(z['v168_net_tp_usd'],7)
+            c=candidate(side,dist=.8,rr=2.5);z=p.size(c,{});self.assertGreater(z['effective_leverage'],4.8);self.assertLessEqual(z['effective_leverage'],5);self.assertGreaterEqual(z['portfolio_reserved_risk_usd'],4.4);self.assertLessEqual(z['portfolio_reserved_risk_usd'],5.);self.assertGreaterEqual(z['v168_net_tp_usd'],7)
     def test_cancel_only_legacy_pending(self):
         live={'phase':'OPEN','symbol':'LINK_USDT','entry':9.333,'stop':9.405,'tp':9.179,'sizing':{'risk_usd':.792}}
         pending={'phase':'PENDING_LIMIT','symbol':'XPT_USDT','signal_id':'pending'}
@@ -27,7 +27,7 @@ class Main1682(unittest.TestCase):
         r={'symbol':'LINK_USDT','status':'IN_TRADE','entry':9.333,'stop':9.405,'tp':9.179,'sizing':{'risk_usd':.792}}
         a={'symbol':'LINK_USDT','phase':'OPEN','entry':9.333};legacy={'active':a};s={'updated_ts':T,'instruments':[r],'cm_slot':legacy,'closed_history':[{'trade_id':'old'}],'portfolio':{'risk_usd':3},'parallel_v164':{'accounts':{p.PROFILE:{'mode':'PAPER_SEPARATE_ACCOUNT','asof_ts':T,'reserved_usdt':0,'reserved_notional_usdt':0,'margin_used_usdt':0}}}}
         main.publish(sc,s,{})
-        self.assertEqual(s['main_profile'],p.PROFILE);self.assertEqual(s['main_status'],'OK');self.assertEqual(s['instruments'][0]['status'],'WATCH');self.assertIsNone(s['instruments'][0]['entry']);self.assertIsNone(s['cm_slot']['active']);self.assertEqual(s['closed_history'],[]);self.assertEqual(s['legacy_paper']['slots']['cm']['active'],a);self.assertEqual(s['legacy_paper']['closed_history'],[{'trade_id':'old'}]);self.assertEqual(s['portfolio']['allocation'],'UP_TO_FIVE_POSITIONS')
+        self.assertEqual(s['main_profile'],p.PROFILE);self.assertEqual(s['main_status'],'OK');self.assertEqual(s['instruments'][0]['status'],'WATCH');self.assertIsNone(s['instruments'][0]['entry']);self.assertIsNone(s['cm_slot']['active']);self.assertEqual(s['closed_history'],[]);self.assertEqual(s['legacy_paper']['slots']['cm']['active'],a);self.assertEqual(s['legacy_paper']['closed_history'],[{'trade_id':'old'}]);self.assertEqual(s['portfolio']['allocation'],'ONE_ACTIVE_ASSET')
     def test_publish_active_and_history_isolated(self):
         c=candidate();z=p.size(c,{});a={**c,'phase':'OPEN','sizing':z,'alpha_profile':p.PROFILE,'opened_ts':T-60000,'pnl_usd':0};k=p.slot(c['symbol']);b={'_v167_slots':[k],k+'_active':a,k+'_history':[hist(c,0,net_usd=8.5)]}
         m={'parallel_v164':{'books':{p.PROFILE:b}}};s={'updated_ts':T,'instruments':[{'symbol':c['symbol'],'status':'IN_TRADE','entry':1}], 'cm_slot':{'active':{'symbol':'LINK_USDT','entry':1}},'closed_history':[{'trade_id':'old'}],'parallel_v164':{'accounts':{p.PROFILE:{'mode':'PAPER_SEPARATE_ACCOUNT','asof_ts':T,'reserved_usdt':z['portfolio_reserved_risk_usd'],'reserved_notional_usdt':z['position_usdt'],'margin_used_usdt':z['v168_margin_usd']}}}}

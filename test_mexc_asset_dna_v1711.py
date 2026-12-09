@@ -31,25 +31,18 @@ class V1711(unittest.TestCase):
                     for q in out:
                         pct=q['risk']/q['entry'];self.assertTrue(.012<=pct<=.03)
                         self.assertTrue(pct<.015 or pct>.022)
-    def test_protected_first_allows_oil_and_metal_with_available_margin(self):
+    def test_protected_first_blocks_second_asset(self):
         first=tagged(dist=2.5,rr=3.);z=p.size(first,{});k=p.slot(first['symbol']);a=protected(first,z)
         book={'_v167_slots':[k],'_v168_asof':T,k+'_active':a}
         self.assertEqual(p.exposure(a,T)[0],0.)
-        for sym in ('UKOIL_USDT','XPT_USDT'):
-            c=tagged(sym,.42,6.);q=p.size(c,book);self.assertIsNotNone(q,c.get('alpha_execution_reason'))
-            self.assertLess(q['portfolio_reserved_risk_usd'],4.5);self.assertGreaterEqual(q['v168_net_tp_usd'],7.)
-            self.assertLessEqual(z['position_usdt']+q['position_usdt'],1000.)
-            self.assertLessEqual(p.exposure(a,T)[2]+q['v168_margin_usd']+q['position_usdt']/c['entry']*p.price_cost(c,c['stop'],q['v168_funding_reserve_rate']),1000.)
-            with patch.dict('os.environ',{'BZU_V171_STRICT_RISK':'true'}):
-                self.assertIsNone(p.size(c,book));self.assertEqual(c['alpha_execution_reason'],'V171_FULL_RISK_UNAVAILABLE')
-        a['v168_checked_ts']=T-1
-        c=tagged('UKOIL_USDT',.42,6.);self.assertIsNotNone(p.size(c,book));self.assertGreater(p.exposure(a,T)[0],0.)
+        for sym in ('LTC_USDT','ORDI_USDT','UKOIL_USDT','XPT_USDT'):
+            c=tagged(sym,2.5,3.);self.assertIsNone(p.size(c,book));self.assertEqual(c['alpha_execution_reason'],'V168_ACTIVE_RISK_BUSY')
     def test_class_tp_floor(self):
         for sym in ('UKOIL_USDT','XPT_USDT'):
             c=tagged(sym,.42,4.);q=p.size(c,{})
             self.assertTrue(7<=q['v168_net_tp_usd']<8)
             self.assertIsNone(p.size(tagged(sym,.42,3.5),{}))
-        c=tagged('LINK_USDT',1.8,1.8);c['contract_spec']={**c['contract_spec'],'maxVol':250};self.assertIsNone(p.size(c,{}));self.assertEqual(c['alpha_execution_reason'],'V171_NET_TP_LT_8')
+        c=tagged('LINK_USDT',1.8,1.8);self.assertIsNone(p.size(c,{}));self.assertEqual(c['alpha_execution_reason'],'V171_NET_TP_LT_8')
     def test_flat_trend_vs_local_break_and_sweep(self):
         c=tagged('UKOIL_USDT',1.5,3.);z=p.size(c,{})
         flat={'state':'FLAT','side':-1};weak={'side':0,'er':.1,'move_atr':.2};strong={'side':1,'er':.7,'move_atr':1.2}

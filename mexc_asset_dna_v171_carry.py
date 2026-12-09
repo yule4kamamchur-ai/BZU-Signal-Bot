@@ -1,0 +1,207 @@
+"""Asset-conditioned PAPER routing and causal profit-lock runner.
+Old-policy observations inform rank and provisional Shadow quarantine, never claim a calibrated new-policy edge.
+OHLC zones are proxies, not observations of resting client stops.
+"""
+from __future__ import annotations
+import math, os
+import mexc_universe_v1718 as universe
+from statistics import mean
+from mexc_direction import contiguous, scale
+from mexc_geometry import directional_round
+from mexc_potential_v1684 import complete
+from mexc_opportunity import rates, cost_r
+import mexc_supertrend_v166 as st
+
+POLICY='V171_PROFIT_LOCK_RUNNER'
+MIN_TP=8.; METAL_OIL_MIN_TP=7.; RISK_TARGET=4.5
+SCHEMA_PREFIX="MEXC_V1711_"
+SWEEP_ROUTES=("LIQUIDITY_SWEEP","SMC_SWEEP_MSS")
+H1_STOP_MIN=.012; H1_STOP_MAX=.030
+PREF={'OIL':('ST_M15_CONTROL','ST_M1_SHORT_PULLBACK','RETEST_12','MEMORY_RETEST','ST_M5_STRUCTURE','LOCAL_M5_BOS','LOCAL_M5_CONTINUATION'),
+      'METAL':('MEMORY_RETEST','RETEST_12','SMC_ORDER_BLOCK','SMC_FVG','LIQUIDITY_SWEEP','SMC_SWEEP_MSS'),
+      'ALT':('SMC_ACCUMULATION','LIQUIDITY_SWEEP','SMC_SWEEP_MSS','SMC_ORDER_BLOCK','SMC_FVG')}
+
+def enabled():return os.getenv('BZU_V171_ASSET_DNA','false').lower() in ('true','1','yes')
+def strict_risk():return os.getenv('BZU_V171_STRICT_RISK','false').lower() in ('true','1','yes')
+def asset_class(symbol):return 'OIL' if symbol=='UKOIL_USDT' else 'METAL' if symbol=='XPT_USDT' else 'ALT'
+def schema(c,band):return SCHEMA_PREFIX+asset_class(c['symbol'])+'_'+c['v167_route']+'_'+band
+
+def minimum_tp(c):return MIN_TP if asset_class(c['symbol'])=='ALT' else METAL_OIL_MIN_TP
+def full_risk_required(c):return strict_risk() or asset_class(c['symbol'])=='ALT'
+
+def evidence(c,history,now):
+    """First placed variant per episode, no future labels or cross-class transfer."""
+    cls=asset_class(c['symbol']);side=c['side'];route=c['v167_route'];seen={};exact={};route_exact={}
+    policy=((c.get('v171_entry') or {}).get('adaptive_profile') or {}).get('policy')
+    for h in history:
+        if (c['symbol'] in universe.NEW_SYMBOLS or h.get('symbol') in universe.NEW_SYMBOLS) and h.get('symbol')!=c['symbol']:continue
+        if not h.get('symbol') or asset_class(h.get('symbol'))!=cls or h.get('side')!=side or h.get('v167_route')!=route:continue
+        end=h.get('closed_ts');start=h.get('placed_ts') or h.get('opened_ts');v=h.get('net_r');key=h.get('signal_event_key') or h.get('trade_id')
+        if not key or not isinstance(end,int) or not isinstance(start,int) or not start<end<now or now-end>21*86400000 or h.get('quality') not in ('OBSERVED_M1','AMBIGUOUS_LIMIT_FILL') or h.get('cost_status')!='FUNDING_SETTLED_RATE_MARK_PROXY' or not isinstance(v,(int,float)) or not math.isfinite(v):continue
+        if policy and str(h.get('alpha_exit_policy'))==POLICY and ((h.get('v171_entry') or {}).get('adaptive_profile') or {}).get('policy')!=policy:continue
+        new_policy=h.get('alpha_exit_policy')==POLICY and str(h.get('model_schema') or '').startswith(SCHEMA_PREFIX) and h.get('v1713_policy')==c.get('v1713_policy') and not h.get('v1713_migrated') and h.get('v1715_policy')==c.get('v1715_policy') and not h.get('v1715_migrated')
+        destinations=[]
+        if new_policy:
+            if h.get('symbol')==c['symbol'] and h.get('route')==c['order_type']:
+                destinations.append(route_exact)
+                if h.get('model_schema')==c.get('model_schema'):destinations.append(exact)
+        elif h.get('quality')=='OBSERVED_M1':destinations.append(seen)
+        weight=.4 if h.get('quality')=='AMBIGUOUS_LIMIT_FILL' else 1.
+        key=(h['symbol'],key);order=(start,str(h.get('model_schema')),str(h.get('signal_id')),end)
+        for dest in destinations:
+            if key not in dest or order<dest[key][0]:dest[key]=(order,max(-4.,min(6.,v)),weight)
+    vals=[v for _,v,_ in seen.values()];new=[(v,w) for _,v,w in exact.values()];ew=sum(w for _,w in new);total=sum(v*w for v,w in new)
+    rt=[(v,w) for _,v,w in route_exact.values()];rw=sum(w for _,w in rt);rs=sum(v*w for v,w in rt)
+    return dict(n=len(vals),prior_r=sum(vals)/(8+len(vals)),observed_mean_r=mean(vals) if vals else None,prior_wr=sum(v>0 for v in vals)/len(vals) if vals else None,exact_n=len(new),exact_effective_n=ew,exact_mean_r=total/ew if ew else None,exact_r=total/(8+ew),route_exact_n=len(rt),route_exact_effective_n=rw,route_exact_mean_r=rs/rw if rw else None)
+
+class EvidenceCache:
+    def __init__(self,history,now):
+        self.history=history;self.now=now;self.cache={};self.hits=0;self.misses=0
+    def get(self,c):
+        policy=((c.get('v171_entry') or {}).get('adaptive_profile') or {}).get('policy')
+        key=tuple(c.get(k) for k in ('symbol','side','v167_route','order_type','model_schema','v1713_policy','v1715_policy'))+(policy,)
+        if key in self.cache:self.hits+=1
+        else:self.misses+=1;self.cache[key]=evidence(c,self.history,self.now)
+        return dict(self.cache[key])
+
+
+def _pivots(rows,side,step,depth=2):
+    # side=1 -> lows behind long, side=-1 -> highs behind short.
+    for i in range(depth,len(rows)-depth):
+        around=rows[i-depth:i+depth+1];b=rows[i]
+        if not contiguous(around,step,2*depth+1):continue
+        level=b.low if side==1 else b.high
+        if not all(side*((x.low if side==1 else x.high)-level)>0 for j,x in enumerate(around) if j!=depth):continue
+        if any(side*((x.low if side==1 else x.high)-level)<0 for x in rows[i+depth+1:]):continue
+        yield level,b.ts+step*(depth+1)
+
+def displaced(c,series,zones,now):
+    """Rest behind confirmed M5 liquidity or a live OB distal edge. H1 stop
+    must be beyond a confirmed, unbroken swing in the asset-conditioned band.
+    No invented H1 anchor or widening just to meet a dollar risk target.
+    """
+    s=int(c['side']);tick=float(c['tick']);bid=float(c['bid']);ask=float(c['ask'])
+    five=complete(series[1],300000,now);hour=complete(series[3],3600000,now)
+    if not contiguous(five,300000,16) or len(hour)<12 or not contiguous(hour,3600000,12) or now-hour[-1].ts-3600000>=3600000:return [],'V171_H1_STRUCTURE_UNAVAILABLE'
+    a=scale(five);ah=scale(hour)
+    if not a or not ah:return [],'V171_H1_STRUCTURE_UNAVAILABLE'
+    quote=bid if s==1 else ask;levels=[]
+    profile=universe.adaptive_profile(c['symbol'],five,hour,bid,ask,now)
+    if c['symbol'] in universe.NEW_SYMBOLS and profile is None:return [],'V1718_DNA_DATA_UNAVAILABLE'
+    if profile and not profile['liquidity_ok']:return [],'V1718_SPREAD_TOO_WIDE'
+    floor=profile['stop_min'] if profile else H1_STOP_MIN
+    ceiling=profile['stop_max'] if profile else H1_STOP_MAX
+    offset=profile['offset_atr'] if profile else .65
+    # Past confirmed swings only; place beyond the obvious swing, not on it.
+    for p,known in _pivots(five[-30:],s,300000):
+        levels.append((p-s*offset*a,p,known,'M5_SWEEP_PROXY'))
+    for z in zones:
+        if z.get('kind')=='ORDER_BLOCK' and z.get('side')==s and z.get('known',now+1)<=now:
+            levels.append((z['low'] if s==1 else z['high'],z['low'] if s==1 else z['high'],z['known'],'OB_DISTAL'))
+    anchors=list(_pivots(hour[-96:],s,3600000));out=[];seen=set();valid_entries=0;valid_stops=0;outside=0
+    for price,level,known,kind in sorted(levels,key=lambda x:abs(quote-x[0])):
+        e=directional_round(price,tick,-s)
+        if e in seen or e<=0 or not tick<=s*(quote-e)<=4*a:continue
+        valid_entries+=1
+        stops=[]
+        for anchor,anchor_known in anchors:
+            stop=directional_round(anchor-s*max(2*tick,.1*ah),tick,-s);d=s*(e-stop)
+            if stop>0 and d>0 and s*(quote-stop)>0:
+                if floor-1e-10<=d/e<=ceiling+1e-10:stops.append((d,stop,anchor,anchor_known))
+                else:outside+=1
+        if not stops:continue
+        valid_stops+=1
+        d,stop,anchor,anchor_known=min(stops)
+        if ask-bid>.20*d:continue
+        # The old target is not evidence for the new geometry. Search anew.
+        r=rates(c['symbol'],'LIMIT');x={**c,**r,'entry':e,'stop':stop,'risk':d,'tp':e+s*d,'target_kind':'SMC_PLACEHOLDER','order_type':'LIMIT','maker_pullback':True,'alpha_limit_strict':True,'limit_ttl_min':45,'fee_rate':(r['entry_fee_rate']+r['exit_fee_rate'])/2,'slippage_rate':(r['entry_slip_rate']+r['exit_slip_rate'])/2,'spread_cost_rate':.0004+(ask-bid)/(2*e),'signal_id':str(c['signal_id'])+':DNA:'+str(e),'v171_entry':{'kind':kind,'level':level,'known':known,'h1_anchor':anchor,'h1_known':anchor_known,'offset_atr':offset if kind=='M5_SWEEP_PROXY' else None,'adaptive_profile':profile},'v1684_entry_optimizer':True,'structural_anchor':anchor}
+        seen.add(e);out.append(x)
+        if len(out)>=2:break
+    if out:return out,'V171_DISPLACED_LIMIT'
+    if profile:
+        reason=('V17181_NO_ENTRY_ZONE' if not valid_entries else 'V17181_NO_H1_ANCHOR' if not anchors else 'V17181_H1_STOP_OUTSIDE_BAND' if not valid_stops and outside else 'V17181_NO_H1_ANCHOR' if not valid_stops else 'V1718_SPREAD_TOO_WIDE')
+        return [],reason
+    return [],'V171_NO_DISPLACED_STRUCTURE' 
+
+def tag(c):
+    out={**c,'v171_asset_class':asset_class(c['symbol']),'alpha_exit_policy':POLICY,'v171_runner':True,'model_schema':schema(c,c['v168_tp_band'])}
+    if os.getenv('BZU_V1713_RETENTION','false').lower() in ('true','1','yes'):
+        out['v1713_policy']='V1713_ADAPTIVE_RETENTION'
+        if os.getenv('BZU_V1715_POSITION_INTELLIGENCE','false').lower() in ('true','1','yes'):out['v1715_policy']='V1715_POSITION_INTELLIGENCE'
+    return out
+
+def admission(c,z,history,now,htf=None,local=None,*,evidence_cache=None):
+    ev=evidence_cache.get(c) if evidence_cache is not None else evidence(c,history,now);cls=asset_class(c['symbol']);preferred=c['v167_route'] in PREF[cls]
+    # Rank structural plausibility and asset-conditioned evidence; never call a
+    # hand-authored score a win probability or extrapolate old stop outcomes.
+    f=c.get('v1685_features') or {};units=float(f.get('target_atr') or 100*abs(c['tp']-c['entry'])/c['entry'])
+    barriers=float(c.get('v1684_barrier_strength') or 0)
+    # Prior and exact observations remain distinct; weak routes can be researched in Shadow.
+    score=(2.5 if preferred else 0.)+3*ev['prior_r']+4*ev['exact_r']-.18*units-.22*barriers
+    # Confirm fresh local directional expansion, not a mandatory M15 alignment.
+    local=local or {};htf=htf or {};side=int(c['side']);route=c['v167_route']
+    expansion=(local.get('side')==side and float(local.get('er') or 0)>=.55 and float(local.get('move_atr') or 0)>=1.)
+    is_sweep=route in SWEEP_ROUTES
+    regime=htf.get('state','UNKNOWN')
+    # An isolated M1 ignition is not enough: require a directional M5 leg.
+    # Range sweeps retain independent entry logic, and new BOS can exit a flat.
+    reason=None
+    if (ev['exact_effective_n']>=12 and ev['exact_mean_r']<=-.25) or (ev['route_exact_effective_n']>=8 and ev['route_exact_mean_r']<=-.35):
+        reason='V171_NEGATIVE_EXACT_POLICY'
+    elif ev['n']>=8 and ev['observed_mean_r']<=-.35 and ev['prior_wr']<=.25 and not (ev['route_exact_effective_n']>=8 and ev['route_exact_mean_r']>0):
+        reason='V1711_PRIOR_ROUTE_WEAK'
+    elif route=='LOCAL_M1_IGNITION' and not expansion:
+        reason='V1711_IGNITION_NEEDS_LOCAL_STRUCTURE'
+    elif regime=='FLAT' and not (expansion or is_sweep):
+        reason='V1711_FLAT_WITHOUT_BREAK'
+    elif local.get('side')==-side and float(local.get('er') or 0)>=.65 and float(local.get('move_atr') or 0)>=1.5 and not is_sweep:
+        reason='V1711_LOCAL_OPPOSING'
+    if expansion:score+=1.
+    if regime=='FLAT' and not is_sweep:score-=.5
+    eligible=reason is None
+    return {'eligible':eligible,'status':reason or 'V1711_ASSET_DNA_PAPER','v1711_regime':regime,'v1711_local_expansion':expansion,'expected_r':0.,'expected_usd':0.,'p_fill':1.,'p_target':None,'v171_rank':score,'v171_evidence':ev,'v171_preferred':preferred,'net_tp_usd':z['v168_net_tp_usd'],'planned_loss_usd':z['portfolio_reserved_risk_usd'],'validated':False,'n':ev['exact_n'],'effective_n':ev['exact_effective_n']}
+
+def trend_series(item,now):
+    from types import SimpleNamespace
+    result={}
+    for key,step in (('candles_15m',900000),('_trend_h1',3600000)):
+        try:
+            rows=[SimpleNamespace(ts=int(x['t'])*1000,open=float(x['o']),high=float(x['h']),low=float(x['l']),close=float(x['c'])) for x in item.get(key,[]) if int(x['t'])*1000+step<=now]
+            rows=sorted(rows,key=lambda x:x.ts)
+            # Do not carry trend bands across gaps. Use last contiguous segment.
+            i=len(rows)-1
+            while i>0 and rows[i].ts-rows[i-1].ts==step:i-=1
+            rows=rows[i:] if rows else []
+            result[step]=[(x['ts']+step,x) for x in st.supertrend(rows) if x['ts']+step<=now]
+        except (KeyError,TypeError,ValueError,OverflowError):result[step]=[]
+    return result
+
+def protect(active,stop,peak,price,ts,tick,trends,min_gap=0.):
+    """After closed M1 only: +1.5 gross price-R -> lock +0.4 price-R NET
+    under modeled costs, then monotone SuperTrend. Never retroactive fills.
+    """
+    s=int(active['side']);e=float(active['entry']);d=float(active['risk'])
+    if peak<1.5 and not active.get('v171_locked'):return stop
+    # Account for modeled round-trip costs and stressed funding/slippage at lock.
+    f=float(active.get('v168_funding_reserve_rate',.0006));accrued=max(0.,float(active.get('funding_r',0.)))*d
+    lock=e+s*.4*d
+    for _ in range(4):
+        cost=cost_r(active,lock,partial=False)*d+.0004*max(e,lock)+f*e+accrued
+        lock=e+s*(.4*d+cost)
+    lock=directional_round(lock,tick,s)
+    if lock<=0 or s*(price-lock)<max(tick*.5,min_gap):return stop
+    new=lock
+    # After a substantial extension prefer the slower H1 band if aligned;
+    # otherwise M15. Never loosen the protected stop.
+    for step in ((3600000,900000) if peak>=3 else (900000,)):
+        values=[(t,v) for t,v in trends.get(step,[]) if t<=ts and ts-t<step]
+        if not values:continue
+        _,v=values[-1]
+        if v['side']!=s:continue
+        line=directional_round(v['line'],tick,-s)
+        if line>0 and s*(price-line)>=max(tick,min_gap) and s*(line-new)>0:new=line
+        break
+    if s*(new-stop)>tick*.5:
+        active.update(v171_locked=True,be_armed=True,stop_effective_ts=ts,trail_reason='V171_PROFIT_LOCK_RUNNER',action_alert={'code':POLICY,'level':'success','ts':ts,'title_ua':f'Profit-Lock Runner: SL {new}','detail_ua':'Стоп у модельній зоні прибутку; цінової стелі TP немає. Гепи, прослизання і funding можуть змінити фактичний результат.'})
+        return new
+    return stop

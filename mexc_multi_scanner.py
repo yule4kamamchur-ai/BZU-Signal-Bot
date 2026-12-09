@@ -46,7 +46,7 @@ from zoneinfo import ZoneInfo
 
 MEXC_BASE = (os.getenv("MEXC_FUTURES_BASE") or "https://api.mexc.com").rstrip("/")
 KYIV_TZ = ZoneInfo("Europe/Kyiv")
-SCANNER_VERSION = "Atlas v17.2.0 Crypto Risk15 PAPER"
+SCANNER_VERSION = "Atlas v17.1.2 Strategy / v17.2.0 Dashboard PAPER"
 SHADOW_IN_ACTIVE_HISTORY = False
 
 FAMILY_RISK_MULT = {
@@ -1208,9 +1208,7 @@ def _advance_single_slot(
                     "peak_r": 0.0,
                     "be_armed": False,
                 }
-                if active.get('v171_runner'):
-                    from mexc_position_v1715 import enabled as position_enabled,seed as position_seed
-                    if position_enabled():position_seed(active,now_ms,at_admission=True)
+                # New trades use the restored v17.1.2 lifecycle; no later policy seed.
                 if pick.get("signal_id"):
                     memory.setdefault("consumed_signals",{})[pick["signal_id"]]=now_ms
                 if pick.get("signal_event_key"):
@@ -2018,6 +2016,7 @@ def main() -> int:
     parser.add_argument("--notify",action="store_true")
     parser.add_argument("--manual-requests",type=Path,default=None)
     args=parser.parse_args()
+    for key,value in {'BZU_V168_PAPER':'true','BZU_V171_ASSET_DNA':'true','BZU_V170_CONFLUENCE':'true','BZU_V168_STRUCTURAL_PILOT':'true','BZU_V168_H1_DRAIN':'true'}.items():os.environ.setdefault(key,value)
     requests=json.loads(args.manual_requests.read_text()) if args.manual_requests else []
     run_cycle(args.output,args.memory,args.notify,manual_requests=requests)
     return 0

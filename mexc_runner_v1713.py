@@ -8,7 +8,7 @@ from bisect import bisect_right
 from types import SimpleNamespace
 from mexc_geometry import directional_round
 from mexc_opportunity import cost_r, funding_accrual
-from mexc_asset_dna_v171 import protect as legacy_protect
+from mexc_asset_dna_v171_carry import protect as legacy_protect
 from mexc_smc_v1686 import structure_map
 
 POLICY='V1713_ADAPTIVE_RETENTION'

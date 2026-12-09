@@ -29,28 +29,28 @@ class Profit168(unittest.TestCase):
         for side in (1,-1):
             with self.subTest(side=side):
                 c=candidate(side); z=p.size(c,{})
-                self.assertIsNotNone(z); self.assertGreaterEqual(z['portfolio_reserved_risk_usd'],4.4);self.assertLessEqual(z['portfolio_reserved_risk_usd'],15.)
+                self.assertIsNotNone(z); self.assertGreaterEqual(z['portfolio_reserved_risk_usd'],4.4);self.assertLessEqual(z['portfolio_reserved_risk_usd'],5.)
                 self.assertGreaterEqual(z['v168_net_tp_usd'],7.); self.assertLessEqual(z['position_usdt'],500.);self.assertEqual(c['stop'],100-side*1.5);self.assertEqual(c['tp'],100+side*3.75)
                 qty=z['position_usdt']/c['entry']; loss=qty*(c['risk']+p.price_cost(c,c['stop'],z['v168_funding_reserve_rate']));self.assertAlmostEqual(loss,z['portfolio_reserved_risk_usd'])
                 self.assertAlmostEqual(qty*(abs(c['tp']-c['entry'])-p.price_cost(c,c['tp'],z['v168_funding_reserve_rate'])),z['v168_net_tp_usd'])
     def test_invalid_economics_no_mutation_levels(self):
-        for c,reason in [(candidate(dist=.15),'V168_STOP_TOO_TIGHT'),(candidate(rr=1.6),'V168_TARGET_R_RANGE'),(candidate(dist=.5,rr=1.8),'V168_NET_TP_LT_7')]:
+        for c,reason in [(candidate(dist=.15),'V168_STOP_TOO_TIGHT'),(candidate(rr=1.6),'V168_TARGET_R_RANGE'),(candidate(dist=1.,rr=1.8),'V168_NET_TP_LT_7')]:
             e,s,t=c['entry'],c['stop'],c['tp'];self.assertIsNone(p.size(c,{}));self.assertEqual(c['alpha_execution_reason'],reason);self.assertEqual((e,s,t),(c['entry'],c['stop'],c['tp']))
     def test_contract_minimum_margin_and_no_risk_multipliers(self):
-        c=candidate();z=p.size(c,{});self.assertEqual(z,p.size({**c,'risk_multiplier':.001},{}));c['contract_spec']={**CONTRACT,'maxLeverage':1};self.assertIsNone(p.size(c,{}));self.assertEqual(c['alpha_execution_reason'],'V168_CONTRACT_LEVERAGE')
+        c=candidate();z=p.size(c,{});self.assertEqual(z,p.size({**c,'risk_multiplier':.001},{}));c['contract_spec']={**CONTRACT,'maxLeverage':1};self.assertIsNone(p.size(c,{}));self.assertEqual(c['alpha_execution_reason'],'V168_NET_TP_LT_7')
         c=candidate();c['contract_spec']={**CONTRACT,'minVol':100000};self.assertIsNone(p.size(c,{}))
-    def test_pending_or_unprotected_uses_one_of_five_slots(self):
+    def test_pending_or_unprotected_reserves_one_risk(self):
         c=candidate();z=p.size(c,{});k=p.slot(c['symbol']);b={'_v167_slots':[k],'_v168_asof':T,k+'_active':{**c,'sizing':z,'phase':'PENDING_LIMIT','pnl_usd':0.}}
-        other=candidate(symbol='LTC_USDT');self.assertIsNotNone(p.size(other,b))
-        b[k+'_active']['phase']='OPEN';self.assertIsNotNone(p.size(other,b));self.assertIsNone(p.size(c,b));self.assertEqual(c['alpha_execution_reason'],'V168_SYMBOL_BUSY')
+        other=candidate(symbol='LTC_USDT');self.assertIsNone(p.size(other,b));self.assertEqual(other['alpha_execution_reason'],'V168_ACTIVE_RISK_BUSY')
+        b[k+'_active']['phase']='OPEN';self.assertIsNone(p.size(other,b));self.assertIsNone(p.size(c,b));self.assertEqual(c['alpha_execution_reason'],'V168_SYMBOL_BUSY')
     def test_be_needs_stressed_costs_and_fresh_data(self):
         c=candidate();z=p.size(c,{});a=protected(c,z);self.assertEqual(p.exposure(a,T)[0],0.)
         for update in ({'stop':100.},{'v168_checked_ts':T-1},{'quality':'DATA_GAP'},{'data_gap':True},{'funding_status':'FUNDING_HISTORY_UNAVAILABLE'},{'stop_effective_ts':T+1},{'funding_r':1.}):
             with self.subTest(update=update):self.assertGreater(p.exposure({**a,**update},T)[0],0.)
     def test_be_not_margin_release(self):
         c=candidate();z=p.size(c,{});k=p.slot(c['symbol']);b={'_v167_slots':[k],'_v168_asof':T,k+'_active':protected(c,z)}
-        other=candidate(symbol='LTC_USDT',dist=1.);self.assertIsNotNone(p.size(other,b))
-        other=candidate(symbol='LTC_USDT',dist=4.);q=p.size(other,b);self.assertIsNotNone(q);self.assertLessEqual(z['position_usdt']+q['position_usdt'],1000.);self.assertLessEqual(z['v168_margin_usd']+q['v168_margin_usd'],200.+1e-8)
+        for dist in (1.,4.):
+            other=candidate(symbol='LTC_USDT',dist=dist);self.assertIsNone(p.size(other,b));self.assertEqual(other['alpha_execution_reason'],'V168_ACTIVE_RISK_BUSY')
     def test_compatible_prior_dedup_no_future_no_blind_admission(self):
         c=candidate();x=p.estimate(c,[],[],[],[],T);self.assertFalse(x['eligible']);self.assertEqual(x['status'],'INSUFFICIENT_COMPATIBLE_PRIOR')
         h=[hist(c,i) for i in range(3)];x=p.estimate(c,h,[],[],[],T);self.assertTrue(x['eligible']);self.assertGreater(x['expected_r'],0);self.assertEqual(x['source_counts']['OWN_PAPER'],3)
@@ -74,7 +74,7 @@ class Profit168(unittest.TestCase):
         # Synthetic *detector output* to exercise the real scanner admission; not historical trading results.
         with patch.object(st,'select',return_value=raw):
             book={};r=p.update(sc,book,state_fixture(b,T),{b['symbol']:b});self.assertEqual(r['open_count'],0);self.assertGreaterEqual(r['shadow_open'],1);self.assertTrue(any(a['v167_route']==p.ROUTES[0] and a['v168_tp_band']=='BASE' for a in book['v168_probes'].values()));self.assertIn('V168_FORECAST_UNCERTAIN',r['v168'][b['symbol']]['rejections'])
-            book={p.slot(b['symbol'])+'_history':[hist(candidate(),i) for i in range(3)]};r=p.update(sc,book,state_fixture(b,T),{b['symbol']:b});self.assertEqual(r['open_count'],1);a=p.positions(book)[0];self.assertEqual(a['alpha_profile'],p.PROFILE);self.assertIn(a['model_schema'],p.SCHEMAS);self.assertGreaterEqual(a['sizing']['v168_net_tp_usd'],7);self.assertGreaterEqual(r['reserved_usdt'],4.4);self.assertLessEqual(r['reserved_usdt'],15.);json.dumps(r,allow_nan=False)
+            book={p.slot(b['symbol'])+'_history':[hist(candidate(),i) for i in range(3)]};r=p.update(sc,book,state_fixture(b,T),{b['symbol']:b});self.assertEqual(r['open_count'],1);a=p.positions(book)[0];self.assertEqual(a['alpha_profile'],p.PROFILE);self.assertIn(a['model_schema'],p.SCHEMAS);self.assertGreaterEqual(a['sizing']['v168_net_tp_usd'],7);self.assertGreaterEqual(r['reserved_usdt'],4.4);self.assertLessEqual(r['reserved_usdt'],5.);json.dumps(r,allow_nan=False)
     def test_real_scan_integration_h1_drain(self):
         with tempfile.TemporaryDirectory() as d, patch.dict(os.environ,{'BZU_V164_PAPER':'true','BZU_V164_FLOW':'false','BZU_V166_PAPER':'true','BZU_V167_PAPER':'true','BZU_V168_PAPER':'true','BZU_V168_H1_DRAIN':'true'}):
             o,m=Path(d)/'state.json',Path(d)/'memory.json';s=sc.run_cycle(o,m,fetcher=mock_good);self.assertEqual(s['health']['status'],'OK');self.assertEqual(s['parallel_v164']['accounts'][p.PROFILE]['mode'],'PAPER_SEPARATE_ACCOUNT');self.assertEqual(s['parallel_v164']['accounts']['ST_M15_CONTROL']['mode'],'PAPER_SEPARATE_ACCOUNT');self.assertEqual(set(s['portfolio_research']),{'RANGE_ONLY'});self.assertTrue(s['h1_trend']['allow_new']);self.assertTrue(s['portfolio_research']['RANGE_ONLY']['allow_new']);self.assertEqual(s,json.loads(o.read_text()))
@@ -183,7 +183,7 @@ class Profit1681Fix(unittest.TestCase):
             book={p.slot(b['symbol'])+'_history':bh+fh};r=p.update(sc,book,state_fixture(b,T),{b['symbol']:b})
             self.assertEqual(r['open_count'],1);active=p.positions(book)[0];self.assertEqual(active['v168_tp_band'],'BASE');self.assertAlmostEqual(active['tp'],e+2.5)
             self.assertTrue(any(a['v168_tp_band']!='BASE' for a in book['v168_probes'].values()))
-            self.assertLessEqual(r['reserved_usdt'],15.);self.assertGreaterEqual(active['sizing']['v168_net_tp_usd'],7.);json.dumps(r,allow_nan=False)
+            self.assertLessEqual(r['reserved_usdt'],5.);self.assertGreaterEqual(active['sizing']['v168_net_tp_usd'],7.);json.dumps(r,allow_nan=False)
     def test_closed_paper_persists_exact_target_and_old_schema_still_settles(self):
         b,m,m15,h=fixture();b['funding_events']=[];raw=select(b,m,m15,h,'ST_M15_CONTROL');e=raw['entry'];raw.update(stop=e-1.5,tp=e+3.75,risk=1.5,rr=2.5,net_rr=2.3)
         for old in (False,True):

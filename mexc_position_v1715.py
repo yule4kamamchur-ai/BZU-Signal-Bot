@@ -16,7 +16,7 @@ M5=300000; M15=900000; H1=3600000; MAX_HOLD=18*H1
 
 def enabled():return all(os.getenv(key,'false').lower() in ('true','1','yes') for key in ('BZU_V1713_RETENTION','BZU_V1715_POSITION_INTELLIGENCE'))
 def mode(a):
-    if not (enabled() and a.get('v171_runner') and a.get('sizing')):return 'ORIGINAL_RUNNER'
+    if not ((enabled() or a.get('v1715_policy')) and a.get('v171_runner') and a.get('sizing')):return 'ORIGINAL_RUNNER'
     if a.get('_v1715_variant'):return a['_v1715_variant']
     return local_exit.VARIANT if local_exit.setting()=='PAPER' and local_exit.eligible(a) else 'ADAPTIVE'
 
