@@ -60,6 +60,7 @@ class AssetDNA(unittest.TestCase):
             first=bar(NOW,100,102.8,99.2,102.3);self.assertIsNone(life.advance(a,item([first]),NOW+60000,round_price=sc.round_price));self.assertTrue(a['v171_locked']);stop=a['stop'];self.assertGreaterEqual(side*(stop-100)-cost_r(a,stop,partial=False)-.0004*max(100,stop)-.0006*100,.4-1e-9);self.assertEqual(a['stop_effective_ts'],NOW+60000)
             self.assertIsNone(life.advance(a,item([first]),NOW+60000,round_price=sc.round_price));self.assertEqual(a['stop'],stop)
             second=bar(NOW+60000,102.3,103.4,102,103);self.assertIsNone(life.advance(a,item([first,second]),NOW+120000,round_price=sc.round_price))
+            self.assertGreater(side*(a['stop']-stop),0);stop=a['stop']
             third=bar(NOW+120000,103,103.2,100.1,100.4);result=life.advance(a,item([first,second,third]),NOW+180000,round_price=sc.round_price);self.assertEqual(result['reason'],'PROFIT_LOCK_STOP');self.assertEqual(result['exit'],stop)
     def test_runner_same_bar_stop_first_no_retroactive_lock(self):
         a=active(opened=NOW,v171_runner=True,alpha_exit_policy=d.POLICY);result=life.advance(a,item([packed(NOW,100,103,98,102.5)]),NOW+60000,round_price=sc.round_price);self.assertEqual(result['reason'],'STOP');self.assertFalse(a.get('v171_locked'))

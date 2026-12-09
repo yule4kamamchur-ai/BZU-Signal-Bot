@@ -99,13 +99,24 @@ class Context:
             if lo>0:return dict(low=lo,high=hi,kind='ATR_SCENARIO',step=300000,known_ts=ts,projected=True)
         return None
 
-def protect(a,stop,peak,price,ts,tick,trends,ctx,quality,review=None):
-    if not a.get('v1713_policy'):
+POST_TARGET_POLICY='V1712_ADAPTIVE_POST_TARGET'
+
+
+def protect(a,stop,peak,price,ts,tick,trends,ctx,quality,review=None,*,post_target_only=False):
+    # The restored strategy retains its original pre-target lifecycle. Reuse
+    # only the historical adaptive retention logic after the original target.
+    if post_target_only and (int(a['side'])*(float(a['entry'])+int(a['side'])*peak*float(a['risk'])-float(a['tp'])) < -tick*1e-6 and not (a.get('v1713_runner_state') or {}).get('initial_target_reached')):
+        return stop
+    if post_target_only:
+        a['v1712_post_target_policy']=POST_TARGET_POLICY
+    elif not a.get('v1713_policy'):
         a.update(v1713_policy=POLICY,v1713_migrated=True)
     # Funding accrued only through the decision timestamp; missing data never becomes settled.
     if 'funding_events' in ctx.item:funding_accrual(a,ctx.item,ts)
     s=int(a['side']);e=float(a['entry']);d=float(a['risk']);cur_r=s*(price-e)/d
-    old=stop;stop=legacy_protect(a,stop,peak,price,ts,tick,trends,min_gap=max(2*tick,.35*atr(ctx.closed(300000,ts))) if review is not None else 0.)
+    old=stop
+    if not post_target_only:
+        stop=legacy_protect(a,stop,peak,price,ts,tick,trends,min_gap=max(2*tick,.35*atr(ctx.closed(300000,ts))) if review is not None else 0.)
     peak_price=e+s*max(0.,peak)*d
     r=a.setdefault('v1713_runner_state',{})
     hit=r.get('initial_target_reached',False) or s*(peak_price-float(a['tp']))>=-tick*1e-6
@@ -129,7 +140,7 @@ def protect(a,stop,peak,price,ts,tick,trends,ctx,quality,review=None):
         proposed=min(desired,valid) if s==1 else max(desired,valid)
         shortfall=s*(desired-proposed)>tick*.5
         room=max(2*tick,.35*atr(ctx.closed(300000,ts))) if review is not None else tick
-        if review is not None and (shortfall or s*(price-proposed)<room):
+        if (review is not None or post_target_only) and (shortfall or s*(price-proposed)<room):
             shortfall=True  # do not chase a retraced price by moving SL one tick away
         elif proposed>0 and net_per_unit(a,proposed)>0 and s*(proposed-stop)>tick*.5:stop=proposed
         # Confirmed M5 swing, buffer by 0.15 ATR, only tighter and profitable.
@@ -142,8 +153,8 @@ def protect(a,stop,peak,price,ts,tick,trends,ctx,quality,review=None):
                 if candidate>0 and s*(price-candidate)>=room and s*(candidate-stop)>tick*.5 and net_per_unit(a,candidate)>0 and not (review and review.get('reason') in ('NORMAL_PULLBACK','ZONE_REACTION')):stop=candidate
                 break
     if s*(stop-old)>tick*.5:
-        a.update(v171_locked=True,be_armed=True,stop_effective_ts=ts,trail_reason=POLICY)
-        a['action_alert']=dict(code=POLICY,level='success',ts=ts,title_ua=f'Runner: SL {stop}',detail_ua='Новий рівень діє лише після закритої свічки; модельний прибуток не гарантований.')
+        a.update(v171_locked=True,be_armed=True,stop_effective_ts=ts,trail_reason=POST_TARGET_POLICY if post_target_only else POLICY)
+        a['action_alert']=dict(code=POST_TARGET_POLICY if post_target_only else POLICY,level='success',ts=ts,title_ua=f'Runner: SL {stop}',detail_ua='Новий рівень діє лише після закритої свічки; модельний прибуток не гарантований.')
     protected=max(0.,net_per_unit(a,stop));fraction=protected/maximum if maximum>0 else 0.
     r.update(asof_ts=ts,impulse=state,impulse_boundary=boundary,impulse_er=er,peak_price=peak_price,peak_net_usd=dollars(a,maximum),protected_net_usd=dollars(a,protected),retention_target_pct=round(retention*100),retention_actual_pct=round(min(1.,fraction)*100,1),retention_shortfall=shortfall,exit_pending=bool(state=='EXHAUSTED' and peak>=1.5 and a.get('be_armed')),initial_target_reached=hit)
     if hit and a.get('sizing'):
