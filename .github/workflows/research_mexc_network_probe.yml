@@ -1,0 +1,30 @@
+name: BZU MEXC research network smoke
+on:
+  push:
+    branches: [research/mexc-candle-cache-20261209]
+    paths:
+      - '.github/workflows/research_mexc_network_probe.yml'
+permissions:
+  contents: read
+jobs:
+  verify:
+    if: github.repository == 'yule4kamamchur-ai/BZU-Signal-Bot' && github.ref == 'refs/heads/research/mexc-candle-cache-20261209'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - name: Verify code and fetch one completed UTC day
+        run: |
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          python3 -m unittest -q test_download_mexc_candles
+          end="$(date -u +%F)"
+          start="$(date -u -d yesterday +%F)"
+          python3 download_mexc_candles.py --start "$start" --end "$end" --cache /tmp/bzu-smoke-cache --out smoke-export/mexc_replay_cache
+      - uses: actions/upload-artifact@v4
+        if: ${{ !cancelled() && hashFiles('smoke-export/mexc_replay_cache/manifest.json') != '' }}
+        with:
+          name: bzu-mexc-one-day-smoke
+          path: smoke-export/
+          retention-days: 14
