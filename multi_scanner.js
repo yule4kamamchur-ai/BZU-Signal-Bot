@@ -1114,7 +1114,7 @@
       }
     }
     const legacyEl=$('ms-legacy-drain'), legacy=latestData?.legacy_paper;
-    if(legacyEl) {legacyEl.textContent='';if(legacy){const p=document.createElement('p');p.className='ms-portfolio';p.textContent=`Legacy · лише супровід · нових входів немає · ${Object.values(legacy.slots||{}).filter(x=>x.active).length} відкр.`;legacyEl.appendChild(p);for(const slot of Object.values(legacy.slots||{})){const a=slot.active;if(!a)continue;const p=document.createElement('p');p.className='ms-portfolio';p.textContent=`${a.symbol} · ${a.side===1?'LONG':'SHORT'} · вхід ${a.entry} · SL ${a.stop} · TP ${a.tp} · PnL ${fmtSigned(a.pnl_usd)} USDT`;legacyEl.appendChild(p);}const p2=document.createElement('p');p2.className='ms-portfolio';p2.textContent=`Окремий журнал: ${(legacy.closed_history||[]).length} останніх закритих угод; повна історія збережена в пам’яті.`;legacyEl.appendChild(p2);}}
+    if(legacyEl) {legacyEl.textContent='';if(legacy){const p=document.createElement('p');p.className='ms-portfolio';p.textContent=`Legacy · лише супровід · нових входів немає · ${Object.values(legacy.slots||{}).filter(x=>x.active).length} відкр.`;legacyEl.appendChild(p);for(const slot of Object.values(legacy.slots||{})){const a=slot.active;if(!a)continue;const p=document.createElement('p');p.className='ms-portfolio';p.textContent=`${a.symbol} · ${a.side===1?'LONG':'SHORT'} · вхід ${a.entry} · SL ${a.stop} · TP ${a.tp} · PnL ${fmtSigned(a.pnl_usd)} USDT`;legacyEl.appendChild(p);}const p2=document.createElement('p');p2.className='ms-portfolio';p2.textContent=`Окремий журнал: ${(legacy.closed_history_count??(legacy.closed_history||[]).length)} останніх закритих угод; повна історія збережена в пам’яті.`;legacyEl.appendChild(p2);}}
     const v164=$('ms-v164-accounts'), v164Data=latestData?.parallel_v164;
     if (v164) {
       v164.textContent='';
@@ -1839,66 +1839,89 @@
     renderTable(latestData, updateChart);
   }
 
+  // Prefer the direct committed state, not two multi-hundred-KB downloads.
+  // The small event index stays on a 3s cadence. Probe the standby regularly
+  // and immediately on a failed/stale primary; only a full snapshot can alert.
   let eventPollLoading=false,lastFullPoll=0,lastEventSuccess=0;
   const EVENT_URL='./multi_scanner_events.json';
   const RAW_EVENT_URL=/^https:\/\/raw\.githubusercontent\.com\//.test(RAW_STATE_URL)?RAW_STATE_URL.replace(/multi_scanner_state\.json(?=\?|$)/,'multi_scanner_events.json'):'';
+  const stateSources=[...(RAW_EVENT_URL&&RAW_EVENT_URL!==RAW_STATE_URL?[{url:RAW_STATE_URL,eventUrl:RAW_EVENT_URL,label:'GitHub state'}]:[]),{url:STATE_URL,eventUrl:EVENT_URL,label:'Pages / worker'}];
+  let preferredStateLabel=stateSources[0].label;
+  const lastIndexProbe=new Map();
+  const STANDBY_PROBE_MS=12000;
+  const compareSnapshot=(a,b)=>snapshotClock(a)-snapshotClock(b)||Number(a?.updated_ts||0)-Number(b?.updated_ts||0);
+  function orderedStateSources(preferred){
+    return [...stateSources].sort((a,b)=>Number(b.label===preferred)-Number(a.label===preferred));
+  }
   function validEventIndex(d){return d?.schema===1&&d.main_profile==='V168_PROFIT_5_7'&&Number.isSafeInteger(d.revision)&&d.revision>0&&d.revision===snapshotClock(d)&&Array.isArray(d.active)&&Array.isArray(d.closed);}
+  async function fetchEventIndex(source){
+    lastIndexProbe.set(source.label,Date.now());
+    const c=new AbortController(),timer=setTimeout(()=>c.abort(),2500);
+    try{
+      const url=source.eventUrl;
+      const r=await fetch(`${url}${url.includes('?')?'&':'?'}t=${Math.floor(Date.now()/3000)}`,{cache:'no-store',credentials:'omit',signal:c.signal});
+      if(!r.ok)return null;
+      const d=await r.json();if(!validEventIndex(d))return null;
+      lastEventSuccess=Date.now();return d;
+    }catch(_){return null;}finally{clearTimeout(timer);}
+  }
   async function pollTradeEvents(){
     if(eventPollLoading)return;eventPollLoading=true;
-    const now=Date.now();
     try{
-      const urls=[EVENT_URL,...(RAW_EVENT_URL&&RAW_EVENT_URL!==RAW_STATE_URL?[RAW_EVENT_URL]:[])];
-      let requested=false;
-      const newer=d=>d&&(d.revision>snapshotClock(latestData)||(d.revision===snapshotClock(latestData)&&d.updated_ts>Number(latestData?.updated_ts||0)));
-      const indices=await Promise.all(urls.map(async url=>{
-        const c=new AbortController(),timer=setTimeout(()=>c.abort(),2500);
-        try{const r=await fetch(`${url}${url.includes('?')?'&':'?'}t=${Math.floor(now/3000)}`,{cache:'no-store',credentials:'omit',signal:c.signal});if(!r.ok)return null;const d=await r.json();if(!validEventIndex(d))return null;lastEventSuccess=Date.now();if(newer(d)){if(!eventSeen||eventSeen.revision<d.revision)eventSeen={revision:d.revision,at:Date.now()};if(!scanLoading&&!requested){requested=true;void loadScannerState();}}return d;}catch(_){return null;}finally{clearTimeout(timer);}
-      }));
-      const newest=indices.filter(Boolean).sort((a,b)=>b.revision-a.revision||b.updated_ts-a.updated_ts)[0];
-      if(newest)lastEventSuccess=Date.now();
-      const current=snapshotClock(latestData);
-      const changed=newest&&(newest.revision>current||(newest.revision===current&&newest.updated_ts>Number(latestData?.updated_ts||0)));
-      const fallback=Date.now()-lastFullPoll>=(Date.now()-lastEventSuccess<10000?30000:15000);
-      // The index never creates a trade or alert. Apply only the full committed snapshot.
-      if(!requested&&(changed||!latestData||fallback))await loadScannerState();
+      const [primary,standby]=orderedStateSources(preferredStateLabel);
+      let newest=await fetchEventIndex(primary),source=primary;
+      // A fresh primary revision should never wait for the standby timeout.
+      if(standby&&(!newest||compareSnapshot(newest,latestData)<=0)&&(!newest||compareSnapshot(newest,latestData)<0||Date.now()-(lastIndexProbe.get(standby.label)||0)>=STANDBY_PROBE_MS)){
+        const other=await fetchEventIndex(standby);
+        if(other&&(!newest||compareSnapshot(other,newest)>0)){newest=other;source=standby;}
+      }
+      const changed=newest&&compareSnapshot(newest,latestData)>0;
+      const healthy=Date.now()-lastEventSuccess<10000;
+      const fallback=Date.now()-lastFullPoll>=(healthy?30000:15000);
+      if(changed){
+        preferredStateLabel=source.label;
+        if(!eventSeen||eventSeen.revision<newest.revision)eventSeen={revision:newest.revision,at:Date.now()};
+      }
+      // An index is only a hint. Never render a trade from this compact file.
+      const late=latestData&&Date.now()-Number(latestData.updated_ts||0)>=Number(latestData.health?.expected_interval_sec||300)*1000;
+      if(changed||!latestData||fallback)await loadScannerState(source.label,changed?newest:null,!healthy||Boolean(late));
     }finally{eventPollLoading=false;}
   }
 
-  async function loadScannerState() {
+  async function loadScannerState(preferred=preferredStateLabel,target=null,checkStandby=false) {
     if (scanLoading) return;
     scanLoading = true;lastFullPoll=Date.now();
-    const endpoints = [{url:STATE_URL,label:'Pages / worker'}];
-    // Public repository snapshot, bypassing the Pages deployment queue. Never send credentials.
-    if (/^https:\/\/raw\.githubusercontent\.com\//.test(RAW_STATE_URL)) endpoints.push({url:RAW_STATE_URL,label:'GitHub state'});
-    let success = 0; const failures=[];
+    const endpoints=orderedStateSources(preferred),previous=latestData;
+    let success=0;const failures=[];
     async function poll({url,label}) {
       const requestedAt=Date.now();
-      const controller = new AbortController();
-      const timer=setTimeout(()=>controller.abort(),6000);
+      const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),6000);
       try {
-        const response=await fetch(`${url}${url.includes('?')?'&':'?'}t=${Math.floor(Date.now()/3000)}`, {cache:'no-store',signal:controller.signal,credentials:'omit'});
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const response=await fetch(`${url}${url.includes('?')?'&':'?'}t=${Math.floor(Date.now()/3000)}`,{cache:'no-store',signal:controller.signal,credentials:'omit'});
+        if(!response.ok)throw new Error(`HTTP ${response.status}`);
         const data=await response.json();
-        if(data.main_profile!=='V168_PROFIT_5_7') throw new Error('Очікуємо перший скан основного профілю 5/7');
-        if (!Array.isArray(data.instruments) || !Number.isFinite(snapshotClock(data)) || snapshotClock(data)<=0) throw new Error('Invalid snapshot');
+        if(data.main_profile!=='V168_PROFIT_5_7')throw new Error('Очікуємо перший скан основного профілю 5/7');
+        if(!Array.isArray(data.instruments)||!Number.isFinite(snapshotClock(data))||snapshotClock(data)<=0)throw new Error('Invalid snapshot');
         success++;
-        // Failed-cycle heartbeat can be newer than the last successful analysis.
-        if (!latestData || snapshotClock(data)>snapshotClock(latestData) || (snapshotClock(data)===snapshotClock(latestData) && Number(data.updated_ts||0)>Number(latestData.updated_ts||0))) {
+        // Monotonic state and notification delivery, including failure heartbeats.
+        if(!latestData||compareSnapshot(data,latestData)>0){
           const receivedAt=Date.now(),ready=Number(data.dashboard_delivery?.state_ready_ts||0);
           deliveryMetrics={revision:snapshotClock(data),downloadMs:Math.max(0,receivedAt-requestedAt),readyAgeMs:ready>0&&receivedAt>=ready?receivedAt-ready:null,telegramDeltaMs:Number(data.dashboard_delivery?.telegram_api_done_ts)>0?receivedAt-Number(data.dashboard_delivery.telegram_api_done_ts):null,indexToStateMs:eventSeen?.revision===snapshotClock(data)?Math.max(0,receivedAt-eventSeen.at):null};
-          latestData=data; snapshotSource=label; scannerFetchError=false;
-          checkSlotAlerts(latestData); renderAll(true);
+          latestData=data;snapshotSource=label;scannerFetchError=false;preferredStateLabel=label;
+          checkSlotAlerts(latestData);renderAll(true);
         }
-      } catch (e) { failures.push(`${label}: ${e.name==='AbortError'?'timeout':e.message}`); }
-      finally { clearTimeout(timer); }
+        return data;
+      }catch(e){failures.push(`${label}: ${e.name==='AbortError'?'timeout':e.message}`);return null;}
+      finally{clearTimeout(timer);}
     }
     try {
-      await Promise.all(endpoints.map(poll));
-      scannerFetchError=success===0;
-      fetchDetails=failures.join('\n');
-      if(latestData) refreshDecisionStatus();
-      else {const el=$('ms-updated'); if(el) el.textContent='⚠ Немає зліпка MEXC — перевірте worker / GitHub Actions';}
-    } finally { scanLoading=false; }
+      const first=await poll(endpoints[0]);
+      const stale=first&&(!Number(first.updated_ts)||Date.now()-Number(first.updated_ts)>(Number(first.health?.expected_interval_sec||300)+60)*1000||['FAILED_DATA','FAILED_CYCLE'].includes(first.health?.status));
+      if(endpoints[1]&&(!first||stale||(target&&compareSnapshot(first,target)<0)||(previous&&compareSnapshot(first,previous)<0)||(checkStandby&&compareSnapshot(first,previous)<=0)))await poll(endpoints[1]);
+      scannerFetchError=success===0;fetchDetails=failures.join('\n');
+      if(latestData)refreshDecisionStatus();
+      else{const el=$('ms-updated');if(el)el.textContent='⚠ Немає зліпка MEXC — перевірте worker / GitHub Actions';}
+    }finally{scanLoading=false;}
   }
 
   function wireBannerClick() {

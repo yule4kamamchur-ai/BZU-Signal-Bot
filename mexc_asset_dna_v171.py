@@ -50,6 +50,29 @@ def evidence(c,history,now):
     rt=[(v,w) for _,v,w in route_exact.values()];rw=sum(w for _,w in rt);rs=sum(v*w for v,w in rt)
     return dict(n=len(vals),prior_r=sum(vals)/(8+len(vals)),observed_mean_r=mean(vals) if vals else None,prior_wr=sum(v>0 for v in vals)/len(vals) if vals else None,exact_n=len(new),exact_effective_n=ew,exact_mean_r=total/ew if ew else None,exact_r=total/(8+ew),route_exact_n=len(rt),route_exact_effective_n=rw,route_exact_mean_r=rs/rw if rw else None)
 
+class EvidenceCache:
+    """Scan-local index over the frozen history + probe-history snapshot.
+
+    Preserve original iteration order, dedup rules and floating-point sums.
+    Never store evidence across scans or share mutable results with candidates.
+    """
+    def __init__(self, history, now):
+        self.now=now
+        self.groups={}
+        self.cache={}
+        for row in history:
+            if row.get('symbol'):
+                key=(asset_class(row['symbol']),row.get('side'),row.get('v167_route'))
+                self.groups.setdefault(key,[]).append(row)
+
+    def get(self,c):
+        key=(c['symbol'],c['side'],c['v167_route'],c['order_type'],c.get('model_schema'))
+        if key not in self.cache:
+            group=(asset_class(c['symbol']),c['side'],c['v167_route'])
+            self.cache[key]=evidence(c,self.groups.get(group,()),self.now)
+        return dict(self.cache[key])
+
+
 def _pivots(rows,side,step,depth=2):
     # side=1 -> lows behind long, side=-1 -> highs behind short.
     for i in range(depth,len(rows)-depth):
@@ -97,8 +120,8 @@ def displaced(c,series,zones,now):
 def tag(c):
     return {**c,'v171_asset_class':asset_class(c['symbol']),'alpha_exit_policy':POLICY,'v171_runner':True,'model_schema':schema(c,c['v168_tp_band'])}
 
-def admission(c,z,history,now,htf=None,local=None):
-    ev=evidence(c,history,now);cls=asset_class(c['symbol']);preferred=c['v167_route'] in PREF[cls]
+def admission(c,z,history,now,htf=None,local=None,*,evidence_cache=None):
+    ev=evidence_cache.get(c) if evidence_cache is not None else evidence(c,history,now);cls=asset_class(c['symbol']);preferred=c['v167_route'] in PREF[cls]
     # Rank structural plausibility and asset-conditioned evidence; never call a
     # hand-authored score a win probability or extrapolate old stop outcomes.
     f=c.get('v1685_features') or {};units=float(f.get('target_atr') or 100*abs(c['tp']-c['entry'])/c['entry'])

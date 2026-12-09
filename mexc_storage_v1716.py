@@ -67,8 +67,11 @@ def archive_diagnostics(memory, directory):
     Pre-cycle call prevents the old rolling limits from deleting pre-upgrade data.
     Batch to avoid rewriting a growing archive on each GitHub cycle.
     """
-    streams=[(memory.get('opportunity_ledger',{}),'observations','opportunity_observations',256,512,None),
-             (memory.get('parallel_v164',{}),'samples','microstructure_samples',128,128,memory.get('parallel_v164',{}).get('sample_fields'))]
+    # Same maximum hot counts (767 observations / 255 samples), but larger
+    # batches reduce new archive-file and manifest overhead. Existing chunks
+    # are immutable; read_stream supports different chunk lengths.
+    streams=[(memory.get('opportunity_ledger',{}),'observations','opportunity_observations',128,640,None),
+             (memory.get('parallel_v164',{}),'samples','microstructure_samples',64,192,memory.get('parallel_v164',{}).get('sample_fields'))]
     for book,key,name,keep,batch,fields in streams:
         rows=book.get(key,[]);n=max(0,(len(rows)-keep)//batch*batch)
         if n:
@@ -145,6 +148,63 @@ def compact_public(state):
         state['top_pick']={'symbol':state['top_pick']['symbol']}
 
 
-def metrics(memory,state):
+def compact_retired_summaries(memory):
+    """Drop redundant cached presentation copies only in closed research books.
+
+    Verify that the exact ordered rows still exist as the suffix of the
+    original research history. Never change the history itself, active
+    positions, learner windows, or a book that has not been retired.
+    The count remains available in the public summary.
+    """
+    removed=0
+    for book in memory.values():
+        if not isinstance(book,dict) or book.get('positions'):
+            continue
+        summary=book.get('v168_archived_summary')
+        history=book.get('history')
+        if not isinstance(summary,dict) or summary.get('v168_retirement')!='ARCHIVED' or not isinstance(history,list):
+            continue
+        rows=summary.get('recent_trades')
+        if not isinstance(rows,list) or not rows or len(rows)>len(history) or rows!=history[-len(rows):]:
+            continue
+        copy=dict(summary);copy['recent_trades_count']=len(copy.pop('recent_trades'))
+        book['v168_archived_summary']=copy
+        removed+=len(rows)
+    return removed
+
+
+def compact_dashboard_research(state):
+    """Remove only duplicate research presentation rows, never the ledger.
+
+    Current dashboard has no research detail tables. Keep profile statistics,
+    asset summaries and active positions for diagnostics; research trades are
+    available in the canonical memory and archive exporter. The main profile,
+    visible slots, closed_history, notifications and charts are not touched.
+    """
+    if state.get('main_profile') != 'V168_PROFIT_5_7':
+        return
+    def light(summary):
+        if not isinstance(summary,dict) or not isinstance(summary.get('recent_trades'),list):return summary
+        result=dict(summary);result['recent_trades_count']=len(result.pop('recent_trades'))
+        return result
+    if 'h1_trend' in state:state['h1_trend']=light(state['h1_trend'])
+    if isinstance(state.get('portfolio_research'),dict):
+        state['portfolio_research']={name:light(summary) for name,summary in state['portfolio_research'].items()}
+    legacy=state.get('legacy_paper')
+    if isinstance(legacy,dict):
+        legacy=dict(legacy);state['legacy_paper']=legacy
+        if isinstance(legacy.get('slots'),dict):legacy['slots']=dict(legacy['slots'])
+        if isinstance(legacy.get('closed_history'),list):
+            legacy['closed_history_count']=len(legacy['closed_history'])
+            legacy.pop('closed_history')
+        for k,slot in list((legacy.get('slots') or {}).items()):
+            if isinstance(slot,dict) and isinstance(slot.get('history'),list):
+                # copy before pruning: legacy summaries can share references.
+                clean=dict(slot);clean['history_count']=len(clean.pop('history'))
+                legacy['slots'][k]=clean
+    state['dashboard_research_mode']='SUMMARY_ONLY_MEMORY_RETAINED'
+
+
+def metrics(memory,state,*,measure_dashboard=True):
     streams=memory.get(KEY,{}).get('streams',{})
-    return {'mode':'HOT_COLD_V1716','archived_observations':streams.get('opportunity_observations',{}).get('count',0),'archived_samples':streams.get('microstructure_samples',{}).get('count',0),'hot_observations':len(memory.get('opportunity_ledger',{}).get('observations',[])),'hot_samples':len(memory.get('parallel_v164',{}).get('samples',[])),'archive_chunks':sum(len(x['chunks']) for x in streams.values()),'archived_evicted_rows':sum(x['count'] for k,x in streams.items() if k not in ('opportunity_observations','microstructure_samples')),'memory_bytes':size(memory),'dashboard_bytes':size(state)}
+    return {'mode':'HOT_COLD_V1716','archived_observations':streams.get('opportunity_observations',{}).get('count',0),'archived_samples':streams.get('microstructure_samples',{}).get('count',0),'hot_observations':len(memory.get('opportunity_ledger',{}).get('observations',[])),'hot_samples':len(memory.get('parallel_v164',{}).get('samples',[])),'archive_chunks':sum(len(x['chunks']) for x in streams.values()),'archived_evicted_rows':sum(x['count'] for k,x in streams.items() if k not in ('opportunity_observations','microstructure_samples')),'memory_bytes':size(memory),'dashboard_bytes':size(state) if measure_dashboard else 0}

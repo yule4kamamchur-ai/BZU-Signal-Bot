@@ -502,6 +502,8 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True,manual_requests=()):
     probe_history=[h for h in book.get('v168_probe_history',[]) if old_evidence(h)]
     probe_unfilled=[h for h in book.get('v168_probe_unfilled',[]) if old_evidence(h)]
     transfers=[(h,source) for h,source in transfers if old_evidence(h)]
+    evidence_history=history+probe_history
+    dna_cache=dna.EvidenceCache(evidence_history,now) if dna.enabled() else None
     for sym,(base,raw,m1,m5,m15,h1,h4) in data.items():
         series=(m1,m5,m15,h1,h4)
         event_index=None
@@ -575,7 +577,7 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True,manual_requests=()):
                     if z is None:
                         option['reason']=c.get('alpha_execution_reason');rejections.append(option['reason']);continue
                     d['candidates']+=1
-                    meta=dna.admission(c,z,history+probe_history,now,htf_ctx,local);c['v167_expected']=meta
+                    meta=dna.admission(c,z,evidence_history,now,htf_ctx,local,evidence_cache=dna_cache);c['v167_expected']=meta
                     option.update(v171_asset_class=c['v171_asset_class'],v171_entry=c.get('v171_entry'),v171_evidence=meta['v171_evidence'],v171_preferred=meta['v171_preferred'],net_tp_usd=z['v168_net_tp_usd'],planned_loss_usd=z['portfolio_reserved_risk_usd'],risk_status=z.get('v171_risk_status'),expected_usd=None)
                     watch_pool.append(c)
                     actual=size(c,book,cap)
@@ -593,7 +595,7 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True,manual_requests=()):
                 option['forecast_features']=c['v1685_features']
                 f=forecast.get('1080')
                 c['v1684_raw_tp']=f['p_tp'] if f and c['v1685_features'] else None
-                c['v1684_predicted_tp'],cal_n=potential.calibrate(c,c['v1684_raw_tp'],history+probe_history,now)
+                c['v1684_predicted_tp'],cal_n=potential.calibrate(c,c['v1684_raw_tp'],evidence_history,now)
                 option.update(analogue_p_tp=c['v1684_raw_tp'],forecast_p_tp=c['v1684_predicted_tp'],calibration_n=cal_n)
                 option['barrier_strength']=c.get('v1684_barrier_strength',0)
                 if z is None:

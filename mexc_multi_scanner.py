@@ -1672,13 +1672,40 @@ def run_scan(*, fetcher=_http_json, now_ms: int | None=None, deposit=100., risk_
         "watch_count":sum(r["status"]=="WATCH" for r in ranked),"errors":errors, **({"_v164_inputs":research_inputs,"_v164_flow":micro} if parallel_on or memory.get(parallel.KEY) else {})}
 
 
-def _atomic_write(path: Path, payload: dict[str, Any]) -> None:
+def _json_bytes(payload: dict[str, Any]) -> bytes:
+    return json.dumps(payload, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
+
+
+def _atomic_write_bytes(path: Path, payload: bytes) -> None:
     tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(payload, ensure_ascii=False, separators=(",", ":"), allow_nan=False), encoding="utf-8")
+    tmp.write_bytes(payload)
     tmp.replace(path)
 
 
-def maybe_notify(state: dict[str, Any], memory_path: Path, *, cooldown_sec: int = 2700) -> list[str]:
+def _atomic_write(path: Path, payload: dict[str, Any]) -> None:
+    _atomic_write_bytes(path, _json_bytes(payload))
+
+
+def _dashboard_bytes(state: dict[str, Any]) -> bytes:
+    # Fixed-point byte count. Only the width of the integer itself can change.
+    storage=state['system_storage']
+    storage.setdefault('dashboard_bytes',0)
+    first=_json_bytes(state)
+    initial=storage['dashboard_bytes']
+    base=len(first)-len(str(initial))
+    exact=base+len(str(base))
+    while exact!=base+len(str(exact)):
+        exact=base+len(str(exact))
+    if exact==initial:
+        return first
+    storage['dashboard_bytes']=exact
+    raw=_json_bytes(state)
+    if len(raw)!=exact:
+        raise ValueError('Dashboard byte-count invariant failed')
+    return raw
+
+
+def maybe_notify(state: dict[str, Any], memory_path: Path, *, cooldown_sec: int = 2700, memory: dict[str, Any] | None = None) -> list[str]:
     """Event-driven Telegram notifications strictly tied to trade lifecycle:
     1) Trade actually OPEN (never PENDING_LIMIT, never WATCH/WAIT, never time-repeated)
     2) Stop-loss changed on an OPEN trade
@@ -1688,12 +1715,20 @@ def maybe_notify(state: dict[str, Any], memory_path: Path, *, cooldown_sec: int 
     chat_id = os.getenv("TELEGRAM_CHAT_ID", "")
     if not token or not chat_id or (state.get("main_profile") and state.get("main_status") != "OK"):
         return []
-    mem: dict[str, Any] = {}
-    if memory_path.is_file():
+    # run_cycle already holds the ledger lock and has just persisted the packed
+    # memory. Reuse it instead of loading another 10+ MB JSON object. Copy only
+    # notification fields so failed persistence cannot mutate the caller's copy.
+    original: dict[str, Any] = {} if memory is None else memory
+    if memory is None and memory_path.is_file():
         try:
-            mem = json.loads(memory_path.read_text(encoding="utf-8"))
+            original = json.loads(memory_path.read_text(encoding="utf-8"))
         except (OSError, ValueError) as exc:
             raise RuntimeError("Cannot safely read scanner memory for notification") from exc
+    mem=dict(original)
+    notification_keys=('sent','tg_trade_state','tg_closed_sent')
+    for key in notification_keys:
+        if key in original:
+            mem[key]=deepcopy(original[key])
 
     profile = state.get("main_profile") or "LEGACY"
     now_ms = int(state.get("last_attempt_ts", state["updated_ts"]))
@@ -1763,7 +1798,8 @@ def maybe_notify(state: dict[str, Any], memory_path: Path, *, cooldown_sec: int 
     if len(tg_closed) > 200:
         mem["tg_closed_sent"] = dict(sorted(tg_closed.items(), key=lambda kv: int(kv[1]))[-200:])
     mem["sent"] = {k: v for k, v in legacy_sent.items() if now_sec - int(v) < 86400}
-    _atomic_write(memory_path, mem)
+    if any(key not in original or mem[key]!=original[key] for key in notification_keys):
+        _atomic_write(memory_path, mem)
     return notified
 
 
@@ -1814,7 +1850,7 @@ def run_cycle(output: Path, memory_path: Path, notify=False, *, fetcher=_http_js
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         from mexc_storage_v17181 import load_memory,pack_memory,archive_health
         mem=load_memory(memory_path) if memory_path.exists() else {}
-        from mexc_storage_v1716 import archive_diagnostics,flush_staged,compact_public,metrics,ARCHIVE,size
+        from mexc_storage_v1716 import archive_diagnostics,flush_staged,compact_public,compact_dashboard_research,compact_retired_summaries,metrics,ARCHIVE
         archive_dir=memory_path.parent/ARCHIVE
         storage_started=time.monotonic()
         archive_diagnostics(mem,archive_dir)
@@ -1973,16 +2009,19 @@ def run_cycle(output: Path, memory_path: Path, notify=False, *, fetcher=_http_js
         archive_diagnostics(mem,archive_dir)
         flush_staged(mem,archive_dir)
         compact_public(state)
+        compact_dashboard_research(state)
+        compact_retired_summaries(mem)
         # UI-only bounded event journal; never interfere with trade persistence.
         try:
             from mexc_notification_center_v172 import update as update_notifications
             update_notifications(state, output)
         except Exception as exc:
             logging.warning("Dashboard notification journal unavailable: %s", type(exc).__name__)
-        state['system_storage']=metrics(mem,state)
+        state['system_storage']=metrics(mem,state,measure_dashboard=False)
         packed_memory=pack_memory(mem)
+        packed_bytes=_json_bytes(packed_memory)
         state['system_storage']['decoded_memory_bytes']=state['system_storage']['memory_bytes']
-        state['system_storage']['memory_bytes']=size(packed_memory)
+        state['system_storage']['memory_bytes']=len(packed_bytes)
         state['system_storage']['archive_health']=archive_health(mem,archive_dir)
         state['system_storage']['encoding']='ATLAS_ROWS_V1'
         state['opportunity_intelligence']['observations']=state['system_storage']['hot_observations']+state['system_storage']['archived_observations']
@@ -1991,20 +2030,18 @@ def run_cycle(output: Path, memory_path: Path, notify=False, *, fetcher=_http_js
             state['parallel_v164']['sample_bytes']=mem.get('parallel_v164',{}).get('sample_bytes',0)
         state['health']['timings']['storage_s']=round(storage_pre+time.monotonic()-storage_started,3)
         state["dashboard_delivery"]={"state_ready_ts":int(time.time()*1000)}
-        # Exact compact JSON size (including the size field itself).
-        for _ in range(3):state['system_storage']['dashboard_bytes']=size(state)
-        # Fail before advancing the persisted ledger if public JSON is invalid.
-        json.dumps(state, ensure_ascii=False, allow_nan=False)
-        _atomic_write(memory_path,packed_memory); _atomic_write(output,state)
+        # Validate both byte payloads before committing either. Reuse the exact
+        # serialized bytes; do not encode the same multi-MB ledger twice.
+        dashboard_bytes=_dashboard_bytes(state)
+        _atomic_write_bytes(memory_path,packed_bytes); _atomic_write_bytes(output,dashboard_bytes)
         print(f"[MULTI-SCANNER] assets={len(state['instruments'])}/{len(INSTRUMENTS)} fresh={fresh_count} status={state['health']['status']} timings={state['health']['timings']} errors={state['errors']}",flush=True)
         if notify and state["health"]["status"]!="FAILED_DATA":
             try:
-                notified=maybe_notify(state,memory_path)
+                notified=maybe_notify(state,memory_path,memory=packed_memory)
                 if notified:
                     # The Telegram API acknowledged at least one event, not proof of device delivery.
                     state['dashboard_delivery'].update(telegram_api_done_ts=int(time.time()*1000),telegram_events=notified)
-                    for _ in range(3):state['system_storage']['dashboard_bytes']=size(state)
-                    _atomic_write(output,state)
+                    _atomic_write_bytes(output,_dashboard_bytes(state))
             except Exception as exc: logging.warning("Telegram delivery failed: %s",type(exc).__name__)
         return state
 
