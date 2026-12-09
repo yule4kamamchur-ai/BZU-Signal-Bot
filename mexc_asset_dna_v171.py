@@ -117,6 +117,39 @@ def displaced(c,series,zones,now):
         if len(out)>=2:break
     return out,'V171_NO_DISPLACED_STRUCTURE' if not out else 'V171_DISPLACED_LIMIT'
 
+def market_variant(c,series,now):
+    """Keep an independently READY MARKET signal, not a converted pending LIMIT.
+    Same confirmed H1 anchors, stop band, spread and cost requirements as DNA.
+    Rebuild TP for the actual executable entry; never chase a displaced level.
+    """
+    if c.get('order_type')!='MARKET' or c.get('status')!='READY' or c.get('rejection_codes'):return None
+    try:
+        s=int(c['side']);tick=float(c['tick']);bid=float(c['bid']);ask=float(c['ask']);old_stop=float(c['stop']);old_entry=float(c['entry'])
+        if s not in (-1,1) or not all(math.isfinite(v) and v>0 for v in (tick,bid,ask,old_stop,old_entry)) or bid>ask:return None
+        q=ask if s==1 else bid;e=directional_round(q,tick,s)
+        if abs(old_entry-q)>tick*1.01 or s*(e-old_stop)<=0:return None
+    except (KeyError,ValueError,TypeError,OverflowError):return None
+    five=complete(series[1],300000,now);hour=complete(series[3],3600000,now)
+    if not contiguous(five,300000,16) or not contiguous(hour,3600000,12) or now-five[-1].ts-300000>=300000 or now-hour[-1].ts-3600000>=3600000:return None
+    ah=scale(hour)
+    if not ah:return None
+    stops=[]
+    for anchor,known in _pivots(hour[-96:],s,3600000):
+        stop=directional_round(anchor-s*max(2*tick,.1*ah),tick,-s);d=s*(e-stop)
+        if stop>0 and H1_STOP_MIN-1e-10<=d/e<=H1_STOP_MAX+1e-10 and s*(old_stop-stop)>=-tick*1e-6 and s*((bid if s==1 else ask)-stop)>0 and ask-bid<=.20*d:
+            stops.append((d,stop,anchor,known))
+    if not stops:return None
+    d,stop,anchor,known=min(stops);cost=rates(c['symbol'],'MARKET')
+    # Original detector TP is preserved only if its structural level remains
+    # valid with the new stop. Otherwise potential_targets searches fresh zones.
+    tp=float(c['tp']);kind=c.get('target_kind')
+    if kind=='SMC_PLACEHOLDER' or not math.isfinite(tp) or s*(tp-e)<1.8*d:
+        tp=e+s*d;kind='SMC_PLACEHOLDER'
+    return {**c,**cost,'entry':e,'stop':stop,'risk':d,'tp':tp,'target_kind':kind,'order_type':'MARKET','maker_pullback':False,
+            'fee_rate':(cost['entry_fee_rate']+cost['exit_fee_rate'])/2,'slippage_rate':(cost['entry_slip_rate']+cost['exit_slip_rate'])/2,
+            'spread_cost_rate':st.EXTRA_SPREAD+(ask-bid)/(2*e),'v1684_entry_optimizer':True,'structural_anchor':anchor,
+            'v171_entry':{'kind':'MARKET_H1_CONFIRMED','level':e,'known':now,'h1_anchor':anchor,'h1_known':known}}
+
 def tag(c):
     return {**c,'v171_asset_class':asset_class(c['symbol']),'alpha_exit_policy':POLICY,'v171_runner':True,'model_schema':schema(c,c['v168_tp_band'])}
 

@@ -169,6 +169,12 @@
       return {label:limit?'ЛІМІТКА ГОТОВА':'ВХІД ГОТОВИЙ',cls:'ms-pill-ready',direction:sideLabel,directionSide:side,actionable:true,showLevels:true,
         reason:limit?'Підтверджена лімітна ціна':'Підтверджений ринковий сигнал',extra:''};
     }
+    const cancellation=item.limit_cancelled;
+    if(cancellation?.reason==='LIMIT_PRICE_MOVED_AWAY' || cancellation?.reason==='LIMIT_REPLACED_BY_MARKET'){
+      const replacement=cancellation.replacement_symbol?` (${String(cancellation.replacement_symbol).replace('_USDT','')})`:'';
+      return {label:'LIMIT СКАСОВАНО',cls:'ms-pill-watch',direction:marketLabel,directionSide:0,actionable:false,showLevels:false,
+        reason:cancellation.reason==='LIMIT_PRICE_MOVED_AWAY'?'Ціна відійшла від рівня входу':'Пріоритет підтвердженого MARKET'+replacement,extra:''};
+    }
     const codes = new Set(item.rejection_codes || []);
     for (const k of String(item.geometry_reason || '').split(',')) if(k) codes.add(k.trim());
     const serverLabel = String(item.status_ua || '');

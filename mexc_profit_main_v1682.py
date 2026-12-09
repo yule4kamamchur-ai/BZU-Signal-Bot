@@ -57,6 +57,8 @@ def publish(sc,state,memory):
         # Strip old trade/idea fields and never expose a legacy READY or position.
         row.update(main_profile=PROFILE,status='WATCH',status_ua='СПОСТЕРІГАЄМО',side=0,side_ua='—',setup=None,setup_ua=None,family=None,entry=None,stop=None,tp=None,rr=None,sizing=None,order_type=None,phase=None,signal_id=None,signal_event_key=None,opened_ts=None,stop_effective_ts=None,be_trigger=None,be_armed=False,tp1=None,tp1_enabled=False,tp1_hit=False,stale_tightened=False,action_alert=None,time_stop_countdown_min=None,research_variant=None,geometry_reason=None,min_rr=None,cluster_locked=False,rejection_codes=[],candidate_count=d.get('candidates',0),reason_ua='Очікуємо структурну можливість',score=0)
         row['v168_diagnostics']=d
+        if d.get('limit_cancelled'):row['limit_cancelled']=d['limit_cancelled']
+        else:row.pop('limit_cancelled',None)
         if not valid:
             row.update(analysis_fresh=False,reason_ua='Профіль 5/7 не оновлено',status_ua='ДАНІ НЕСВІЖІ',rejection_codes=['V168_PROFILE_UNAVAILABLE'])
         else:

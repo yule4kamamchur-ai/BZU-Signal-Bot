@@ -20,6 +20,7 @@ import mexc_confluence_v170 as confluence
 import mexc_early_v1687 as early
 import mexc_decision_v1688 as decision
 import mexc_asset_dna_v171 as dna
+import mexc_pending_priority as pending_priority
 from mexc_direction import closed_prefix
 from mexc_equity_v165 import equity
 from mexc_geometry import POLICY, directional_round
@@ -347,7 +348,7 @@ def potential_targets(c,series,now,smc_zones=()):
         if x['rr']>4.0+1e-8 and x.get('target_kind') not in ('V1684_CONFIRMED_ZONE','V1688_MEASURED_MOVE'):continue
         changed=x.get('target_kind') in ('V1684_CONFIRMED_ZONE','V1688_MEASURED_MOVE') or c.get('v1684_entry_optimizer') or c.get('v1684_reconstructed') or c.get('v1684_deferred_target')
         if changed:
-            policy='MEASURED_MOVE' if x.get('target_kind')=='V1688_MEASURED_MOVE' else c.get('setup_timeframe','M15') if c.get('v1684_reconstructed') else 'SMC_'+x['v1686_target_zone'] if x.get('v1686_target_zone') else 'LIMIT' if c.get('v1684_entry_optimizer') else 'STRUCTURE'
+            policy='MEASURED_MOVE' if x.get('target_kind')=='V1688_MEASURED_MOVE' else c.get('setup_timeframe','M15') if c.get('v1684_reconstructed') else 'SMC_'+x['v1686_target_zone'] if x.get('v1686_target_zone') else 'LIMIT' if c.get('v1684_entry_optimizer') and c.get('order_type')=='LIMIT' else 'STRUCTURE'
             x.update(v1684_policy=policy,model_schema=potential_schema(x['v167_route'],band,policy))
         # Keep multiple real zones in a band: the nearest may miss the $7 floor.
         key=(x['model_schema'],x['order_type'],x['tp'])
@@ -435,6 +436,47 @@ def research_review(history,now):
 def old_evidence(h):
     return not (manual.is_manual(h) or any(h.get(k) for k in ('v1713_policy','v1715_policy','v1713_migrated','v1715_migrated','v172_quality','v175_btc_impulse')) or any((h.get('v167_expected') or {}).get(k) for k in ('v175_btc_impulse','v174_geometry_trend','v172_quality')))
 
+def cancel_pending(book,a,now,reason,**details):
+    key=slot(a['symbol'])
+    if book.get(key+'_active') is not a or a.get('phase')!='PENDING_LIMIT' or a.get('opened_ts') is not None:
+        raise ValueError('Only the same unfilled LIMIT may be cancelled')
+    record=pending_priority.cancel_record(a,now,reason,**details)
+    book.setdefault(key+'_unfilled',[]).append(record)
+    # Keep original consumed signal/event; never reopen the same expired idea.
+    book[key+'_active']=None
+    return record
+
+
+def replacement_book(book,a):
+    # Shallow preview: all protected OPENs, collateral, history stay intact.
+    # Only the unfilled LIMIT is removed from the hypothetical reservation.
+    return {**book,slot(a['symbol'])+'_active':None}
+
+
+def admit_market_replacement(sc,book,a,pick,now,cap):
+    """PAPER transaction: stage real scanner admission; commit cancellation
+    only if an independently eligible MARKET actually opens. No global risk bypass.
+    """
+    if book.get(slot(a['symbol'])+'_active') is not a or a.get('phase')!='PENDING_LIMIT' or a.get('opened_ts') is not None or pick.get('order_type')!='MARKET':return None
+    trial=replacement_book(book,a);k=slot(pick['symbol'])
+    if not risk_slots(trial,now,cap)['free_slots'] or trial.get(k+'_active'):return None
+    trial['consumed_signals']=dict(book.get('consumed_signals',{}))
+    # _advance_single_slot may roll the daily record; isolate those writes.
+    for suf in ('_daily','_prior_daily'):
+        if k+suf in trial:trial[k+suf]=deepcopy(trial[k+suf])
+    staged=deepcopy(pick)
+    sc._advance_single_slot(k,sc._slot_group(staged['cluster']),{'instruments':[staged]},trial,now_ms=now,budget=cap)
+    opened=trial.get(k+'_active')
+    if not opened or opened.get('phase')!='OPEN' or opened.get('opened_ts')!=now:return None
+    used,nom,margin=reservations(trial,now)
+    if risk_slots(trial,now,cap)['unprotected_count']>MAX_UNPROTECTED or used>cap['risk_usd']+1e-6 or nom>cap['notional_usd']+1e-6 or margin>cap['deposit_usdt']+1e-6:return None
+    record=pending_priority.cancel_record(a,now,pending_priority.MARKET,replacement_symbol=opened['symbol'],replacement_signal_id=opened.get('signal_id'))
+    oldkey=slot(a['symbol'])+'_unfilled'
+    trial[oldkey]=list(book.get(oldkey,[]))+[record]
+    book.update(trial)
+    return record
+
+
 def update(sc,book,state,inputs,transfers=(),allow_new=True,manual_requests=()):
     now=int(state['updated_ts']);book.setdefault('started_ts',now)
     previous_scan=book.get('last_run_ts',-1)
@@ -488,6 +530,23 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True,manual_requests=()):
             if a.get('phase')=='PENDING_LIMIT':
                 k=slot(a['symbol']);book.setdefault('v1712_restore_cancelled',[]).append({'reason':'ADMIN_PROFIT_LOCK_UNVERIFIED','quality':'ADMIN_CANCEL','ts':now,'record':deepcopy(a)})
                 book[k+'_active']=None
+    # Chronological fills and expiry were resolved before these decisions.
+    # Administrative cancellation is not a closed trade or a historical fill label.
+    limit_cancellations={};had_pending=any(a.get('phase')=='PENDING_LIMIT' for a in existing)
+    for a in positions(book):
+        if a.get('phase')!='PENDING_LIMIT' or a['symbol'] not in data:continue
+        info=pending_priority.departure(a,data[a['symbol']][0],now)
+        if info:
+            reason=info.pop('reason')
+            limit_cancellations[a['symbol']]=cancel_pending(book,a,now,reason,**info)
+    replaceable=None;market_book=book
+    remaining=[a for a in positions(book) if a.get('phase')=='PENDING_LIMIT']
+    if allow_new and len(remaining)==1:
+        a=remaining[0]
+        if a['symbol'] in data and pending_priority.safe_pending(a,data[a['symbol']][0],now):
+            trial=replacement_book(book,a)
+            if risk_slots(trial,now,budget(book))['free_slots']:
+                replaceable=a;market_book=trial
     probe_advance(sc,book,data,now)
     # Rebuild the dedup index from recent real attempts before administrative pruning.
     # This also protects migrated books whose seen index is missing/incomplete.
@@ -554,6 +613,8 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True,manual_requests=()):
             use_dna=dna.enabled() and name not in RESEARCH_ROUTES
             if use_dna and dna.asset_class(sym)=='ALT':
                 entry_variants,why=dna.displaced(c,series,smc_zones,now)
+                market=dna.market_variant(c,series,now)
+                if market is not None:entry_variants.append(market)
                 if not entry_variants:
                     route_diag[name]=why;rejections.append(why);continue
                 entry_variants=[x for x in entry_variants if prev.recover_ok(x,[{**h,'model_schema':x['model_schema']} for h in unfilled if h.get('v167_route')==name],now,m1,sc.atr,base['ask'] if x['side']==1 else base['bid'])]
@@ -580,7 +641,7 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True,manual_requests=()):
                     meta=dna.admission(c,z,evidence_history,now,htf_ctx,local,evidence_cache=dna_cache);c['v167_expected']=meta
                     option.update(v171_asset_class=c['v171_asset_class'],v171_entry=c.get('v171_entry'),v171_evidence=meta['v171_evidence'],v171_preferred=meta['v171_preferred'],net_tp_usd=z['v168_net_tp_usd'],planned_loss_usd=z['portfolio_reserved_risk_usd'],risk_status=z.get('v171_risk_status'),expected_usd=None)
                     watch_pool.append(c)
-                    actual=size(c,book,cap)
+                    actual=size(c,market_book if c.get('order_type')=='MARKET' else book,cap)
                     option['money_ok']=z['v168_net_tp_usd']>=dna.minimum_tp(c)-1e-8 and (z['portfolio_reserved_risk_usd']>=dna.RISK_TARGET-1e-8 or not dna.full_risk_required(c))
                     option.update(v1711_regime=meta['v1711_regime'],v1711_local_expansion=meta['v1711_local_expansion'])
                     if actual is not None:option.update(net_tp_usd=actual['v168_net_tp_usd'],planned_loss_usd=actual['portfolio_reserved_risk_usd'],risk_status=actual.get('v171_risk_status'))
@@ -643,7 +704,7 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True,manual_requests=()):
                     else:
                         meta.update(expected_r=pilot['expected_r'],expected_usd=pilot['expected_usd'],paper_analogue=pilot,status='PAPER_ANALOGUE_LOWER_BOUND',eligible=True)
                         option.update(expected_usd=pilot['expected_usd'],paper_analogue=pilot,p_target=pilot['p_lower'])
-                actual=size(c,book,cap)
+                actual=size(c,market_book if c.get('order_type')=='MARKET' else book,cap)
                 if actual is None:
                     option['reason']=c.get('alpha_execution_reason');rejections.append(option['reason']);
                     if route_diag.get(name) not in ('SHADOW','ELIGIBLE'):route_diag[name]=option['reason']
@@ -654,10 +715,21 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True,manual_requests=()):
         d['rejections']=list(dict.fromkeys(d['rejections']))[:12]
     # At most ONE new reservation per cycle; all assets compete in dollars.
     selected=None
-    for pick in sorted([c for c in pool if c.get('symbol') in universe.ACTIVE_SYMBOLS] if allow_new and risk_slots(book,now,cap)['free_slots'] else [],key=lambda c:(tuple(-v for v in decision.rank(c)),c.get('v1684_barrier_strength',0),c.get('v168_barrier_count',0),c['rr'],c['symbol'])):
-        k=slot(pick['symbol']);sc._advance_single_slot(k,sc._slot_group(pick['cluster']),{'instruments':[pick]},book,now_ms=now,budget=cap)
-        if book.get(k+'_active'):
-            selected=pick;book['admissions']=book.get('admissions',0)+1;diag[pick['symbol']]['entry_routes'][pick['v167_route']]='SELECTED';break
+    free=bool(risk_slots(book,now,cap)['free_slots'])
+    eligible=[c for c in pool if c.get('symbol') in universe.ACTIVE_SYMBOLS and (free or (replaceable is not None and c.get('order_type')=='MARKET'))] if allow_new else []
+    for pick in sorted(eligible,key=lambda c:(int(had_pending and c.get('order_type')!='MARKET'),tuple(-v for v in decision.rank(c)),c.get('v1684_barrier_strength',0),c.get('v168_barrier_count',0),c['rr'],c['symbol'])):
+        k=slot(pick['symbol'])
+        if replaceable is not None and not free:
+            record=admit_market_replacement(sc,book,replaceable,pick,now,cap)
+            if record is None:continue
+            limit_cancellations[replaceable['symbol']]=record
+        else:
+            sc._advance_single_slot(k,sc._slot_group(pick['cluster']),{'instruments':[pick]},book,now_ms=now,budget=cap)
+            if not book.get(k+'_active'):continue
+        selected=pick;book['admissions']=book.get('admissions',0)+1;diag[pick['symbol']]['entry_routes'][pick['v167_route']]='SELECTED';break
+    for sym,record in limit_cancellations.items():
+        diag.setdefault(sym,{})['limit_cancelled']={k:record[k] for k in ('reason','ts','entry','replacement_symbol','distance_r','distance_atr') if k in record}
+
     # Fair bounded probe allocation: one per policy per symbol and no duplicate episode.
     for c in quota.fair_candidates(watch_pool,RESEARCH_ROUTES):
         if c is not selected:probe_start(book,c,now)
