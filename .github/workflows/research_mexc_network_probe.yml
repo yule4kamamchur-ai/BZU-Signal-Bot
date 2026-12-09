@@ -22,9 +22,6 @@ jobs:
           end="$(date -u +%F)"
           start="$(date -u -d yesterday +%F)"
           python3 download_mexc_candles.py --start "$start" --end "$end" --cache /tmp/bzu-smoke-cache --out smoke-export/mexc_replay_cache
-      - uses: actions/upload-artifact@v4
-        if: ${{ !cancelled() && hashFiles('smoke-export/mexc_replay_cache/manifest.json') != '' }}
-        with:
-          name: bzu-mexc-one-day-smoke
-          path: smoke-export/
-          retention-days: 14
+      - name: Record verified counts without publishing raw candles
+        run: |
+          python3 -c 'import json; d=json.load(open("smoke-export/mexc_replay_cache/manifest.json")); print("Verified series:", len(d["frames"]), "rows:",sum(x["observed"] for x in d["frames"].values())); assert d["complete"]'
