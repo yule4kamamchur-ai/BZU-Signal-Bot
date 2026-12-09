@@ -1,4 +1,4 @@
-name: BZU MULTI v17.2.0 Multi-Position PAPER — MEXC scanner
+name: BZU MULTI v17.1.2 restored single asset - modern dashboard PAPER
 on:
   workflow_dispatch:
 permissions:
@@ -31,15 +31,19 @@ jobs:
       BZU_V164_PAPER: ${{ vars.BZU_V164_PAPER || 'true' }}
       BZU_V164_FLOW: ${{ vars.BZU_V164_FLOW || 'true' }}
       BZU_V165_EQUITY_RISK: ${{ vars.BZU_V165_EQUITY_RISK || 'true' }}
-      BZU_V168_STRUCTURAL_PILOT: ${{ vars.BZU_V168_STRUCTURAL_PILOT || 'true' }}
-      BZU_V171_ASSET_DNA: ${{ vars.BZU_V171_ASSET_DNA || 'true' }}
-      BZU_V1713_RETENTION: ${{ vars.BZU_V1713_RETENTION || 'true' }}
-      BZU_V1715_POSITION_INTELLIGENCE: ${{ vars.BZU_V1715_POSITION_INTELLIGENCE || 'true' }}
+      BZU_V168_STRUCTURAL_PILOT: 'true'
+      BZU_V171_ASSET_DNA: 'true'
+      BZU_V1713_RETENTION: 'false'
+      BZU_V1715_POSITION_INTELLIGENCE: 'false'
+      BZU_V175_BTC_IMPULSE: 'false'
+      BZU_V174_GEOMETRY_TREND: 'false'
+      BZU_V173_QUALITY: 'false'
+      BZU_PAPER_FINANCIAL_RESET: 'false'
       BZU_V172_LOCAL_EXIT_MODE: ${{ vars.BZU_V172_LOCAL_EXIT_MODE || 'SHADOW' }}
-      BZU_V171_STRICT_RISK: ${{ vars.BZU_V171_STRICT_RISK || 'false' }}
-      BZU_V170_CONFLUENCE: ${{ vars.BZU_V170_CONFLUENCE || 'true' }}
-      BZU_V168_PAPER: ${{ vars.BZU_V168_PAPER || 'true' }}
-      BZU_V168_H1_DRAIN: ${{ vars.BZU_V168_H1_DRAIN || 'true' }}
+      BZU_V171_STRICT_RISK: 'false'
+      BZU_V170_CONFLUENCE: 'true'
+      BZU_V168_PAPER: 'true'
+      BZU_V168_H1_DRAIN: 'true'
       BZU_V167_PAPER: ${{ vars.BZU_V167_PAPER || 'false' }}
       BZU_V166_PAPER: ${{ vars.BZU_V166_PAPER || 'true' }}
       BZU_V165_PAPER: ${{ vars.BZU_V165_PAPER || 'false' }}
@@ -61,7 +65,7 @@ jobs:
           TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: |
-          python -m py_compile mexc_universe_v1718.py mexc_multi_scanner.py mexc_storage_v1716.py mexc_storage_v17181.py mexc_lifecycle.py mexc_profit_v168.py mexc_position_v1715.py
+          python -m py_compile mexc_universe_v1718.py mexc_multi_scanner.py mexc_storage_v1716.py mexc_storage_v17181.py mexc_lifecycle.py mexc_lifecycle_v172_carry.py mexc_asset_dna_v171.py mexc_asset_dna_v171_carry.py mexc_decision_v1688.py mexc_profit_v168.py mexc_position_v1715.py
           python mexc_multi_scanner.py --notify
           python mexc_dashboard_events_v1717.py
           python - <<'PYCODE'
