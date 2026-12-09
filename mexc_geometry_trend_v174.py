@@ -1,8 +1,9 @@
 """Frozen Geometry + obstacles + ATR + Trend ranking, PAPER Asset-DNA only.
 
-Exact linear model from the Geometry & Trend LAB (122 training episodes,
-closed before 2026-12-05 00:00 Kyiv). Experimental ranking, not a calibrated
-probability or proof of a positive edge. No new data source or online fit.
+Frozen linear model from the Geometry & Trend LAB (122 training episodes,
+closed before 2026-12-05 00:00 Kyiv), with a V175-only distance saturation.
+Experimental ranking, not calibrated probability or proof of a positive edge.
+No new data source or online fit.
 """
 from __future__ import annotations
 import math
@@ -16,10 +17,19 @@ COEFS = (-0.17911083553976953, -0.03071739339336814, 0.16417741882644085)
 INTERCEPT = -0.0307585221895274
 WAVE_WEIGHTS = (.35, .35, .30)
 PENALTY_WEIGHT = .35
+# Saturate only the positive distance contribution at the frozen training mean.
+# No cap on the actual structural target; the legacy V174 score is unchanged.
+TP_DISTANCE_CAP_ATR = MEANS[2]
 
 
 def enabled():
     return os.getenv('BZU_V174_GEOMETRY_TREND', 'true').lower() in ('true', '1', 'yes')
+
+
+def tp_distance_cap_enabled():
+    """Default for V175 only; an explicit opt-out restores the exact old score."""
+    return (os.getenv('BZU_V175_BTC_IMPULSE', 'true').lower() in ('true', '1', 'yes') and
+            os.getenv('BZU_V175_TP_DISTANCE_CAP', 'true').lower() in ('true', '1', 'yes'))
 
 
 def prefix(rows, step, now):
@@ -42,7 +52,7 @@ def context(m5, m15, now):
             wave(b, 3, 900000, floor=.75))
 
 
-def geometry(c):
+def geometry(c, *, cap_tp=None):
     try:
         risk, entry, tp = float(c['risk']), float(c['entry']), float(c['tp'])
         count = float(c['v168_barrier_count'])
@@ -52,22 +62,30 @@ def geometry(c):
             return None
         if risk <= 0 or entry <= 0 or tp <= 0 or count < 0 or target_atr <= 0 or side*(tp-entry) <= 0:
             return None
-        x = (count, abs(tp-entry)/risk, target_atr)
+        use_cap = tp_distance_cap_enabled() if cap_tp is None else cap_tp
+        rating_atr = min(target_atr, TP_DISTANCE_CAP_ATR) if use_cap else target_atr
+        x = (count, abs(tp-entry)/risk, rating_atr)
         out = INTERCEPT + sum(w*(v-m)/s for v, m, s, w in zip(x, MEANS, SCALES, COEFS))
         return out if math.isfinite(out) else None
     except (KeyError, TypeError, ValueError, OverflowError, ZeroDivisionError):
         return None
 
 
-def score(c, ctx):
-    g = geometry(c)
+def score(c, ctx, *, cap_tp=None):
+    use_cap = tp_distance_cap_enabled() if cap_tp is None else cap_tp
+    g = geometry(c, cap_tp=use_cap)
     if g is None or ctx is None:
         return None
     side = int(c['side'])
     pressure = sum(w*max(0., -side*x['side'])*min(x['move_atr']/2, 1.)*x['efficiency']
                    for w, x in zip(WAVE_WEIGHTS, ctx))
     penalty = PENALTY_WEIGHT*pressure
-    return dict(version=VERSION, score=g-penalty, geometry=g, penalty=penalty, applied=False)
+    result = dict(version=VERSION, score=g-penalty, geometry=g, penalty=penalty, applied=False)
+    if use_cap:
+        # Keep the original feature and actual TP untouched. A compact policy
+        # marker also distinguishes new reservations from pre-patch positions.
+        result['tp_distance_cap_atr'] = TP_DISTANCE_CAP_ATR
+    return result
 
 
 def apply_pool(pool):
