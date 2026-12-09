@@ -6,7 +6,7 @@ const buttons={'[data-hslot]':['ALL','CRYPTO','OIL','METAL'].map(v=>button('data
 let fetchCalls=0;
 const document={readyState:'loading',addEventListener(){},querySelector(){return null;},querySelectorAll(q){return buttons[q]||[];},getElementById:el};
 const ctx={document,console,fetch:async()=>{fetchCalls++;throw Error('must not fetch main history');}};
-const code=fs.readFileSync('multi_scanner.js','utf8').replace(/\}\)\(\);\s*$/,`globalThis.qa={historyDay,historyBounds,historyRangeLabel,filterHistoryPeriod,historyTotals,renderHistorySummary,renderHistoryModal,openHistoryModal,getClosedHistoryRows,set:d=>{latestData=d;},filters:(p,s='ALL',o='ALL')=>{historyPeriodFilter=p;historySlotFilter=s;historyOriginFilter=o;}};})();`);
+const code=fs.readFileSync('multi_scanner.js','utf8').replace(/\}\)\(\);\s*$/,`globalThis.qa={filterVisibleHistory,historyDay,historyBounds,historyRangeLabel,filterHistoryPeriod,historyTotals,renderHistorySummary,renderHistoryModal,openHistoryModal,getClosedHistoryRows,set:d=>{latestData=d;},filters:(p,s='ALL',o='ALL')=>{historyPeriodFilter=p;historySlotFilter=s;historyOriginFilter=o;}};})();`);
 vm.createContext(ctx);vm.runInContext(code,ctx);const t=ctx.qa;
 const ts=x=>Date.parse(x);const row=(iso,usd=1,rest={})=>({closed_ts:ts(iso),symbol:'SOL_USDT',label:'SOL',net_usd:usd,net_r:usd/10,...rest});
 let n=0;const test=(name,fn)=>{fn();n++;console.log('PASS',name);};
@@ -45,5 +45,22 @@ test('modal slot and origin filters compose with period',()=>{
 test('empty current account never downloads or mixes legacy history',()=>{
  t.set({main_profile:'V168_PROFIT_5_7',closed_history:[],legacy_paper:{closed_history:[row('2026-12-08T10:00:00Z',99)]}});t.renderHistorySummary(ts('2026-12-08T18:00:00Z'));t.openHistoryModal('ALL','TWO_DAYS');
  assert.equal(fetchCalls,0);assert.match(el('ms-day-two').textContent,/0 уг/);assert.match(el('ms-history-rows').innerHTML,/Немає закритих угод/);assert.equal(buttons['[data-hperiod]'][1].attrs['aria-pressed'],'true');assert.equal(buttons['[data-horigin]'][0].attrs['aria-pressed'],'true');
+});
+test('assistant cutoff: previous entries, missing timestamps and future closures excluded, archive intact',()=>{
+ const start=ts('2026-12-09T14:45:43Z'), now=ts('2026-12-09T15:00:00Z');
+ const mk=(o,c,u)=>row(c,u,{opened_ts:ts(o)});
+ const old=mk('2026-12-09T14:00:00Z','2026-12-09T14:44:00Z',-9);
+ const carried=mk('2026-12-09T14:44:00Z','2026-12-09T14:49:00Z',-7);
+ const new1=mk('2026-12-09T14:45:43Z','2026-12-09T14:51:00Z',4);
+ const new2=mk('2026-12-09T14:52:00Z','2026-12-09T14:58:00Z',-1);
+ const unknown=row('2026-12-09T14:55:00Z',5);
+ const future=mk('2026-12-09T14:55:00Z','2026-12-09T15:02:00Z',10);
+ const rows=[old,carried,new1,new2,unknown,future];
+ for(const period of ['TODAY','TWO_DAYS','WEEK']) {const f=t.filterVisibleHistory(rows,period,now);assert.equal(f.length,2);assert.equal(t.historyTotals(f).net_usd,3);}
+ assert.equal(t.filterVisibleHistory(rows,'ALL',now).length,6);
+ t.set({main_profile:'V168_PROFIT_5_7',closed_history:rows});t.renderHistorySummary(now);
+ for(const id of ['ms-day-total','ms-day-two','ms-day-week']) {assert.match(el(id).textContent,/2 уг\. · \+3\.00 USDT/);assert.match(el(id+'-sub').textContent,/09.12.2026 16:45:43/);}
+ t.filters('TODAY');t.renderHistoryModal(now);assert.match(el('ms-history-kpis').innerHTML,/>2 \(1W \/ 1L\)/);assert.match(el('ms-history-subtitle').textContent,/лише нові входи/);
+ t.filters('ALL');t.renderHistoryModal(now);assert.match(el('ms-history-kpis').innerHTML,/>6 \(/);
 });
 console.log(`${n} history-period tests passed`);

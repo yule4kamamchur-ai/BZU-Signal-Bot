@@ -1570,7 +1570,10 @@
     timeZone:'Europe/Kyiv', year:'numeric', month:'2-digit', day:'2-digit'
   });
   const historyDayMs = 86400000;
-  const historyPeriods = {TODAY:'Сьогодні', TWO_DAYS:'За 2 дні', WEEK:'Поточний тиждень', ALL:'Уся історія'};
+  const historyPeriods = {TODAY:'Сьогодні', TWO_DAYS:'За 2 дні', WEEK:'Поточний тиждень', ALL:'Архів · уся історія'};
+  // Display-only observation period. Never reset PAPER money, positions or learning.
+  const assistantHistoryStart = Date.parse('2026-12-09T16:45:43+02:00');
+  const assistantHistoryLabel = '09.12.2026 16:45:43';
   function historyDay(ts) {
     const value=Number(ts);
     if (!Number.isFinite(value) || value<=0 || value>=8640000000000000) return null;
@@ -1600,6 +1603,15 @@
     const {start,end}=historyBounds(period,now);
     return rows.filter(r=>{const day=historyRowDay(r);return day!==null&&day>=start&&day<=end;});
   }
+  function filterVisibleHistory(rows, period, now=Date.now()) {
+    const dated = filterHistoryPeriod(rows,period,now);
+    if (period==='ALL' || now<assistantHistoryStart) return dated;
+    // Keep closures of pre-period positions in the explicit archive, not new-cohort PnL.
+    return dated.filter(r=>{
+      const opened=Number(r.opened_ts), closed=Number(r.closed_ts);
+      return Number.isFinite(opened)&&Number.isFinite(closed)&&opened>=assistantHistoryStart&&closed>=opened&&closed<=now;
+    });
+  }
   function historyDateLabel(day) {
     const date=new Date(day*historyDayMs);
     return `${String(date.getUTCDate()).padStart(2,'0')}.${String(date.getUTCMonth()+1).padStart(2,'0')}.${date.getUTCFullYear()}`;
@@ -1608,6 +1620,8 @@
     if (period==='ALL') return 'Усі доступні записи';
     const {start,end}=historyBounds(period,now);
     if (!Number.isFinite(start)||!Number.isFinite(end)) return '—';
+    const assistantDay=historyDay(assistantHistoryStart);
+    if(now>=assistantHistoryStart&&start<=assistantDay&&assistantDay<=end) return `з ${assistantHistoryLabel}${end===assistantDay?'':' – '+historyDateLabel(end)}`;
     return start===end?historyDateLabel(end):`${historyDateLabel(start)} – ${historyDateLabel(end)}`;
   }
   function historyTotals(rows) {
@@ -1627,9 +1641,9 @@
     const incomplete=main&&(Number(latestData.main_summary?.trades)>rows.length||rows.length>=120);
     for(const [period,id] of [['TODAY','ms-day-total'],['TWO_DAYS','ms-day-two'],['WEEK','ms-day-week']]){
       const el=$(id), sub=$(id+'-sub'); if(!el&&!sub)continue;
-      let a=historyTotals(filterHistoryPeriod(rows,period,now));
+      let a=historyTotals(filterVisibleHistory(rows,period,now));
       // Preserve the historical daily aggregate for old legacy snapshots only.
-      if(!main&&period==='TODAY'){
+      if(!main&&period==='TODAY'&&now<assistantHistoryStart){
         const daily=['oil_slot','cm_slot','metal_slot'].map(k=>latestData[k]?.daily_all||latestData[k]?.daily).filter(Boolean);
         const today=historyBounds('TODAY',now).end;
         if(daily.length&&daily.every(d=>!d.day||d.day===new Date(today*historyDayMs).toISOString().slice(0,10))){
@@ -1651,17 +1665,20 @@
     if(sub){
       const main=latestData?.main_profile==='V168_PROFIT_5_7';
       const incomplete=main&&(Number(latestData.main_summary?.trades)>rows.length||rows.length>=120);
-      sub.textContent=`${historyPeriods[historyPeriodFilter]||historyPeriods.TODAY} · ${historyRangeLabel(historyPeriodFilter,now)} · Київ${main?' · поточна PAPER-сесія':''}${incomplete?' · показано доступні записи':''}`;
+      sub.textContent=`${historyPeriods[historyPeriodFilter]||historyPeriods.TODAY} · ${historyRangeLabel(historyPeriodFilter,now)} · Київ${main?' · поточна PAPER-сесія':''}${historyPeriodFilter!=='ALL'&&now>=assistantHistoryStart?' · лише нові входи після початку відліку':''}${incomplete?' · показано доступні записи':''}`;
     }
     const assets=$('ms-asset-stats');
-    if(assets){const stats=latestData?.main_summary?.asset_stats||{};
+    if(assets){
+      const archiveView=historyPeriodFilter==='ALL'||now<assistantHistoryStart;
+      if(assets.parentElement)assets.parentElement.hidden=!archiveView;
+      const stats=archiveView?(latestData?.main_summary?.asset_stats||{}):{};
       assets.innerHTML=Object.entries(stats).map(([sym,a])=>`<div class="ms-hkpi"><small>${escapeHtml(sym.replace('_USDT',''))}${a.active?'':' · Архів'}</small><strong class="${a.net_usd>0?'ms-up':a.net_usd<0?'ms-dn':''}">${fmtSigned(Number(a.net_usd)||0)} USDT</strong><small>${a.trades} уг. · WR ${a.wr_pct==null?'—':Number(a.wr_pct).toFixed(1)+'%'} · PF ${a.pf==null?'—':Number(a.pf).toFixed(2)}</small></div>`).join('');
       if(Object.values(stats).some(a=>!a.complete))assets.insertAdjacentHTML('beforeend','<small>Частина старих архівних результатів не розподілена за активами.</small>');
     }
     if (historySlotFilter !== 'ALL') {
       rows = rows.filter((r) => (r.symbol==='UKOIL_USDT'?'OIL':r.symbol==='XPT_USDT'?'METAL':'CRYPTO') === historySlotFilter);
     }
-    rows = filterHistoryPeriod(rows,historyPeriodFilter,now);
+    rows = filterVisibleHistory(rows,historyPeriodFilter,now);
 
     const origin=r=>(r.close_origin==='MANUAL'||r.reason==='MANUAL_CLOSE')?'MANUAL':'BOT';
     const originStats=$('ms-origin-stats');

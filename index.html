@@ -9,7 +9,7 @@
 <link rel="stylesheet" href="./live_terminal.css?v=17.2.0-history-periods1">
 <script defer src="https://cdn.jsdelivr.net/npm/lightweight-charts@5.0.9/dist/lightweight-charts.standalone.production.js"></script>
 <meta name="bzu-state-source" content="">
-<script defer src="./multi_scanner.js?v=17.2.0-history-periods1"></script>
+<script defer src="./multi_scanner.js?v=17.2.0-assistant-period1"></script>
 </head>
 <body class="bzu-multi-clean atlas-studio">
 
@@ -24,6 +24,7 @@
     </div>
   </div>
   <div class="ms-header-right">
+    <span class="ms-btc-pill" title="Позначка періоду спостереження асистента; не індикатор його активності в реальному часі">Працює асистент · з 16:45</span>
     <button type="button" id="ms-sound-btn" class="ms-sound-btn" aria-pressed="false">🔕 Звук: вимк.</button>
     <span id="ms-btc-pill" class="ms-btc-pill">BTC Макро: очікуємо…</span>
     <div class="ms-calc-inputs" hidden style="display:none" aria-label="Локальний калькулятор (не змінює серверний журнал)">
@@ -96,6 +97,7 @@
 </section>
 </div>
 
+<p class="ms-status-help" style="margin:8px 0 4px">Новий відлік PAPER: 09.12.2026 16:45:43 (Київ). Лише угоди, відкриті після цієї межі; попередні результати доступні в архіві. Баланс і відкриті позиції без скидання.</p>
 <section id="ms-daily-summary" class="panel ms-daily-bar ms-history-periods" aria-label="Історія закритих угод за періодами (Київ)">
   <div id="ms-daily-total-btn" class="ms-daily-cell ms-daily-clickable" role="button" tabindex="0" data-slot-filter="ALL" data-history-period="TODAY" title="Закриті угоди за сьогодні, за Києвом">
     <small>СЬОГОДНІ <span class="ms-hist-link">Історія ↗</span></small>
@@ -133,7 +135,7 @@
         <button type="button" class="ms-filter-btn" data-hperiod="TODAY" aria-pressed="true">Сьогодні</button>
         <button type="button" class="ms-filter-btn" data-hperiod="TWO_DAYS" aria-pressed="false">За 2 дні</button>
         <button type="button" class="ms-filter-btn" data-hperiod="WEEK" aria-pressed="false">Поточний тиждень</button>
-        <button type="button" class="ms-filter-btn" data-hperiod="ALL" aria-pressed="false">Уся історія</button>
+        <button type="button" class="ms-filter-btn" data-hperiod="ALL" aria-pressed="false">Архів · уся історія</button>
       </div>
     </div>
     <div class="ms-filter-group ms-origin-filter" role="group" aria-label="Хто закрив угоду">
