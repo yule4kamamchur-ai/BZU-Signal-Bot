@@ -6,7 +6,7 @@ import mexc_universe_v1718 as universe
 import mexc_asset_dna_v171 as dna
 from mexc_risk_v172 import REFERENCE_BALANCE, REFERENCE_MAX_RISK
 from mexc_paper_session_reset import session_history
-from mexc_profit_v168 import PROFILE, MIN_RISK, MAX_RISK, MIN_TP, budget, positions, rows, MAX_POSITIONS, POSITION_MARGIN, INITIAL_BALANCE, PORTFOLIO_RISK, MIN_LEVERAGE, MAX_LEVERAGE
+from mexc_profit_v168 import PROFILE, MIN_RISK, MAX_RISK, MIN_TP, budget, positions, rows, MAX_POSITIONS, MAX_UNPROTECTED, locked_profit, POSITION_MARGIN, INITIAL_BALANCE, PORTFOLIO_RISK, MIN_LEVERAGE, MAX_LEVERAGE
 
 GROUPS=(('oil','OIL'),('cm','CRYPTO'),('metal','METAL'))
 
@@ -25,8 +25,8 @@ def publish(sc,state,memory):
     state['legacy_paper']={'mode':'DRAIN_ONLY','allow_new':False,'portfolio':state.get('portfolio'),
         'slots':{k:state.get(k+'_slot',{}) for k,_ in GROUPS},'closed_history':state.get('closed_history',[])}
     state['main_profile']=PROFILE
-    state['slot_layout']='V172_MULTI_POSITION'  # retain dashboard contract, actual cap is one
-    state['main_policy']={'reference_balance_usdt':REFERENCE_BALANCE,'reference_max_risk_usdt':REFERENCE_MAX_RISK,'min_risk_usd':MIN_RISK,'max_risk_usd':MAX_RISK,'min_net_tp_usd':dna.MIN_TP if dna.enabled() else MIN_TP,'target_risk_usd':dna.RISK_TARGET if dna.enabled() else None,'strict_risk':dna.strict_risk() if dna.enabled() else False,'max_leverage':MAX_LEVERAGE,'min_leverage':MIN_LEVERAGE,'max_unprotected':MAX_POSITIONS,'max_positions':MAX_POSITIONS,'position_margin_usdt':POSITION_MARGIN,'initial_balance_usdt':INITIAL_BALANCE,'trade_allocation_usdt':POSITION_MARGIN}
+    state['slot_layout']='V172_MULTI_POSITION'  # retain dashboard contract, one unprotected risk, multiple protected OPENs
+    state['main_policy']={'reference_balance_usdt':REFERENCE_BALANCE,'reference_max_risk_usdt':REFERENCE_MAX_RISK,'min_risk_usd':MIN_RISK,'max_risk_usd':MAX_RISK,'min_net_tp_usd':dna.MIN_TP if dna.enabled() else MIN_TP,'target_risk_usd':dna.RISK_TARGET if dna.enabled() else None,'strict_risk':dna.strict_risk() if dna.enabled() else False,'max_leverage':MAX_LEVERAGE,'min_leverage':MIN_LEVERAGE,'max_unprotected':MAX_UNPROTECTED,'max_positions':MAX_POSITIONS,'position_margin_usdt':POSITION_MARGIN,'initial_balance_usdt':INITIAL_BALANCE,'trade_allocation_usdt':POSITION_MARGIN}
     summary=state.get('parallel_v164',{}).get('accounts',{}).get(PROFILE,{})
     book=memory.get('parallel_v164',{}).get('books',{}).get(PROFILE,{})
     now=state['updated_ts']; valid=summary.get('mode')=='PAPER_SEPARATE_ACCOUNT' and summary.get('asof_ts')==now
@@ -51,7 +51,7 @@ def publish(sc,state,memory):
     cap=budget(book)
     state['main_policy']['initial_balance_usdt']=cap['initial_balance_usdt']
     state['defaults']={'deposit_usdt':cap['deposit_usdt'],'risk_pct':100*MAX_RISK/POSITION_MARGIN,'max_leverage':MAX_LEVERAGE,'min_leverage':MIN_LEVERAGE,'position_margin_usdt':POSITION_MARGIN,'max_positions':MAX_POSITIONS}
-    state['portfolio']={**cap,'risk_policy':'V168_SINGLE_RISK','allocation':'ONE_ACTIVE_ASSET','used_risk_usd':summary.get('reserved_usdt') if valid else None,'used_notional_usd':summary.get('reserved_notional_usdt') if valid else None,'margin_used_usdt':summary.get('margin_used_usdt') if valid else None,'open_count':len(active),'free_slots':max(0,MAX_POSITIONS-len(active)),'free_margin_usdt':summary.get('free_margin_usdt') if valid else None,'status':('OVER_CAP' if summary.get('over_cap') else 'OK') if valid else 'ERROR'}
+    state['portfolio']={**cap,'risk_policy':'V168_SINGLE_RISK','allocation':'ONE_UNPROTECTED_ASSET','used_risk_usd':summary.get('reserved_usdt') if valid else None,'used_notional_usd':summary.get('reserved_notional_usdt') if valid else None,'margin_used_usdt':summary.get('margin_used_usdt') if valid else None,'open_count':len(active),'free_slots':summary.get('free_slots',0) if valid else 0,'protected_count':summary.get('protected_count',0) if valid else 0,'unprotected_count':summary.get('unprotected_count',len(active)) if valid else len(active),'free_margin_usdt':summary.get('free_margin_usdt') if valid else None,'status':('OVER_CAP' if summary.get('over_cap') else 'OK') if valid else 'ERROR'}
     for row in state['instruments']:
         sym=row['symbol']; a=by_sym.get(sym); d=diag.get(sym,{})
         # Strip old trade/idea fields and never expose a legacy READY or position.
@@ -80,6 +80,7 @@ def publish(sc,state,memory):
             fields=('phase','side','side_ua','setup','setup_ua','family','entry','stop','initial_stop','tp','rr','sizing','order_type','score','signal_id','signal_event_key','opened_ts','opened_kyiv','stop_effective_ts','be_trigger','be_armed','tp1','tp1_enabled','tp1_hit','action_alert','stale_tightened','time_stop_countdown_min','geometry_policy','target_kind','trail_reason','model_schema','trigger_tf','trigger_offset','v167_route','v167_expected','v168_tp_band','v1686_zone','v1686_target_zone','alpha_profile','funding_regime','funding_pct','risk_multiplier','v171_runner','v171_asset_class','v171_entry','v171_locked','v1713_runner_state','v1713_release_status','v1713_policy','v1715_decision','v1715_policy')
             row.update({k:a[k] for k in fields if k in a})
             row.update(status='IN_TRADE',status_ua='ЛІМІТКА ОЧІКУЄ' if a.get('phase')=='PENDING_LIMIT' else 'В УГОДІ',reason_ua='V168_PROFIT_5_7 · '+str(a.get('v167_route',''))+(' · PAPER: структурний вхід, прогноз невалідований' if (a.get('v167_expected') or {}).get('structural_pilot') else ''),lifecycle_quality=a.get('quality'))
+            row['v168_locked_profit_usd']=locked_profit(a,now) if valid else None
             z=a.get('sizing') or {};row['grandfathered_5_7']=not(0<float(z.get('portfolio_reserved_risk_usd',0))<=MAX_RISK+1e-8 and float(z.get('v168_net_tp_usd',0))>=MIN_TP-1e-8)
             if not valid:row['analysis_fresh']=False
     # Same eligibility and opportunity ranking as the global selection pool.

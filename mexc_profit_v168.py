@@ -1,5 +1,5 @@
 """Independent PAPER money geometry 5/7. No private orders, no retroactive migration.
-Exactly one OPEN or PENDING_LIMIT primary reservation; old v17.1.2 trading core.
+One unprotected OPEN or PENDING_LIMIT risk at a time; protected OPENs retain margin.
 Historical transfer is weak evidence; exact-policy shadow probes remain distinct.
 """
 from __future__ import annotations
@@ -50,7 +50,8 @@ MIN_RISK=0.0
 MAX_RISK=5.
 INITIAL_BALANCE=100.  # default for a genuinely new ledger; never reset existing cash
 POSITION_MARGIN=100.  # old total trading allocation, including reserved costs
-MAX_POSITIONS=1
+MAX_POSITIONS=len(universe.ACTIVE_SYMBOLS)  # one position per active symbol
+MAX_UNPROTECTED=1
 PORTFOLIO_RISK=MAX_RISK
 CAPITAL_KEY='v172_capital' 
 MIN_TP=7.
@@ -95,22 +96,61 @@ def funding_rate_reserve(c):
 def price_cost(c,exit_price,fund_rate):
     return cost_r(c,exit_price,partial=False)*float(c['risk'])+EXTRA_SLIP*max(float(c['entry']),exit_price)+fund_rate*float(c['entry'])
 
+def locked_profit(a,now):
+    """Strictly positive modeled net at effective SL, verified in this scan.
+    Entry-bar ambiguity is historical PAPER fill quality, not a new data gap.
+    Never use an unobserved, stale, future or merely break-even stop to free risk.
+    """
+    try:
+        if (a.get('phase')!='OPEN' or a.get('v168_checked_ts')!=now or
+                a.get('funding_status')!=GOOD_FUND or a.get('data_gap') or
+                a.get('quality') not in ('OBSERVED_M1','AMBIGUOUS_LIMIT_FILL','PARTIAL_ENTRY_BAR') or
+                not a.get('be_armed') or a.get('tp1_hit')):return None
+        opened=a['opened_ts'];effective=a['stop_effective_ts'];cursor=a['processed_until_ts'];qt=a['v168_checked_quote_ts']
+        if not all(type(v) is int for v in (opened,effective,cursor,qt,now)) or not opened<effective<=cursor<=qt<=now or now-qt>60000 or now-cursor>120000:return None
+        z=a['sizing'];e=float(a['entry']);stop=float(a['stop']);n=float(z['position_usdt']);quote=float(a['v168_checked_quote']);side=int(a['side']);fund=float(z['v168_funding_reserve_rate']);risk=float(a['risk']);accrued=float(a['funding_r'])
+        if side not in (-1,1) or not all(math.isfinite(x) and x>0 for x in (e,stop,n,quote,risk)) or not all(math.isfinite(x) for x in (fund,accrued)) or fund<0 or side*(quote-stop)<=0:return None
+        # Same stressed cost convention as admission, including accrued funding debits.
+        # Funding credits do not count toward the proof of profit protection.
+        net=n/e*(side*(stop-e)-price_cost(a,stop,fund)-max(0.,accrued)*risk)
+        return net if math.isfinite(net) and net>1e-8 else None
+    except (KeyError,TypeError,ValueError,OverflowError,ZeroDivisionError):return None
+
+
 def exposure(a,now):
-    """Current planned stop loss, not original stop; no release on stale/gap/funding uncertainty."""
+    """Protected stop releases loss budget only; collateral and notional remain reserved."""
     z=a.get('sizing') or {}; e=float(a['entry']); n=float(z['position_usdt']); lev=float(z['v168_leverage']); qty=n/e
     if not all(math.isfinite(x) and x>0 for x in (e,n,lev,qty)) or lev>5:return math.inf,math.inf,math.inf
     base=float(z['portfolio_reserved_risk_usd']); margin=n/lev+qty*price_cost(a,float(a.get('initial_stop',a['stop'])),float(z['v168_funding_reserve_rate']))
     if a.get('phase')=='PENDING_LIMIT':return base,n,margin
     s=int(a['side']); stop=float(a['stop']); fund=float(z['v168_funding_reserve_rate']); accrued=max(0.,float(a.get('funding_r',0.)))*float(a['risk'])
     loss=max(0.,qty*(s*(e-stop)+price_cost(a,stop,fund)+accrued))
-    # To release risk require fresh executable quote, complete settled-funding data,
-    # observed chronological bars and a stop actually effective before/as of now.
-    protected=(a.get('v168_checked_ts')==now and a.get('funding_status')==GOOD_FUND and not a.get('data_gap') and a.get('quality')=='OBSERVED_M1' and a.get('be_armed') and int(a.get('stop_effective_ts',now+1))<=now)
-    return (loss if protected else max(base,loss)),n,margin
+    return (0. if locked_profit(a,now) is not None else max(base,loss)),n,margin
+
 
 def reservations(book,now):
     e=[exposure(a,now) for a in positions(book)]
     return sum(x[0] for x in e),sum(x[1] for x in e),sum(x[2] for x in e)
+
+
+def risk_slots(book,now,cap=None):
+    cap=cap or budget(book);active=positions(book)
+    unprotected=sum(locked_profit(a,now) is None for a in active)
+    used,nom,margin=reservations(book,now)
+    free=int(unprotected==0 and len(active)<MAX_POSITIONS and used<=1e-8 and cap['risk_usd']>0 and nom<cap['notional_usd'] and margin<cap['deposit_usdt'])
+    return dict(protected_count=len(active)-unprotected,unprotected_count=unprotected,free_slots=free)
+
+
+def mark_risk_check(a,base,now):
+    """Fresh side quote after the processed stop, not the generic last price."""
+    try:
+        qt=base['quote_ts'];q=float(base['bid' if int(a['side'])==1 else 'ask']);cursor=a['processed_until_ts']
+        if (base.get('quote_valid') and type(qt) is int and type(cursor) is int and
+                0<=now-qt<=60000 and 0<=now-cursor<=120000 and cursor<=qt and
+                math.isfinite(q) and q>0):
+            a.update(v168_checked_ts=now,v168_checked_quote_ts=qt,v168_checked_quote=q)
+    except (KeyError,TypeError,ValueError,OverflowError):pass
+
 
 def size(c,book,cap=None,*,research=False):
     """Round contracts down; maximum planned loss $5, no mandatory loss floor."""
@@ -121,9 +161,8 @@ def size(c,book,cap=None,*,research=False):
     cap=cap or budget(book); now=int(book.get('_v168_asof',0))
     used,nom,margin=reservations(book,now)
     if any(a['symbol']==c['symbol'] for a in positions(book)):return fail('V168_SYMBOL_BUSY')
-    # One active asset means one reservation, even if its SL is already protected.
-    if positions(book):return fail('V168_ACTIVE_RISK_BUSY')
-    if used>1e-8:return fail('V168_ACTIVE_RISK_BUSY')
+    # Exactly one unprotected risk; protected positions still consume margin/notional.
+    if len(positions(book))>=MAX_POSITIONS or any(locked_profit(a,now) is None for a in positions(book)) or used>1e-8:return fail('V168_ACTIVE_RISK_BUSY')
     e,stop,tp,d=map(float,(c['entry'],c['stop'],c['tp'],c['risk']));s=int(c['side'])
     if not all(math.isfinite(x) and x>0 for x in (e,stop,tp,d)) or s not in (-1,1) or abs(s*(e-stop)-d)>1e-8*e:return fail('V168_INVALID_GEOMETRY')
     try:
@@ -398,6 +437,7 @@ def old_evidence(h):
 
 def update(sc,book,state,inputs,transfers=(),allow_new=True,manual_requests=()):
     now=int(state['updated_ts']);book.setdefault('started_ts',now)
+    previous_scan=book.get('last_run_ts',-1)
     if book.get('last_run_ts',-1)>=now:raise ValueError('Non-monotonic v16.8 time')
     specs={s['symbol']:s for s in sc.INSTRUMENTS};specs.update({r['symbol']:sc.instrument_spec(r['symbol']) for r in state['instruments'] if r['symbol'] not in specs});book['_v167_slots']=universe.slots(book,[slot(s['symbol']) for s in sc.INSTRUMENTS]);book['_v168_asof']=now
     book['consumed_signals']={k:v for k,v in book.get('consumed_signals',{}).items() if 0<=now-v<DAY}
@@ -412,22 +452,23 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True,manual_requests=()):
             for k in ('funding_events','funding_data_status','funding_history_incomplete'):base.pop(k,None)
             base.update(fund)
         data[sym]=(base,raw.get('_alpha_candidates',[]),*[closed_prefix(prev.bars(sc,row.get('_potential_series',{}).get(tf,row.get(k,[]))),step,now) for k,step,tf in (('candles_1m',60000,'Min1'),('candles_5m',300000,'Min5'),('candles_15m',900000,'Min15'),('_trend_h1',3600000,'Min60'),('_trend_h4',14400000,'Hour4'))])
-    # Drain existing OPENs without resizing. Cancel incompatible unfilled orders
-    # administratively (never synthesize a fill/close or training label). If more
-    # than one compatible old pending exists, keep at most the oldest; if OPEN
-    # exists, cancel all pending. This executes even when market data are absent.
+    # Preserve existing OPENs and at most one compatible LIMIT. A pending
+    # order already admitted beside a protected OPEN is not cancelled simply
+    # because another position exists. Only previously verified locks authorize
+    # such a carried reservation. No retroactive cancellation of eligible fills.
     existing=positions(book)
     open_existing=[a for a in existing if a.get('phase')!='PENDING_LIMIT']
     keep=None
-    if not open_existing:
+    if not open_existing or all(locked_profit(a,previous_scan) is not None for a in open_existing):
         compatible=[a for a in existing if a.get('phase')=='PENDING_LIMIT' and old_evidence(a) and not a.get('v1715_thesis') and a.get('symbol') in universe.ACTIVE_SYMBOLS and 0<float((a.get('sizing') or {}).get('portfolio_reserved_risk_usd',0))<=MAX_RISK+1e-8]
         if compatible:keep=min(compatible,key=lambda a:(a.get('placed_ts',0),a['symbol']))
     for a in existing:
         if a.get('phase')=='PENDING_LIMIT' and a is not keep:
-            k=slot(a['symbol']);book.setdefault('v1712_restore_cancelled',[]).append({'reason':'ADMIN_RESTORE_SINGLE_ASSET','quality':'ADMIN_CANCEL','ts':now,'record':deepcopy(a)})
+            k=slot(a['symbol']);book.setdefault('v1712_restore_cancelled',[]).append({'reason':'ADMIN_RESTORE_SINGLE_RISK','quality':'ADMIN_CANCEL','ts':now,'record':deepcopy(a)})
             book[k+'_active']=None
-    for sym,(base,*_) in data.items():
-        k=slot(sym)
+    # Advance OPENs before PENDING_LIMIT, regardless of symbol order.
+    for sym in sorted(data,key=lambda sym:bool((book.get(slot(sym)+'_active') or {}).get('phase')=='PENDING_LIMIT')):
+        base=data[sym][0];k=slot(sym)
         a=book.get(k+'_active')
         if a and a.get('phase')=='PENDING_LIMIT':
             z=a.get('sizing') or {}
@@ -437,7 +478,16 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True,manual_requests=()):
         if book.get(k+'_active'):
             sc._advance_single_slot(k,sc._slot_group(base['cluster']),{'instruments':[deepcopy(base)]},book,now_ms=now,advance_only=True)
             a=book.get(k+'_active')
-            if a and base.get('quote_valid') and 0<=now-base.get('quote_ts',0)<=60000 and 0<=now-int(a.get('processed_until_ts',0))<=120000:a['v168_checked_ts']=now
+            if a:mark_risk_check(a,base,now)
+    # If a carried LIMIT is still unfilled and protection can no longer be
+    # verified, cancel it NOW, after chronological advancement. A fill already
+    # modeled in the elapsed interval is never erased. Existing OPENs drain.
+    active_now=positions(book)
+    if any(a.get('phase')!='PENDING_LIMIT' and locked_profit(a,now) is None for a in active_now):
+        for a in active_now:
+            if a.get('phase')=='PENDING_LIMIT':
+                k=slot(a['symbol']);book.setdefault('v1712_restore_cancelled',[]).append({'reason':'ADMIN_PROFIT_LOCK_UNVERIFIED','quality':'ADMIN_CANCEL','ts':now,'record':deepcopy(a)})
+                book[k+'_active']=None
     probe_advance(sc,book,data,now)
     # Rebuild the dedup index from recent real attempts before administrative pruning.
     # This also protects migrated books whose seen index is missing/incomplete.
@@ -602,7 +652,7 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True,manual_requests=()):
         d['rejections']=list(dict.fromkeys(d['rejections']))[:12]
     # At most ONE new reservation per cycle; all assets compete in dollars.
     selected=None
-    for pick in sorted([c for c in pool if c.get('symbol') in universe.ACTIVE_SYMBOLS] if allow_new and not positions(book) else [],key=lambda c:(tuple(-v for v in decision.rank(c)),c.get('v1684_barrier_strength',0),c.get('v168_barrier_count',0),c['rr'],c['symbol'])):
+    for pick in sorted([c for c in pool if c.get('symbol') in universe.ACTIVE_SYMBOLS] if allow_new and risk_slots(book,now,cap)['free_slots'] else [],key=lambda c:(tuple(-v for v in decision.rank(c)),c.get('v1684_barrier_strength',0),c.get('v168_barrier_count',0),c['rr'],c['symbol'])):
         k=slot(pick['symbol']);sc._advance_single_slot(k,sc._slot_group(pick['cluster']),{'instruments':[pick]},book,now_ms=now,budget=cap)
         if book.get(k+'_active'):
             selected=pick;book['admissions']=book.get('admissions',0)+1;diag[pick['symbol']]['entry_routes'][pick['v167_route']]='SELECTED';break
@@ -610,6 +660,10 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True,manual_requests=()):
     for c in quota.fair_candidates(watch_pool,RESEARCH_ROUTES):
         if c is not selected:probe_start(book,c,now)
     book['last_run_ts']=now;book['cycles']=book.get('cycles',0)+1
+    cancelled=book.get('v1712_restore_cancelled',[])
+    if len(cancelled)>240:
+        from mexc_storage_v1716 import stage
+        stage(book,'v1712_restore_cancelled',cancelled[:-240]);del cancelled[:-240]
     for k in book['_v167_slots']:
         h=book.get(k+'_history',[])
         if len(h)>180:
@@ -622,8 +676,9 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True,manual_requests=()):
             if k+suffix in book:book[k+suffix]=book[k+suffix][-n:]
     hist=rows(book,'_history');vals=[h['net_usd'] for h in hist];arc=book.get('archived',{});net=sum(vals)+arc.get('net',0);n=len(vals)+arc.get('trades',0);wins=sum(v>0 for v in vals)+arc.get('wins',0);gp=sum(v for v in vals if v>0)+arc.get('gross_profit',0);gl=-sum(v for v in vals if v<0)+arc.get('gross_loss',0)
     active=positions(book);bal,eq=account_equity(book);book['peak']=max(book.get('peak',starting_balance(book)),eq);book['mdd']=max(book.get('mdd',0),book['peak']-eq);used,nom,margin=reservations(book,now);cap=budget(book);cut=now-7*DAY;covered=book.get('archived_last_closed_ts',0)<cut
+    slots=risk_slots(book,now,cap)
     for a in active:diag.setdefault(a['symbol'],{}).update(disposition='PENDING_LIMIT' if a['phase']=='PENDING_LIMIT' else 'IN_TRADE',route=a.get('v167_route'),expected=a.get('v167_expected'))
-    summary=dict(mode='PAPER_SEPARATE_ACCOUNT',started_ts=book['started_ts'],asof_ts=now,cycles=book['cycles'],initial_deposit=starting_balance(book),balance_usdt=bal,equity_usdt=eq,realised_usdt=net,policy_realised_usdt=net-float(book.get(CAPITAL_KEY,{}).get('pre_upgrade_realised_usdt',0.)),capital_migration=dict(book.get(CAPITAL_KEY,{})),trades=n,wins=wins,wr_pct=100*wins/n if n else None,pf=gp/gl if gl else None,scan_mdd_usdt=book['mdd'],reserved_usdt=used,risk_budget_usdt=cap['risk_usd'],risk_policy='V168_SINGLE_RISK',max_positions=1,position_margin_usdt=POSITION_MARGIN,max_trade_risk_usdt=MAX_RISK,free_slots=max(0,1-len(active)),free_margin_usdt=max(0.,cap['deposit_usdt']-margin),reserved_notional_usdt=nom,margin_used_usdt=margin,notional_cap_usdt=cap['notional_usd'],over_cap=len(active)>1 or used>cap['risk_usd']+1e-6 or nom>cap['notional_usd']+1e-6 or margin>cap['deposit_usdt']+1e-6,open_count=len(active),open_positions=[{**{k:a.get(k) for k in ('symbol','side','entry','stop','tp','phase','pnl_usd','v167_route','v167_expected','v168_tp_band','v168_barrier_count','v171_runner','v171_asset_class','v171_entry','v171_locked')},'planned_loss_usd':exposure(a,now)[0],'net_tp_usd':a['sizing']['v168_net_tp_usd']} for a in active],recent_closed=sorted(hist,key=lambda h:h['closed_ts'],reverse=True)[:3],weekly_closed_usdt=sum(h['net_usd'] for h in hist if h['closed_ts']>=cut) if covered else None,weekly_full=covered and book['started_ts']<=cut,v168=diag,shadow_open=len(book.get('v168_probes',{})),shadow_closed=len(book.get('v168_probe_history',[])),allow_new=allow_new,admissions=book.get('admissions',0),extra_spread_bps=4)
+    summary=dict(mode='PAPER_SEPARATE_ACCOUNT',started_ts=book['started_ts'],asof_ts=now,cycles=book['cycles'],initial_deposit=starting_balance(book),balance_usdt=bal,equity_usdt=eq,realised_usdt=net,policy_realised_usdt=net-float(book.get(CAPITAL_KEY,{}).get('pre_upgrade_realised_usdt',0.)),capital_migration=dict(book.get(CAPITAL_KEY,{})),trades=n,wins=wins,wr_pct=100*wins/n if n else None,pf=gp/gl if gl else None,scan_mdd_usdt=book['mdd'],reserved_usdt=used,risk_budget_usdt=cap['risk_usd'],risk_policy='V168_SINGLE_RISK',max_positions=MAX_POSITIONS,max_unprotected=MAX_UNPROTECTED,position_margin_usdt=POSITION_MARGIN,max_trade_risk_usdt=MAX_RISK,**slots,free_margin_usdt=max(0.,cap['deposit_usdt']-margin),reserved_notional_usdt=nom,margin_used_usdt=margin,notional_cap_usdt=cap['notional_usd'],over_cap=slots['unprotected_count']>MAX_UNPROTECTED or len(active)>MAX_POSITIONS or used>cap['risk_usd']+1e-6 or nom>cap['notional_usd']+1e-6 or margin>cap['deposit_usdt']+1e-6,open_count=len(active),open_positions=[{**{k:a.get(k) for k in ('symbol','side','entry','stop','tp','phase','pnl_usd','v167_route','v167_expected','v168_tp_band','v168_barrier_count','v171_runner','v171_asset_class','v171_entry','v171_locked')},'planned_loss_usd':exposure(a,now)[0],'locked_profit_usd':locked_profit(a,now),'net_tp_usd':a['sizing']['v168_net_tp_usd']} for a in active],recent_closed=sorted(hist,key=lambda h:h['closed_ts'],reverse=True)[:3],weekly_closed_usdt=sum(h['net_usd'] for h in hist if h['closed_ts']>=cut) if covered else None,weekly_full=covered and book['started_ts']<=cut,v168=diag,shadow_open=len(book.get('v168_probes',{})),shadow_closed=len(book.get('v168_probe_history',[])),allow_new=allow_new,admissions=book.get('admissions',0),extra_spread_bps=4)
     summary['potential_calibration']=potential.calibration(hist+book.get('v168_probe_history',[]),now)
     summary['potential_policy']='V1711_ASSET_DNA_PAPER' if dna.enabled() else 'V170_UNIFIED_CONFLUENCE_PAPER' if confluence.enabled() else 'V1688_CONDITIONED_STRUCTURE_PAPER'
     summary['structural_pilot_enabled']=decision.enabled()
@@ -634,6 +689,6 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True,manual_requests=()):
     summary['asset_stats']=universe.asset_stats(book,hist)
     summary['close_origin_stats']=manual.origin_stats(book,hist,n,wins,net)
     summary['manual_results']=[]
-    summary['strategy_version']='V1712_RESTORED_SINGLE_ASSET'
+    summary['strategy_version']='V1712_RESTORED_SINGLE_RISK_LOCK'
     paper_session.present(book,summary,hist,now)
     book['last_summary']=summary;return summary

@@ -18,13 +18,16 @@ class Restore(unittest.TestCase):
                 self.assertLessEqual(z['position_usdt'],500.)
                 self.assertLessEqual(z['effective_leverage'],5.)
                 self.assertGreaterEqual(z['v168_net_tp_usd'],8.)
-    def test_single_even_without_slot_index(self):
-        c=candidate();z=p.size(c,{});k=p.slot(c['symbol'])
+    def test_single_risk_even_without_slot_index(self):
+        c=candidate(dist=2.5,rr=3.);z=p.size(c,{});k=p.slot(c['symbol'])
         for phase in ('OPEN','PENDING_LIMIT'):
-            a=protected(c,z);a['phase']=phase
+            a=protected(c,z);a.update(phase=phase,be_armed=False)
             book={k+'_active':a,'_v168_asof':T}
-            q=candidate(symbol='NEAR_USDT',dist=2.)
+            q=candidate(symbol='NEAR_USDT',dist=2.5,rr=3.)
             self.assertIsNone(p.size(q,book));self.assertEqual(q['alpha_execution_reason'],'V168_ACTIVE_RISK_BUSY')
+        a=protected(c,z);book={k+'_active':a,'_v168_asof':T}
+        q=candidate(symbol='NEAR_USDT',dist=2.5,rr=3.)
+        self.assertIsNotNone(p.size(q,book));self.assertIsNone(p.size(c,book));self.assertEqual(c['alpha_execution_reason'],'V168_SYMBOL_BUSY')
     def test_new_session_no_balance_mint(self):
         c=candidate();a={**c,'phase':'PENDING_LIMIT','placed_ts':T-60000,'sizing':{**p.size(c,{}),'portfolio_reserved_risk_usd':8.}}
         k=p.slot(c['symbol']);book={p.CAPITAL_KEY:{'starting_balance_usdt':1000.,'pre_upgrade_realised_usdt':0.},'_v167_slots':[k],k+'_active':a,k+'_history':[{'symbol':c['symbol'],'net_usd':-72.71,'net_r':-1.,'closed_ts':T-100000}]}

@@ -21,7 +21,7 @@ def hist(c,idx,net=2.,source='PAPER',**kw):
 
 
 def protected(c,z,now=T):
-    return {**c,'sizing':z,'phase':'OPEN','initial_stop':c['stop'],'stop':100+c['side']*.8,'be_armed':True,'stop_effective_ts':now-60000,'v168_checked_ts':now,'quality':'OBSERVED_M1','funding_status':p.GOOD_FUND,'pnl_usd':0.}
+    return {**c,'sizing':z,'phase':'OPEN','initial_stop':c['stop'],'stop':100+c['side']*.8,'be_armed':True,'stop_effective_ts':now-60000,'v168_checked_ts':now,'quality':'OBSERVED_M1','funding_status':p.GOOD_FUND,'funding_r':0.,'opened_ts':now-180000,'processed_until_ts':now,'v168_checked_quote_ts':now,'v168_checked_quote':100+c['side']*2,'pnl_usd':0.}
 
 
 class Profit168(unittest.TestCase):
@@ -47,10 +47,17 @@ class Profit168(unittest.TestCase):
         c=candidate();z=p.size(c,{});a=protected(c,z);self.assertEqual(p.exposure(a,T)[0],0.)
         for update in ({'stop':100.},{'v168_checked_ts':T-1},{'quality':'DATA_GAP'},{'data_gap':True},{'funding_status':'FUNDING_HISTORY_UNAVAILABLE'},{'stop_effective_ts':T+1},{'funding_r':1.}):
             with self.subTest(update=update):self.assertGreater(p.exposure({**a,**update},T)[0],0.)
-    def test_be_not_margin_release(self):
-        c=candidate();z=p.size(c,{});k=p.slot(c['symbol']);b={'_v167_slots':[k],'_v168_asof':T,k+'_active':protected(c,z)}
-        for dist in (1.,4.):
-            other=candidate(symbol='LTC_USDT',dist=dist);self.assertIsNone(p.size(other,b));self.assertEqual(other['alpha_execution_reason'],'V168_ACTIVE_RISK_BUSY')
+    def test_profit_lock_releases_risk_not_margin(self):
+        c=candidate(dist=2.5,rr=3.);z=p.size(c,{});k=p.slot(c['symbol']);a=protected(c,z);b={'_v167_slots':[k],'_v168_asof':T,k+'_active':a}
+        self.assertGreater(p.locked_profit(a,T),0.)
+        self.assertEqual(p.risk_slots(b,T)['free_slots'],1)
+        q=candidate(symbol='LTC_USDT',dist=2.5,rr=3.);qz=p.size(q,b);self.assertIsNotNone(qz)
+        self.assertLessEqual(qz['portfolio_reserved_risk_usd'],5.)
+        self.assertLessEqual(p.exposure(a,T)[1]+qz['position_usdt'],500.)
+        self.assertLessEqual(p.exposure(a,T)[2]+p.exposure({**q,'sizing':qz,'phase':'PENDING_LIMIT'},T)[2],100.)
+        b[p.slot(q['symbol'])+'_active']={**q,'sizing':qz,'phase':'PENDING_LIMIT','pnl_usd':0.}
+        other=candidate(symbol='ORDI_USDT',dist=2.5,rr=3.);self.assertIsNone(p.size(other,b));self.assertEqual(other['alpha_execution_reason'],'V168_ACTIVE_RISK_BUSY')
+        self.assertEqual(p.risk_slots(b,T)['free_slots'],0)
     def test_compatible_prior_dedup_no_future_no_blind_admission(self):
         c=candidate();x=p.estimate(c,[],[],[],[],T);self.assertFalse(x['eligible']);self.assertEqual(x['status'],'INSUFFICIENT_COMPATIBLE_PRIOR')
         h=[hist(c,i) for i in range(3)];x=p.estimate(c,h,[],[],[],T);self.assertTrue(x['eligible']);self.assertGreater(x['expected_r'],0);self.assertEqual(x['source_counts']['OWN_PAPER'],3)

@@ -31,12 +31,12 @@ class V1711(unittest.TestCase):
                     for q in out:
                         pct=q['risk']/q['entry'];self.assertTrue(.012<=pct<=.03)
                         self.assertTrue(pct<.015 or pct>.022)
-    def test_protected_first_blocks_second_asset(self):
+    def test_protected_first_allows_second_asset_with_margin(self):
         first=tagged(dist=2.5,rr=3.);z=p.size(first,{});k=p.slot(first['symbol']);a=protected(first,z)
         book={'_v167_slots':[k],'_v168_asof':T,k+'_active':a}
         self.assertEqual(p.exposure(a,T)[0],0.)
         for sym in ('LTC_USDT','ORDI_USDT','UKOIL_USDT','XPT_USDT'):
-            c=tagged(sym,2.5,3.);self.assertIsNone(p.size(c,book));self.assertEqual(c['alpha_execution_reason'],'V168_ACTIVE_RISK_BUSY')
+            c=tagged(sym,2.5,3.);z2=p.size(c,book);self.assertIsNotNone(z2,(sym,c.get('alpha_execution_reason')));self.assertLessEqual(z2['portfolio_reserved_risk_usd'],5.)
     def test_class_tp_floor(self):
         for sym in ('UKOIL_USDT','XPT_USDT'):
             c=tagged(sym,.42,4.);q=p.size(c,{})
