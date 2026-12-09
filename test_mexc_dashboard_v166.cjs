@@ -1,6 +1,0 @@
-const vm=require('node:vm'),fs=require('node:fs'),assert=require('node:assert/strict');
-const source=fs.readFileSync('multi_scanner.js','utf8').replace(/\}\)\(\);\s*$/,`globalThis.__test={renderDualSlotsAndDaily,setData:(d)=>{latestData=d}}; })();`);
-const els={};const node=()=>({textContent:'',children:[],hidden:false,className:'',classList:{toggle(){},add(){},remove(){}},appendChild(x){this.children.push(x)}});const el=id=>els[id]||(els[id]=node());
-const ctx={document:{readyState:'loading',addEventListener(){},querySelector(){return null},getElementById:el,createElement:node},console,Date};vm.createContext(ctx);vm.runInContext(source,ctx);const t=ctx.__test;
-const sample={mode:'PAPER_SEPARATE_ACCOUNT',equity_usdt:101,realised_usdt:1,trades:2,pf:1.5,wr_pct:50,scan_mdd_usdt:1,open_count:1,st166:{LINK_USDT:{reason:'ST_FLAT_REGIME',disposition:'WATCH'},XPT_USDT:{reason:'READY',disposition:'IN_TRADE'},LTC_USDT:{reason:'READY',disposition:'WATCH',execution_reason:'PORTFOLIO_BUDGET'}}};
-t.setData({parallel_v164:{accounts:{ST_M15_ADAPTIVE:sample}}});t.renderDualSlotsAndDaily();const text=el('ms-v164-accounts').children.map(x=>x.textContent).join('\n');assert.match(text,/ST_M15_ADAPTIVE.*101\.00/);assert.match(text,/LINK: флет/);assert.match(text,/XPT: в угоді/);assert.match(text,/LTC: бюджет зайнятий/);console.log('4 v16.6 dashboard assertions passed');

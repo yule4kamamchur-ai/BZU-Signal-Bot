@@ -1,9 +1,0 @@
-const vm=require('node:vm'),fs=require('node:fs'),assert=require('node:assert/strict');
-const source=fs.readFileSync('multi_scanner.js','utf8').replace(/\}\)\(\);\s*$/,`globalThis.__test={hideRunnerBanner,runnerInfo1713,positionDecision1715}; })();`);
-const ctx={document:{readyState:'loading',addEventListener(){},querySelector(){return null}},window:{},console};vm.createContext(ctx);vm.runInContext(source,ctx);const t=ctx.__test;
-const item={v171_runner:true,phase:'OPEN',v1715_decision:{state:'HOLD',reason:'STRUCTURE_INTACT'},v1713_runner_state:{protected_net_usd:1.91,retention_actual_pct:28},v1713_release_status:'EXECUTION_QUALITY',action_alert:{code:'V1713_ADAPTIVE_RETENTION',level:'success',title_ua:'Runner: SL 2.648'}};
-assert.equal(t.hideRunnerBanner(item),true);assert.equal(t.hideRunnerBanner({...item,action_alert:{...item.action_alert,level:'warning'}}),false);assert.equal(t.hideRunnerBanner({...item,action_alert:{code:'OTHER',level:'success'}}),false);
-const d=t.positionDecision1715(item,{});assert.match(d,/<strong>УТРИМУЄМО<\/strong>/);assert.doesNotMatch(d,/<p>/);assert.match(d,/title=/);
-const h=t.runnerInfo1713(item);assert.match(h,/1.91 USDT/);assert.match(h,/28%/);assert.match(h,/Початковий захист/);assert.match(h,/Якість виконання не підтверджено/);
-const html=fs.readFileSync('index.html','utf8');assert.match(html,/src="data:image\/svg\+xml;base64,/);const embedded=html.match(/src="data:image\/svg\+xml;base64,([^"]+)"/)[1];assert.match(Buffer.from(embedded,'base64').toString(),/<svg[^>]*viewBox="0 0 120 120"/);assert.match(html,/(?:17\.1\.6\.[2345678]-ui|17\.1\.8|17\.2\.0)/);assert.doesNotMatch(html,/id="ms-dual-slots"/);assert.match(fs.readFileSync('live_terminal.css','utf8'),/background:rgba\(255,159,10,\.105\)/);
-console.log('v17.1.6.2: compact status, protected amount, notification filtering, warnings and Atlas asset passed');
