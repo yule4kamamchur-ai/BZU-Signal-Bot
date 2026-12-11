@@ -87,9 +87,11 @@ def publish(sc,state,memory):
             z=a.get('sizing') or {};row['grandfathered_5_7']=float(z.get('deposit_usdt',0))>POSITION_MARGIN+1e-8 or not compatible_reservation(a)
             if a.get('v171_runner') and not (a.get('v1713_policy') or a.get('v1715_policy')) and a.get('risk') and a.get('entry') and a.get('side') in (-1,1):
                 from mexc_geometry import directional_round
-                row['profit_lock_trigger_price']=directional_round(float(a['entry'])+int(a['side'])*1.5*float(a['risk']),float(a['tick']),int(a['side']))
+                from mexc_adaptive_profit_lock import trigger_r
+                threshold=trigger_r(a)
+                row['profit_lock_trigger_price']=directional_round(float(a['entry'])+int(a['side'])*threshold*float(a['risk']),float(a['tick']),int(a['side']))
                 row['profit_lock_peak_r']=float(a.get('peak_r') or 0.)
-                row['profit_lock_trigger_r']=1.5
+                row['profit_lock_trigger_r']=threshold
             if not valid:row['analysis_fresh']=False
     # Same eligibility and opportunity ranking as the global selection pool.
     # No price/edge is invented for symbols without a qualified candidate.

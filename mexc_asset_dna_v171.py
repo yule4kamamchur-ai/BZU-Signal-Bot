@@ -204,7 +204,8 @@ def protect(active,stop,peak,price,ts,tick,trends):
     under modeled costs, then monotone SuperTrend. Never retroactive fills.
     """
     s=int(active['side']);e=float(active['entry']);d=float(active['risk'])
-    if peak<1.5 and not active.get('v171_locked'):return stop
+    from mexc_adaptive_profit_lock import trigger_r
+    if peak<trigger_r(active) and not active.get('v171_locked'):return stop
     # Account for modeled round-trip costs and stressed funding/slippage at lock.
     f=float((active.get('sizing') or {}).get('v168_funding_reserve_rate',active.get('v168_funding_reserve_rate',.0006)));accrued=max(0.,float(active.get('funding_r',0.)))*d
     lock=e+s*.4*d

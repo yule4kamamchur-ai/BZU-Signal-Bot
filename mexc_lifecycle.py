@@ -22,6 +22,7 @@ def _advance_v1712(active, item, now, *, round_price, legacy_cursor=0):
         trends=trend_series(item,now)
         from mexc_runner_v1713 import Context, protect as adaptive_protect
         adaptive_context=None
+        from mexc_adaptive_profit_lock import initialize as init_lock
     pending = active.get('phase') == 'PENDING_LIMIT'
     start = int(active.get('placed_ts' if pending else 'opened_ts', now))
     if 'processed_until_ts' not in active:
@@ -186,6 +187,7 @@ def _advance_v1712(active, item, now, *, round_price, legacy_cursor=0):
         # Confirmed structural M5 trailing (post-bar update).
         if runner:
             if not partial and step==60000:
+                init_lock(active,item,end)
                 stop=runner_protect(active,stop,peak,cl,end,tick,trends)
                 if side*(entry+side*peak*risk-tp)>=-tick*1e-6 or (active.get('v1713_runner_state') or {}).get('initial_target_reached'):
                     if adaptive_context is None:
