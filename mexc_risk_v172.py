@@ -11,4 +11,5 @@ REFERENCE_MAX_LEVERAGE = 5.0
 
 # Scale only monetary exposure; do not change detectors, R:R or price levels.
 RISK_SCALE = MAX_RISK / REFERENCE_MAX_RISK
-TRADE_ALLOCATION = REFERENCE_BALANCE * RISK_SCALE
+TRADE_ALLOCATION = REFERENCE_BALANCE
+# RISK_SCALE is a ceiling for quantity scaling, not a compulsory trade size.

@@ -108,9 +108,12 @@
   function displayedSizing(item) {
     if ((item.status === 'IN_TRADE' || item.status === 'READY') && item.sizing) {
       const a=item.sizing;
-      const allocation=Number(a.deposit_usdt), nominal=Number(a.position_usdt);
+      const nominal=Number(a.position_usdt);
+      const currentBase=Number(latestData?.main_policy?.position_margin_usdt ?? latestData?.portfolio?.position_margin_usdt);
+      const oldBase=Number(a.deposit_usdt);
+      const allocation=item.main_profile==='V168_PROFIT_5_7'&&Number.isFinite(currentBase)&&currentBase>0?Math.min(currentBase,oldBase):oldBase;
       const actualEff=Number.isFinite(allocation)&&allocation>0&&Number.isFinite(nominal)&&nominal>0?nominal/allocation:Number(a.effective_leverage);
-      return {notional:Number(a.position_usdt || 0).toFixed(2),marginUsd:a.v168_margin_usd!=null?Number(a.v168_margin_usd).toFixed(2):null,effLev:Number.isFinite(actualEff)&&actualEff>0?formatLeverage(actualEff):null,riskUsd:Number(a.portfolio_reserved_risk_usd ?? a.risk_usd ?? 0).toFixed(2),profitUsd:Number(a.v168_net_tp_usd ?? a.target_profit_usd ?? 0).toFixed(2),netTarget:a.v168_net_tp_usd!=null,contractLev:a.v168_leverage!=null?formatLeverage(a.v168_leverage):null,slPct:Number(a.sl_pct || 0).toFixed(2),tpPct:Number(a.tp_pct || 0).toFixed(2)};
+      return {allocation,oldAllocation:oldBase,notional:Number(a.position_usdt || 0).toFixed(2),marginUsd:a.v168_margin_usd!=null?Number(a.v168_margin_usd).toFixed(2):null,effLev:Number.isFinite(actualEff)&&actualEff>0?formatLeverage(actualEff):null,riskUsd:Number(a.portfolio_reserved_risk_usd ?? a.risk_usd ?? 0).toFixed(2),profitUsd:Number(a.v168_net_tp_usd ?? a.target_profit_usd ?? 0).toFixed(2),netTarget:a.v168_net_tp_usd!=null,contractLev:a.v168_leverage!=null?formatLeverage(a.v168_leverage):null,slPct:Number(a.sl_pct || 0).toFixed(2),tpPct:Number(a.tp_pct || 0).toFixed(2)};
     }
     return calcSizing(item.entry,item.stop,item.tp);
   }
@@ -170,10 +173,10 @@
         reason:limit?'Підтверджена лімітна ціна':'Підтверджений ринковий сигнал',extra:''};
     }
     const cancellation=item.limit_cancelled;
-    if(cancellation?.reason==='LIMIT_PRICE_MOVED_AWAY' || cancellation?.reason==='LIMIT_REPLACED_BY_MARKET'){
+    if(cancellation?.reason==='LIMIT_PRICE_MOVED_AWAY' || cancellation?.reason==='LIMIT_REPLACED_BY_MARKET'||cancellation?.reason==='LIMIT_ALLOCATION_CAP'){
       const replacement=cancellation.replacement_symbol?` (${String(cancellation.replacement_symbol).replace('_USDT','')})`:'';
       return {label:'LIMIT СКАСОВАНО',cls:'ms-pill-watch',direction:marketLabel,directionSide:0,actionable:false,showLevels:false,
-        reason:cancellation.reason==='LIMIT_PRICE_MOVED_AWAY'?'Ціна відійшла від рівня входу':'Вищий рейтинг підтвердженого MARKET'+replacement,extra:''};
+        reason:cancellation.reason==='LIMIT_ALLOCATION_CAP'?'Заявка перевищує новий ліміт маржі':cancellation.reason==='LIMIT_PRICE_MOVED_AWAY'?'Ціна відійшла від рівня входу':'Вищий рейтинг підтвердженого MARKET'+replacement,extra:''};
     }
     const codes = new Set(item.rejection_codes || []);
     for (const k of String(item.geometry_reason || '').split(',')) if(k) codes.add(k.trim());
@@ -748,7 +751,9 @@
         <strong>${escapeHtml(decision.reason)}</strong>
         ${decision.extra?`<small>${escapeHtml(decision.extra)}</small>`:''}
       </div>`}
+      ${openClass && item.grandfathered_5_7 ? '<p class="ms-position-stale">Позиція попереднього розміру. Нові входи обмежені поточною маржею.</p>' : ''}
       ${decision.actionable ? hlBannerHtml : ''}
+      ${openClass && item.v171_runner && !item.be_armed && Number(item.profit_lock_trigger_price)>0 ? `<p class="ms-portfolio">Profit Lock: +1.5R при ${fmtPrice(item.profit_lock_trigger_price,item.tick)} · досягнуто ${Number(item.profit_lock_peak_r||0).toFixed(2)}R</p>`:''}
       ${decision.showLevels && !isSnapshotStale(latestData) ? runnerInfo1713(item) : ''}
       ${decision.showLevels ? `
       <div class="ms-hl-levels">
@@ -760,7 +765,7 @@
       ${sz ? `
       <div class="ms-sizing-bar">
         <div${sz.marginUsd!=null?` title="Маржа ${escapeHtml(sz.marginUsd)} USDT"`:''}><small>ПОЗИЦІЯ</small><strong>${sz.notional} USDT</strong></div>
-        <div${sz.contractLev?` title="Контрактне плече: ${escapeHtml(String(sz.contractLev))}×"`: ''}><small>ЕФЕКТИВНЕ ПЛЕЧЕ</small><strong>${sz.effLev!=null?sz.effLev+'×':'—'}</strong>${sz.marginUsd!=null?`<small>Маржа: ${sz.marginUsd} USDT</small>`:''}</div>
+        <div${sz.contractLev?` title="Контрактне плече: ${escapeHtml(String(sz.contractLev))}×"`: ''}><small>ЕФ. ПЛЕЧЕ${sz.allocation>0?' / '+Number(sz.allocation).toFixed(0)+' USDT':''}</small><strong>${sz.effLev!=null?sz.effLev+'×':'—'}</strong>${sz.marginUsd!=null?`<small>Маржа: ${sz.marginUsd} USDT · ${sz.contractLev?'контракт '+sz.contractLev+'×':''}</small>`:''}</div>
         <div><small>${sz.netTarget?'ПОЧ. РИЗИК З ВИТРАТАМИ':'ПОЧАТКОВИЙ РИЗИК'}</small><strong class="ms-dn">−${sz.riskUsd} USDT</strong></div>
         <div><small>${sz.netTarget?'ЧИСТИЙ ПОТЕНЦІАЛ TP':'ВАЛОВИЙ TP'}</small><strong class="ms-up">+${sz.profitUsd} USDT</strong></div>
       </div>` : ''}

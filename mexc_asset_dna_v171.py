@@ -206,7 +206,7 @@ def protect(active,stop,peak,price,ts,tick,trends):
     s=int(active['side']);e=float(active['entry']);d=float(active['risk'])
     if peak<1.5 and not active.get('v171_locked'):return stop
     # Account for modeled round-trip costs and stressed funding/slippage at lock.
-    f=float(active.get('v168_funding_reserve_rate',.0006));accrued=max(0.,float(active.get('funding_r',0.)))*d
+    f=float((active.get('sizing') or {}).get('v168_funding_reserve_rate',active.get('v168_funding_reserve_rate',.0006)));accrued=max(0.,float(active.get('funding_r',0.)))*d
     lock=e+s*.4*d
     for _ in range(4):
         cost=cost_r(active,lock,partial=False)*d+.0004*max(e,lock)+f*e+accrued

@@ -26,7 +26,7 @@ def publish(sc,state,memory):
         'slots':{k:state.get(k+'_slot',{}) for k,_ in GROUPS},'closed_history':state.get('closed_history',[])}
     state['main_profile']=PROFILE
     state['slot_layout']='V172_MULTI_POSITION'  # retain dashboard contract, one unprotected risk, multiple protected OPENs
-    state['main_policy']={'reference_balance_usdt':REFERENCE_BALANCE,'reference_max_risk_usdt':REFERENCE_MAX_RISK,'min_risk_usd':MIN_RISK,'max_risk_usd':MAX_RISK,'risk_scale':RISK_SCALE,'min_net_tp_usd':dna.MIN_TP*RISK_SCALE if dna.enabled() else MIN_TP,'target_risk_usd':dna.RISK_TARGET*RISK_SCALE if dna.enabled() else None,'strict_risk':dna.strict_risk() if dna.enabled() else False,'max_leverage':MAX_LEVERAGE,'min_leverage':MIN_LEVERAGE,'max_unprotected':MAX_UNPROTECTED,'max_positions':MAX_POSITIONS,'position_margin_usdt':POSITION_MARGIN,'initial_balance_usdt':INITIAL_BALANCE,'trade_allocation_usdt':POSITION_MARGIN}
+    state['main_policy']={'reference_balance_usdt':REFERENCE_BALANCE,'reference_max_risk_usdt':REFERENCE_MAX_RISK,'min_risk_usd':MIN_RISK,'max_risk_usd':MAX_RISK,'risk_scale':RISK_SCALE,'min_net_tp_usd':dna.MIN_TP if dna.enabled() else MIN_TP,'reference_min_net_tp_usd':dna.MIN_TP if dna.enabled() else MIN_TP,'reference_target_risk_usd':dna.RISK_TARGET if dna.enabled() else None,'target_risk_usd':None,'sizing_policy':'FIXED_100_RISK_CEILING','strict_risk':dna.strict_risk() if dna.enabled() else False,'max_leverage':MAX_LEVERAGE,'min_leverage':MIN_LEVERAGE,'max_unprotected':MAX_UNPROTECTED,'max_positions':MAX_POSITIONS,'position_margin_usdt':POSITION_MARGIN,'initial_balance_usdt':INITIAL_BALANCE,'trade_allocation_usdt':POSITION_MARGIN}
     summary=state.get('parallel_v164',{}).get('accounts',{}).get(PROFILE,{})
     book=memory.get('parallel_v164',{}).get('books',{}).get(PROFILE,{})
     now=state['updated_ts']; valid=summary.get('mode')=='PAPER_SEPARATE_ACCOUNT' and summary.get('asof_ts')==now
@@ -56,6 +56,7 @@ def publish(sc,state,memory):
         sym=row['symbol']; a=by_sym.get(sym); d=diag.get(sym,{})
         # Strip old trade/idea fields and never expose a legacy READY or position.
         row.update(main_profile=PROFILE,status='WATCH',status_ua='СПОСТЕРІГАЄМО',side=0,side_ua='—',setup=None,setup_ua=None,family=None,entry=None,stop=None,tp=None,rr=None,sizing=None,order_type=None,phase=None,signal_id=None,signal_event_key=None,opened_ts=None,stop_effective_ts=None,be_trigger=None,be_armed=False,tp1=None,tp1_enabled=False,tp1_hit=False,stale_tightened=False,action_alert=None,time_stop_countdown_min=None,research_variant=None,geometry_reason=None,min_rr=None,cluster_locked=False,rejection_codes=[],candidate_count=d.get('candidates',0),reason_ua='Очікуємо структурну можливість',score=0)
+        for f in ('profit_lock_trigger_price','profit_lock_peak_r','profit_lock_trigger_r','grandfathered_5_7'):row.pop(f,None)
         row['v168_diagnostics']=d
         if d.get('limit_cancelled'):row['limit_cancelled']=d['limit_cancelled']
         else:row.pop('limit_cancelled',None)
@@ -79,11 +80,16 @@ def publish(sc,state,memory):
                 row['rejection_codes']=[reason]
             elif not row['rejection_codes'] and d.get('st_reason'):row['rejection_codes']=[d['st_reason']]
         if a:
-            fields=('phase','side','side_ua','setup','setup_ua','family','entry','stop','initial_stop','tp','rr','sizing','order_type','score','signal_id','signal_event_key','opened_ts','opened_kyiv','stop_effective_ts','be_trigger','be_armed','tp1','tp1_enabled','tp1_hit','action_alert','stale_tightened','time_stop_countdown_min','geometry_policy','target_kind','trail_reason','model_schema','trigger_tf','trigger_offset','v167_route','v167_expected','v168_tp_band','v1686_zone','v1686_target_zone','alpha_profile','funding_regime','funding_pct','risk_multiplier','v171_runner','v171_asset_class','v171_entry','v171_locked','v1713_runner_state','v1712_post_target_policy','v1713_release_status','v1713_policy','v1715_decision','v1715_policy')
+            fields=('phase','side','side_ua','setup','setup_ua','family','entry','stop','initial_stop','tp','rr','risk','peak_r','sizing','order_type','score','signal_id','signal_event_key','opened_ts','opened_kyiv','stop_effective_ts','be_trigger','be_armed','tp1','tp1_enabled','tp1_hit','action_alert','stale_tightened','time_stop_countdown_min','geometry_policy','target_kind','trail_reason','model_schema','trigger_tf','trigger_offset','v167_route','v167_expected','v168_tp_band','v1686_zone','v1686_target_zone','alpha_profile','funding_regime','funding_pct','risk_multiplier','v171_runner','v171_asset_class','v171_entry','v171_locked','v1713_runner_state','v1712_post_target_policy','v1713_release_status','v1713_policy','v1715_decision','v1715_policy')
             row.update({k:a[k] for k in fields if k in a})
             row.update(status='IN_TRADE',status_ua='ЛІМІТКА ОЧІКУЄ' if a.get('phase')=='PENDING_LIMIT' else 'В УГОДІ',reason_ua='V168_PROFIT_5_7 · '+str(a.get('v167_route',''))+(' · PAPER: структурний вхід, прогноз невалідований' if (a.get('v167_expected') or {}).get('structural_pilot') else ''),lifecycle_quality=a.get('quality'))
             row['v168_locked_profit_usd']=locked_profit(a,now) if valid else None
-            z=a.get('sizing') or {};row['grandfathered_5_7']=recorded_scale(z)!=RISK_SCALE or not(compatible_reservation(a) and float(z.get('v168_net_tp_usd',0))>=(dna.minimum_tp(a) if a.get('v171_runner') else REFERENCE_MIN_TP)*recorded_scale(z)-1e-8)
+            z=a.get('sizing') or {};row['grandfathered_5_7']=float(z.get('deposit_usdt',0))>POSITION_MARGIN+1e-8 or not compatible_reservation(a)
+            if a.get('v171_runner') and not (a.get('v1713_policy') or a.get('v1715_policy')) and a.get('risk') and a.get('entry') and a.get('side') in (-1,1):
+                from mexc_geometry import directional_round
+                row['profit_lock_trigger_price']=directional_round(float(a['entry'])+int(a['side'])*1.5*float(a['risk']),float(a['tick']),int(a['side']))
+                row['profit_lock_peak_r']=float(a.get('peak_r') or 0.)
+                row['profit_lock_trigger_r']=1.5
             if not valid:row['analysis_fresh']=False
     # Same eligibility and opportunity ranking as the global selection pool.
     # No price/edge is invented for symbols without a qualified candidate.

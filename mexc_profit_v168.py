@@ -8,7 +8,7 @@ import mexc_universe_v1718 as universe
 import mexc_manual_v17165 as manual
 import mexc_paper_session_reset as paper_session
 from mexc_risk_v172 import (MAX_LEVERAGE, MIN_LEVERAGE, MAX_RISK,
-    REFERENCE_MAX_RISK, RISK_SCALE, TRADE_ALLOCATION)
+    REFERENCE_MAX_RISK, REFERENCE_BALANCE, RISK_SCALE, TRADE_ALLOCATION)
 from copy import deepcopy
 import mexc_profit_v167 as prev
 import mexc_supertrend_v166 as st
@@ -50,13 +50,13 @@ SCHEMAS+=tuple(prefix+cls+"_"+r+"_"+b for prefix in ("MEXC_V171_",dna.SCHEMA_PRE
 DAY=86400000
 MIN_RISK=0.0
 INITIAL_BALANCE=100.  # default for a genuinely new ledger; never reset existing cash
-POSITION_MARGIN=TRADE_ALLOCATION  # monetary scaling of old total allocation, costs included
+POSITION_MARGIN=TRADE_ALLOCATION  # fixed 100 USDT total allocation, including costs
 MAX_POSITIONS=len(universe.ACTIVE_SYMBOLS)  # one position per active symbol
 MAX_UNPROTECTED=1
 PORTFOLIO_RISK=MAX_RISK
 CAPITAL_KEY='v172_capital' 
 REFERENCE_MIN_TP=7.
-MIN_TP=REFERENCE_MIN_TP*RISK_SCALE
+MIN_TP=REFERENCE_MIN_TP  # reference economics, NOT a new dollar target
 MIN_STOP=.002
 MAX_RR=4.0  # legacy helper only; current structural targets have no fixed R ceiling
 EXTRA_SLIP=.0004  # planning reserve, not a guarantee
@@ -157,13 +157,22 @@ def mark_risk_check(a,base,now):
 def recorded_scale(z):
     # A historical sizing without this marker is NOT retroactively a risk-15 trade.
     k=(z or {}).get('risk_scale',1.)
-    return float(k) if isinstance(k,(int,float)) and math.isfinite(k) and k in (1.,3.) else 1.
+    return float(k) if isinstance(k,(int,float)) and math.isfinite(k) and 1.-1e-10<=k<=3.+1e-10 else 1.
 
 
 def reference_sizing(z):
     """Old economics for signal quality and all fixed-dollar research gates."""
     k=recorded_scale(z)
-    return {**z,**{f:z[f]/k for f in ('deposit_usdt','position_usdt','risk_usd','target_profit_usd','portfolio_reserved_risk_usd','contracts','v168_net_tp_usd','v168_margin_usd','v171_risk_target') if f in z},'risk_scale':1.}
+    out={**z,**{f:z[f]/k for f in ('position_usdt','risk_usd','target_profit_usd','portfolio_reserved_risk_usd','contracts','v168_net_tp_usd','v168_margin_usd') if f in z},'risk_scale':1.}
+    if 'deposit_usdt' in z:out['deposit_usdt']=min(REFERENCE_BALANCE,float(z['deposit_usdt'])) if z.get('sizing_policy')=='FIXED_100_RISK_CEILING' else z['deposit_usdt']/k
+    if 'v171_risk_target' in z:out['v171_risk_target']=dna.RISK_TARGET
+    if out.get('deposit_usdt',0)>0:
+        out['effective_leverage']=out['position_usdt']/out['deposit_usdt']
+        out['risk_pct']=100*out['portfolio_reserved_risk_usd']/out['deposit_usdt']
+    for key,ref in (('contracts','reference_contracts'),('portfolio_reserved_risk_usd','reference_planned_loss_usd'),('v168_net_tp_usd','reference_net_tp_usd')):
+        if ref in z:out[key]=z[ref]
+    if 'v171_risk_status' in out:out['v171_risk_status']='FULL' if out['portfolio_reserved_risk_usd']>=dna.RISK_TARGET-1e-8 else 'MARGIN_OR_CONTRACT_CAPPED'
+    return out
 
 
 def compatible_reservation(a):
@@ -172,9 +181,9 @@ def compatible_reservation(a):
 
 
 def size(c,book,cap=None,*,research=False):
-    """Exactly scale the old rounded contract quantity, never the price geometry.
-    Use the real remaining margin and notional normalized to the old 5-USDT basis.
-    Exchange quantity caps, low account equity, and existing positions may constrain size.
+    """Evaluate the unchanged 100/5 reference economics, THEN size the same levels.
+    New quantity is at most 3x reference, 15 USDT stressed loss and actual free
+    margin at <=5x. A binding cap reduces quantity, never extends SL/TP.
     """
     def fail(reason):c['alpha_execution_reason']=reason;return None
     if c.get('target_kind')=='SMC_PLACEHOLDER':return fail('SMC_NO_STRUCTURAL_TARGET')
@@ -203,27 +212,34 @@ def size(c,book,cap=None,*,research=False):
     # Keep a cash buffer for entry/exit costs and stressed funding.
     room=max(0.,cap['deposit_usdt']-margin)
     nb=min(cap['notional_usd']-nom,room/(1/lev+loss_cost/e))
-    k=float(cap.get('risk_scale',RISK_SCALE))
-    if k not in (1.,3.):return fail('INVALID_INPUT_OR_BUDGET')
-    # Freeze the exact old rounded quantity in reference units before multiplying.
-    # Cap reference maximum contracts so the actual multiplied quantity is legal.
-    ref_spec=dict(spec)
-    if 'maxVol' in ref_spec and ref_spec['maxVol'] is not None:
-        try:ref_spec['maxVol']=float(ref_spec['maxVol'])/k
-        except (ValueError,TypeError,OverflowError):return fail('MISSING_CONTRACT_SPEC')
-    z,reason=contract_size(e,stop,cap['risk_usd']/k,nb/k,loss_cost/(e+stop),ref_spec,require_contract=True,min_risk_budget=0.)
-    if z is None:return fail(reason)
-    ref_planned=z['reserve_usd'];ref_net_tp=z['qty']*(s*(tp-e)-gain_cost)
+    scale_target=float(cap.get('risk_scale',RISK_SCALE))
+    if not math.isfinite(scale_target) or not 1.<=scale_target<=3.:return fail('INVALID_INPUT_OR_BUDGET')
+    # Keep exactly the original dollar gates and quantity rounding on the old
+    # 100 USDT / 5 USDT reference. Do not divide available margin by 3.
+    ref_cap=min(REFERENCE_BALANCE,cap['deposit_usdt'])
+    ref_room=max(0.,ref_cap-margin)
+    ref_nb=min(nb,MAX_LEVERAGE*ref_cap-nom,ref_room/(1/lev+loss_cost/e))
+    ref,reason=contract_size(e,stop,min(REFERENCE_MAX_RISK,cap['risk_usd'],ref_cap),ref_nb,loss_cost/(e+stop),spec,require_contract=True,min_risk_budget=0.)
+    if ref is None:return fail(reason)
+    ref_planned=ref['reserve_usd'];ref_net_tp=ref['qty']*(s*(tp-e)-gain_cost)
     if ref_planned<=0 or ref_planned>REFERENCE_MAX_RISK+1e-8:return fail('V168_RISK_OVER_5')
     if not research and c.get('v171_runner') and ref_net_tp<dna.minimum_tp(c)-1e-8:return fail('V171_NET_TP_LT_8' if dna.asset_class(c['symbol'])=='ALT' else 'V168_NET_TP_LT_7')
     if not research and c.get('v171_runner') and dna.full_risk_required(c) and ref_planned<dna.RISK_TARGET-1e-8:return fail('V171_FULL_RISK_UNAVAILABLE')
     if not research and ref_net_tp<REFERENCE_MIN_TP-1e-8:return fail('V168_NET_TP_LT_7')
-    for field in ('qty','notional','risk_usd','reserve_usd','contracts'):z[field]*=k
-    planned=z['reserve_usd'];net_tp=ref_net_tp*k;target_risk=dna.RISK_TARGET*k
+    # Original contract quantity is the admission reference. Use actual remaining
+    # room and cap the size increase; never require the 13.5/24 dollar thresholds.
+    if scale_target==1.:z=ref
+    else:
+        z,reason=contract_size(e,stop,min(MAX_RISK,cap['risk_usd']),nb,loss_cost/(e+stop),{**spec,'maxVol':min(float(spec.get('maxVol') or math.inf),ref['contracts']*scale_target)},require_contract=True,min_risk_budget=0.)
+        if z is None:return fail(reason)
+        if z['contracts']<ref['contracts']:z=ref  # reference was already proven legal
+    if z['contracts']+1e-8<ref['contracts'] or z['contracts']>ref['contracts']*scale_target+1e-8:return fail('BUDGET_ROUNDING_ERROR')
+    k=z['contracts']/ref['contracts'];planned=z['reserve_usd'];net_tp=z['qty']*(s*(tp-e)-gain_cost)
+    target_risk=dna.RISK_TARGET*k
     if planned>min(MAX_RISK,cap['risk_usd'])+1e-8:return fail('V172_RISK_OVER_15')
     if z['notional']+nom>cap['notional_usd']+1e-8 or z['notional']/lev+margin+z['qty']*loss_cost>cap['deposit_usdt']+1e-8:return fail('V168_MARGIN')
     if spec.get('maxVol') is not None and z['contracts']>float(spec['maxVol'])+1e-8:return fail('BUDGET_ROUNDING_ERROR')
-    return dict(**({'v171_risk_target':target_risk,'v171_risk_status':'FULL' if ref_planned>=dna.RISK_TARGET-1e-8 else 'MARGIN_OR_CONTRACT_CAPPED'} if c.get('v171_runner') else {}),deposit_usdt=cap['deposit_usdt'],risk_pct=100*planned/cap['deposit_usdt'],max_leverage=float(MAX_LEVERAGE),position_usdt=z['notional'],risk_usd=z['risk_usd'],effective_leverage=z['notional']/cap['deposit_usdt'],target_profit_usd=z['qty']*s*(tp-e),portfolio_reserved_risk_usd=planned,contracts=z['contracts'],contract_size=z['contract_size'],contract_step=z['contract_step'],portfolio_capped=True,risk_scale=k,v168_net_tp_usd=net_tp,v168_leverage=lev,v168_funding_reserve_rate=f,v168_margin_usd=z['notional']/lev,sl_pct=100*d/e,tp_pct=100*s*(tp-e)/e)
+    return dict(**({'v171_risk_target':target_risk,'v171_risk_status':'FULL' if planned>=MAX_RISK*0.9-1e-8 else 'MARGIN_OR_CONTRACT_CAPPED'} if c.get('v171_runner') else {}),deposit_usdt=cap['deposit_usdt'],risk_pct=100*planned/cap['deposit_usdt'],max_leverage=float(MAX_LEVERAGE),position_usdt=z['notional'],risk_usd=z['risk_usd'],effective_leverage=z['notional']/cap['deposit_usdt'],target_profit_usd=z['qty']*s*(tp-e),portfolio_reserved_risk_usd=planned,contracts=z['contracts'],contract_size=z['contract_size'],contract_step=z['contract_step'],portfolio_capped=True,risk_scale=k,sizing_policy='FIXED_100_RISK_CEILING',reference_contracts=ref['contracts'],reference_planned_loss_usd=ref_planned,reference_net_tp_usd=ref_net_tp,v168_net_tp_usd=net_tp,v168_leverage=lev,v168_funding_reserve_rate=f,v168_margin_usd=z['notional']/lev,sl_pct=100*d/e,tp_pct=100*s*(tp-e)/e)
 
 def stop_floor(c):
     # Exchange contract metadata normally does not contain strategy stop floors.
@@ -589,6 +605,10 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True,manual_requests=()):
     limit_cancellations={}
     for a in positions(book):
         if a.get('phase')!='PENDING_LIMIT' or a['symbol'] not in data:continue
+        current_cap=budget(book);used_now,nom_now,margin_now=reservations(book,now)
+        if (used_now>current_cap['risk_usd']+1e-8 or nom_now>current_cap['notional_usd']+1e-8 or margin_now>current_cap['deposit_usdt']+1e-8) and pending_priority.safe_pending(a,data[a['symbol']][0],now):
+            limit_cancellations[a['symbol']]=cancel_pending(book,a,now,'LIMIT_ALLOCATION_CAP')
+            continue
         info=pending_priority.departure(a,data[a['symbol']][0],now)
         if info:
             reason=info.pop('reason')
@@ -696,7 +716,7 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True,manual_requests=()):
                     option.update(v171_asset_class=c['v171_asset_class'],v171_entry=c.get('v171_entry'),v171_evidence=meta['v171_evidence'],v171_preferred=meta['v171_preferred'],net_tp_usd=z['v168_net_tp_usd'],planned_loss_usd=z['portfolio_reserved_risk_usd'],risk_status=z.get('v171_risk_status'),expected_usd=None)
                     watch_pool.append(c)
                     actual=size(c,candidate_book,cap)
-                    option['money_ok']=z['v168_net_tp_usd']>=dna.minimum_tp(c)*recorded_scale(z)-1e-8 and (z['portfolio_reserved_risk_usd']>=dna.RISK_TARGET*recorded_scale(z)-1e-8 or not dna.full_risk_required(c))
+                    option['money_ok']=reference_sizing(z)['v168_net_tp_usd']>=dna.minimum_tp(c)-1e-8 and (reference_sizing(z)['portfolio_reserved_risk_usd']>=dna.RISK_TARGET-1e-8 or not dna.full_risk_required(c))
                     option.update(v1711_regime=meta['v1711_regime'],v1711_local_expansion=meta['v1711_local_expansion'])
                     if actual is not None:option.update(net_tp_usd=actual['v168_net_tp_usd'],planned_loss_usd=actual['portfolio_reserved_risk_usd'],risk_status=actual.get('v171_risk_status'))
                     if actual is None or not meta['eligible']:
@@ -722,7 +742,7 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True,manual_requests=()):
                 option.update(expected_usd=meta['expected_usd'],p_target=meta['p_target'],net_tp_usd=meta['net_tp_usd'],effective_n=meta['effective_n'],planned_loss_usd=z['portfolio_reserved_risk_usd'],eligible=False)
                 if name not in RESEARCH_ROUTES and ('expected' not in d or meta['expected_usd']>d['expected']['expected_usd']):d['expected']=meta
                 watch_pool.append(c)
-                money_reason='V168_NET_TP_LT_7' if z['v168_net_tp_usd']<MIN_TP-1e-8 else None
+                money_reason='V168_NET_TP_LT_7' if reference_sizing(z)['v168_net_tp_usd']<REFERENCE_MIN_TP-1e-8 else None
                 option['money_ok']=money_reason is None
                 if money_reason:
                     c['v1684_reject_reason']=money_reason;option.update(reason=money_reason,eligible=False);rejections.append(money_reason)
