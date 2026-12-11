@@ -6,7 +6,7 @@ import mexc_universe_v1718 as universe
 import mexc_asset_dna_v171 as dna
 from mexc_risk_v172 import REFERENCE_BALANCE, REFERENCE_MAX_RISK
 from mexc_paper_session_reset import session_history
-from mexc_profit_v168 import PROFILE, MIN_RISK, MAX_RISK, MIN_TP, budget, positions, rows, MAX_POSITIONS, MAX_UNPROTECTED, locked_profit, POSITION_MARGIN, INITIAL_BALANCE, PORTFOLIO_RISK, MIN_LEVERAGE, MAX_LEVERAGE
+from mexc_profit_v168 import PROFILE, MIN_RISK, MAX_RISK, MIN_TP, budget, positions, rows, MAX_POSITIONS, MAX_UNPROTECTED, locked_profit, POSITION_MARGIN, INITIAL_BALANCE, PORTFOLIO_RISK, MIN_LEVERAGE, MAX_LEVERAGE, RISK_SCALE, recorded_scale, compatible_reservation, REFERENCE_MIN_TP
 
 GROUPS=(('oil','OIL'),('cm','CRYPTO'),('metal','METAL'))
 
@@ -26,7 +26,7 @@ def publish(sc,state,memory):
         'slots':{k:state.get(k+'_slot',{}) for k,_ in GROUPS},'closed_history':state.get('closed_history',[])}
     state['main_profile']=PROFILE
     state['slot_layout']='V172_MULTI_POSITION'  # retain dashboard contract, one unprotected risk, multiple protected OPENs
-    state['main_policy']={'reference_balance_usdt':REFERENCE_BALANCE,'reference_max_risk_usdt':REFERENCE_MAX_RISK,'min_risk_usd':MIN_RISK,'max_risk_usd':MAX_RISK,'min_net_tp_usd':dna.MIN_TP if dna.enabled() else MIN_TP,'target_risk_usd':dna.RISK_TARGET if dna.enabled() else None,'strict_risk':dna.strict_risk() if dna.enabled() else False,'max_leverage':MAX_LEVERAGE,'min_leverage':MIN_LEVERAGE,'max_unprotected':MAX_UNPROTECTED,'max_positions':MAX_POSITIONS,'position_margin_usdt':POSITION_MARGIN,'initial_balance_usdt':INITIAL_BALANCE,'trade_allocation_usdt':POSITION_MARGIN}
+    state['main_policy']={'reference_balance_usdt':REFERENCE_BALANCE,'reference_max_risk_usdt':REFERENCE_MAX_RISK,'min_risk_usd':MIN_RISK,'max_risk_usd':MAX_RISK,'risk_scale':RISK_SCALE,'min_net_tp_usd':dna.MIN_TP*RISK_SCALE if dna.enabled() else MIN_TP,'target_risk_usd':dna.RISK_TARGET*RISK_SCALE if dna.enabled() else None,'strict_risk':dna.strict_risk() if dna.enabled() else False,'max_leverage':MAX_LEVERAGE,'min_leverage':MIN_LEVERAGE,'max_unprotected':MAX_UNPROTECTED,'max_positions':MAX_POSITIONS,'position_margin_usdt':POSITION_MARGIN,'initial_balance_usdt':INITIAL_BALANCE,'trade_allocation_usdt':POSITION_MARGIN}
     summary=state.get('parallel_v164',{}).get('accounts',{}).get(PROFILE,{})
     book=memory.get('parallel_v164',{}).get('books',{}).get(PROFILE,{})
     now=state['updated_ts']; valid=summary.get('mode')=='PAPER_SEPARATE_ACCOUNT' and summary.get('asof_ts')==now
@@ -83,7 +83,7 @@ def publish(sc,state,memory):
             row.update({k:a[k] for k in fields if k in a})
             row.update(status='IN_TRADE',status_ua='ЛІМІТКА ОЧІКУЄ' if a.get('phase')=='PENDING_LIMIT' else 'В УГОДІ',reason_ua='V168_PROFIT_5_7 · '+str(a.get('v167_route',''))+(' · PAPER: структурний вхід, прогноз невалідований' if (a.get('v167_expected') or {}).get('structural_pilot') else ''),lifecycle_quality=a.get('quality'))
             row['v168_locked_profit_usd']=locked_profit(a,now) if valid else None
-            z=a.get('sizing') or {};row['grandfathered_5_7']=not(0<float(z.get('portfolio_reserved_risk_usd',0))<=MAX_RISK+1e-8 and float(z.get('v168_net_tp_usd',0))>=MIN_TP-1e-8)
+            z=a.get('sizing') or {};row['grandfathered_5_7']=recorded_scale(z)!=RISK_SCALE or not(compatible_reservation(a) and float(z.get('v168_net_tp_usd',0))>=(dna.minimum_tp(a) if a.get('v171_runner') else REFERENCE_MIN_TP)*recorded_scale(z)-1e-8)
             if not valid:row['analysis_fresh']=False
     # Same eligibility and opportunity ranking as the global selection pool.
     # No price/edge is invented for symbols without a qualified candidate.

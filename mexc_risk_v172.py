@@ -1,5 +1,5 @@
 """Primary PAPER risk limits; independent research accounts retain their own rules."""
-MAX_RISK = 5.0
+MAX_RISK = 15.0
 MIN_LEVERAGE = 1
 MAX_LEVERAGE = 5
 
@@ -8,3 +8,7 @@ MAX_LEVERAGE = 5
 REFERENCE_BALANCE = 100.0
 REFERENCE_MAX_RISK = 5.0
 REFERENCE_MAX_LEVERAGE = 5.0
+
+# Scale only monetary exposure; do not change detectors, R:R or price levels.
+RISK_SCALE = MAX_RISK / REFERENCE_MAX_RISK
+TRADE_ALLOCATION = REFERENCE_BALANCE * RISK_SCALE
