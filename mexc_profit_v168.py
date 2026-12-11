@@ -50,7 +50,7 @@ SCHEMAS+=tuple(prefix+cls+"_"+r+"_"+b for prefix in ("MEXC_V171_",dna.SCHEMA_PRE
 DAY=86400000
 MIN_RISK=0.0
 INITIAL_BALANCE=100.  # default for a genuinely new ledger; never reset existing cash
-POSITION_MARGIN=TRADE_ALLOCATION  # fixed 100 USDT total allocation, including costs
+POSITION_MARGIN=TRADE_ALLOCATION  # fixed 100 USDT per position, including costs
 MAX_POSITIONS=len(universe.ACTIVE_SYMBOLS)  # one position per active symbol
 MAX_UNPROTECTED=1
 PORTFOLIO_RISK=MAX_RISK
@@ -86,7 +86,9 @@ def account_equity(book):
     return equity(book,initial=starting_balance(book)-offset)
 
 def budget(book):
-    bal,mark=account_equity(book);capital=max(0.,min(POSITION_MARGIN,bal,mark)) if math.isfinite(bal) and math.isfinite(mark) else 0.
+    # Portfolio collateral uses funded cash, capped by marked equity. Do not
+    # spend unrealised gains; protected OPENs continue to reserve collateral.
+    bal,mark=account_equity(book);capital=max(0.,min(bal,mark)) if math.isfinite(bal) and math.isfinite(mark) else 0.
     return dict(deposit_usdt=capital,equity_usdt=mark if math.isfinite(mark) else None,balance_usdt=bal if math.isfinite(bal) else None,risk_pct=100*MAX_RISK/POSITION_MARGIN,risk_usd=min(MAX_RISK,capital),notional_usd=MAX_LEVERAGE*capital,max_leverage=float(MAX_LEVERAGE),min_leverage=MIN_LEVERAGE,max_positions=MAX_POSITIONS,position_margin_usdt=POSITION_MARGIN,max_trade_risk_usdt=MAX_RISK,risk_scale=RISK_SCALE,initial_balance_usdt=starting_balance(book))
 
 def funding_rate_reserve(c):
@@ -208,17 +210,18 @@ def size(c,book,cap=None,*,research=False):
     if not all(math.isfinite(x) and x>=0 for x in (f,loss_cost,gain_cost)):return fail('V168_INVALID_COST')
     spec=c.get('contract_spec') or {}; lev=min(5.,float(spec.get('maxLeverage',5.)))
     if not math.isfinite(lev) or lev<=0:return fail('V168_CONTRACT_LEVERAGE')
-    # Notional and margin: retain original cap, also respect lower per-contract leverage.
-    # Keep a cash buffer for entry/exit costs and stressed funding.
+    # Separate portfolio collateral from the standalone 100-USDT allocation.
+    # Existing positions consume portfolio room, not this trade's own allowance.
+    # Margin plus stressed costs must fit both caps; no unrealised profit is spent.
     room=max(0.,cap['deposit_usdt']-margin)
-    nb=min(cap['notional_usd']-nom,room/(1/lev+loss_cost/e))
+    allocation=min(POSITION_MARGIN,room)
+    nb=min(max(0.,cap['notional_usd']-nom),allocation/(1/lev+loss_cost/e))
     scale_target=float(cap.get('risk_scale',RISK_SCALE))
     if not math.isfinite(scale_target) or not 1.<=scale_target<=3.:return fail('INVALID_INPUT_OR_BUDGET')
     # Keep exactly the original dollar gates and quantity rounding on the old
     # 100 USDT / 5 USDT reference. Do not divide available margin by 3.
-    ref_cap=min(REFERENCE_BALANCE,cap['deposit_usdt'])
-    ref_room=max(0.,ref_cap-margin)
-    ref_nb=min(nb,MAX_LEVERAGE*ref_cap-nom,ref_room/(1/lev+loss_cost/e))
+    ref_cap=min(REFERENCE_BALANCE,allocation)
+    ref_nb=min(nb,MAX_LEVERAGE*ref_cap,ref_cap/(1/lev+loss_cost/e))
     ref,reason=contract_size(e,stop,min(REFERENCE_MAX_RISK,cap['risk_usd'],ref_cap),ref_nb,loss_cost/(e+stop),spec,require_contract=True,min_risk_budget=0.)
     if ref is None:return fail(reason)
     ref_planned=ref['reserve_usd'];ref_net_tp=ref['qty']*(s*(tp-e)-gain_cost)
@@ -237,9 +240,10 @@ def size(c,book,cap=None,*,research=False):
     k=z['contracts']/ref['contracts'];planned=z['reserve_usd'];net_tp=z['qty']*(s*(tp-e)-gain_cost)
     target_risk=dna.RISK_TARGET*k
     if planned>min(MAX_RISK,cap['risk_usd'])+1e-8:return fail('V172_RISK_OVER_15')
-    if z['notional']+nom>cap['notional_usd']+1e-8 or z['notional']/lev+margin+z['qty']*loss_cost>cap['deposit_usdt']+1e-8:return fail('V168_MARGIN')
+    trade_margin=z['notional']/lev+z['qty']*loss_cost
+    if trade_margin>allocation+1e-8 or z['notional']+nom>cap['notional_usd']+1e-8 or trade_margin+margin>cap['deposit_usdt']+1e-8:return fail('V168_MARGIN')
     if spec.get('maxVol') is not None and z['contracts']>float(spec['maxVol'])+1e-8:return fail('BUDGET_ROUNDING_ERROR')
-    return dict(**({'v171_risk_target':target_risk,'v171_risk_status':'FULL' if planned>=MAX_RISK*0.9-1e-8 else 'MARGIN_OR_CONTRACT_CAPPED'} if c.get('v171_runner') else {}),deposit_usdt=cap['deposit_usdt'],risk_pct=100*planned/cap['deposit_usdt'],max_leverage=float(MAX_LEVERAGE),position_usdt=z['notional'],risk_usd=z['risk_usd'],effective_leverage=z['notional']/cap['deposit_usdt'],target_profit_usd=z['qty']*s*(tp-e),portfolio_reserved_risk_usd=planned,contracts=z['contracts'],contract_size=z['contract_size'],contract_step=z['contract_step'],portfolio_capped=True,risk_scale=k,sizing_policy='FIXED_100_RISK_CEILING',reference_contracts=ref['contracts'],reference_planned_loss_usd=ref_planned,reference_net_tp_usd=ref_net_tp,v168_net_tp_usd=net_tp,v168_leverage=lev,v168_funding_reserve_rate=f,v168_margin_usd=z['notional']/lev,sl_pct=100*d/e,tp_pct=100*s*(tp-e)/e)
+    return dict(**({'v171_risk_target':target_risk,'v171_risk_status':'FULL' if planned>=MAX_RISK*0.9-1e-8 else 'MARGIN_OR_CONTRACT_CAPPED'} if c.get('v171_runner') else {}),deposit_usdt=allocation,risk_pct=100*planned/allocation,max_leverage=float(MAX_LEVERAGE),position_usdt=z['notional'],risk_usd=z['risk_usd'],effective_leverage=z['notional']/allocation,target_profit_usd=z['qty']*s*(tp-e),portfolio_reserved_risk_usd=planned,contracts=z['contracts'],contract_size=z['contract_size'],contract_step=z['contract_step'],portfolio_capped=True,risk_scale=k,sizing_policy='FIXED_100_RISK_CEILING',reference_contracts=ref['contracts'],reference_planned_loss_usd=ref_planned,reference_net_tp_usd=ref_net_tp,v168_net_tp_usd=net_tp,v168_leverage=lev,v168_funding_reserve_rate=f,v168_margin_usd=z['notional']/lev,sl_pct=100*d/e,tp_pct=100*s*(tp-e)/e)
 
 def stop_floor(c):
     # Exchange contract metadata normally does not contain strategy stop floors.
