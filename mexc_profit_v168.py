@@ -182,6 +182,31 @@ def compatible_reservation(a):
     return 0<float(z.get('portfolio_reserved_risk_usd',0))<=min(MAX_RISK,REFERENCE_MAX_RISK*k)+1e-8
 
 
+# --- v17.3 Side Heat Budget -------------------------------------------------
+# Correlated alts opened in the SAME direction at the SAME time are one bet, not
+# several. The budget is counted over CONCURRENTLY open same-side positions (not
+# over a streak of trades in a row): 1st = full size, 2nd = half, 3rd+ = skipped.
+# History (29 closed trades): the 2nd+ concurrent same-side entry won 3 of 13
+# (avg -0.70R) vs 9 of 16 (avg +0.22R) for the first one. Counting a streak in a
+# row instead would also halve the large winners that follow a series of stops.
+# BZU_SIDE_HEAT=false disables it; BZU_SIDE_HEAT_STEPS="1,0.5" are multipliers
+# for the 1st, 2nd ... same-side position, any further position gets 0.
+def _env_on(name,default='true'):return os.getenv(name,default).lower() in ('true','1','yes')
+def _heat_steps():
+    try:
+        v=tuple(float(x) for x in os.getenv('BZU_SIDE_HEAT_STEPS','1,0.5').split(',') if x.strip())
+        return v if v and all(math.isfinite(x) and 0.<=x<=1. for x in v) and v[0]>0. else (1.,.5)
+    except ValueError:return (1.,.5)
+def side_heat(c,book):
+    """(open same-side count, size multiplier). Own symbol is never counted."""
+    if not _env_on('BZU_SIDE_HEAT'):return 0,1.
+    try:s=int(c['side'])
+    except (KeyError,TypeError,ValueError):return 0,1.
+    n=sum(1 for a in positions(book) if a.get('symbol')!=c.get('symbol') and a.get('phase') in ('OPEN','PENDING_LIMIT') and int(a.get('side',0))==s)
+    steps=_heat_steps()
+    return n,(steps[n] if n<len(steps) else 0.)
+
+
 def size(c,book,cap=None,*,research=False):
     """Evaluate the unchanged 100/5 reference economics, THEN size the same levels.
     New quantity is at most 3x reference, 15 USDT stressed loss and actual free
@@ -236,6 +261,17 @@ def size(c,book,cap=None,*,research=False):
         z,reason=contract_size(e,stop,min(MAX_RISK,cap['risk_usd']),nb,loss_cost/(e+stop),{**spec,'maxVol':min(float(spec.get('maxVol') or math.inf),ref['contracts']*scale_target)},require_contract=True,min_risk_budget=0.)
         if z is None:return fail(reason)
         if z['contracts']<ref['contracts']:z=ref  # reference was already proven legal
+    # v17.3: side heat. Never below the reference quantity (it is the proven-legal
+    # economics all fixed-dollar gates above were evaluated on), so only the
+    # up-scaled part (reference..3x) is trimmed. Research sizing is never trimmed.
+    heat_n,heat_m=(0,1.) if research else side_heat(c,book)
+    if heat_m<=0.:return fail('V173_SIDE_HEAT_CAP')
+    if heat_m<1.-1e-12 and z['contracts']>ref['contracts']+1e-8:
+        step=float(z['contract_step']);want=max(ref['contracts'],math.floor(z['contracts']*heat_m/step+1e-9)*step)
+        if want<z['contracts']-1e-8:
+            z2,reason=contract_size(e,stop,min(MAX_RISK,cap['risk_usd']),nb,loss_cost/(e+stop),{**spec,'maxVol':min(float(spec.get('maxVol') or math.inf),want)},require_contract=True,min_risk_budget=0.)
+            if z2 is None:return fail(reason)
+            z=z2 if z2['contracts']>=ref['contracts']-1e-8 else ref
     if z['contracts']+1e-8<ref['contracts'] or z['contracts']>ref['contracts']*scale_target+1e-8:return fail('BUDGET_ROUNDING_ERROR')
     k=z['contracts']/ref['contracts'];planned=z['reserve_usd'];net_tp=z['qty']*(s*(tp-e)-gain_cost)
     target_risk=dna.RISK_TARGET*k
@@ -243,7 +279,7 @@ def size(c,book,cap=None,*,research=False):
     trade_margin=z['notional']/lev+z['qty']*loss_cost
     if trade_margin>allocation+1e-8 or z['notional']+nom>cap['notional_usd']+1e-8 or trade_margin+margin>cap['deposit_usdt']+1e-8:return fail('V168_MARGIN')
     if spec.get('maxVol') is not None and z['contracts']>float(spec['maxVol'])+1e-8:return fail('BUDGET_ROUNDING_ERROR')
-    return dict(**({'v171_risk_target':target_risk,'v171_risk_status':'FULL' if planned>=MAX_RISK*0.9-1e-8 else 'MARGIN_OR_CONTRACT_CAPPED'} if c.get('v171_runner') else {}),deposit_usdt=allocation,risk_pct=100*planned/allocation,max_leverage=float(MAX_LEVERAGE),position_usdt=z['notional'],risk_usd=z['risk_usd'],effective_leverage=z['notional']/allocation,target_profit_usd=z['qty']*s*(tp-e),portfolio_reserved_risk_usd=planned,contracts=z['contracts'],contract_size=z['contract_size'],contract_step=z['contract_step'],portfolio_capped=True,risk_scale=k,sizing_policy='FIXED_100_RISK_CEILING',reference_contracts=ref['contracts'],reference_planned_loss_usd=ref_planned,reference_net_tp_usd=ref_net_tp,v168_net_tp_usd=net_tp,v168_leverage=lev,v168_funding_reserve_rate=f,v168_margin_usd=z['notional']/lev,sl_pct=100*d/e,tp_pct=100*s*(tp-e)/e)
+    return dict(**({'v171_risk_target':target_risk,'v171_risk_status':'FULL' if planned>=MAX_RISK*0.9-1e-8 else 'MARGIN_OR_CONTRACT_CAPPED'} if c.get('v171_runner') else {}),deposit_usdt=allocation,risk_pct=100*planned/allocation,max_leverage=float(MAX_LEVERAGE),position_usdt=z['notional'],risk_usd=z['risk_usd'],effective_leverage=z['notional']/allocation,target_profit_usd=z['qty']*s*(tp-e),portfolio_reserved_risk_usd=planned,contracts=z['contracts'],contract_size=z['contract_size'],contract_step=z['contract_step'],portfolio_capped=True,risk_scale=k,sizing_policy='FIXED_100_RISK_CEILING',reference_contracts=ref['contracts'],reference_planned_loss_usd=ref_planned,reference_net_tp_usd=ref_net_tp,v168_net_tp_usd=net_tp,v168_leverage=lev,v168_funding_reserve_rate=f,v168_margin_usd=z['notional']/lev,sl_pct=100*d/e,tp_pct=100*s*(tp-e)/e,side_heat_n=heat_n,side_heat_mult=heat_m)
 
 def stop_floor(c):
     # Exchange contract metadata normally does not contain strategy stop floors.

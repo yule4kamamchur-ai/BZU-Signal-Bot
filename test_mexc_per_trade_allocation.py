@@ -60,6 +60,10 @@ def ordi_candidate():
 
 
 class PerTradeAllocation(unittest.TestCase):
+    # These fixtures open up to 7 same-side positions to test margin/notional allocation.
+    # The v17.3 side-heat budget has its own tests (test_mexc_side_heat_v173); keep it out of here.
+    def setUp(self):
+        patcher=patch.dict(os.environ,{'BZU_SIDE_HEAT':'false'});patcher.start();self.addCleanup(patcher.stop)
     def test_saved_apt_lock_releases_risk_not_margin(self):
         b, a = apt_snapshot(); before = copy.deepcopy(b)
         self.assertAlmostEqual(p.locked_profit(a,SNAPSHOT_TS),2.54691362164724)
