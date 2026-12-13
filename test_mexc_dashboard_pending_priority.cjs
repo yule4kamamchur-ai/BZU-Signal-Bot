@@ -1,0 +1,11 @@
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
+const ctx={document:{readyState:'loading',addEventListener(){},querySelector(){return null;}},console};
+const src=fs.readFileSync('multi_scanner.js','utf8').replace(/\}\)\(\);\s*$/, 'globalThis.decisionViewForTest=decisionView;})();');
+vm.createContext(ctx);vm.runInContext(src,ctx);
+const d=ctx.decisionViewForTest;
+const row={status:'WATCH',analysis_fresh:true,quote_valid:true,limit_cancelled:{reason:'LIMIT_PRICE_MOVED_AWAY'}};
+assert.equal(d(row).reason,'Ціна відійшла від рівня входу');assert.equal(d(row).showLevels,false);
+assert.match(d({...row,limit_cancelled:{reason:'LIMIT_REPLACED_BY_MARKET',replacement_symbol:'LINK_USDT'}}).reason,/MARKET.*LINK/);
+assert.equal(d({...row,status:'IN_TRADE',phase:'OPEN',side:1,entry:100,stop:98,tp:105}).label,'В УГОДІ');
+assert.equal(d({...row,analysis_fresh:false}).label,'ДАНІ НЕСВІЖІ');
+console.log('LIMIT cancellation, MARKET replacement, active and stale precedence passed');

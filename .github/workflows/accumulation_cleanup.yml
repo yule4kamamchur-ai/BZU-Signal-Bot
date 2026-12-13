@@ -1,0 +1,76 @@
+name: ATLAS - Accumulation cleanup (archive retention)
+# Trims ONLY old rows of write-only research streams (opportunity_observations, microstructure_samples).
+# Nothing else is touched: trades, probes, resolved outcomes, state, hot memory lists stay as they are.
+# After "clean", run "Compact Git History" (dry_run first) - that is what shrinks .git itself.
+on:
+  workflow_dispatch:
+    inputs:
+      cleanup_mode:
+        description: 'preview = inspect only; clean = prune old archive chunks and commit'
+        type: choice
+        required: true
+        default: preview
+        options:
+          - preview
+          - clean
+      observations_days:
+        description: 'Keep opportunity_observations for N days (min 3)'
+        required: true
+        default: '14'
+      samples_days:
+        description: 'Keep microstructure_samples for N days (min 3)'
+        required: true
+        default: '45'
+  # Optional automatic weekly run - uncomment to enable:
+  # schedule:
+  #   - cron: '17 3 * * 0'
+permissions:
+  contents: write
+jobs:
+  accumulation-cleanup:
+    # The same lock as scan: never modify the repository during a bot write.
+    concurrency:
+      group: bzu-mexc-hybrid-memory
+      cancel-in-progress: false
+    if: ${{ github.ref_name == github.event.repository.default_branch }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 1
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - name: Retention (preview or clean)
+        env:
+          MODE: ${{ inputs.cleanup_mode || 'clean' }}
+          OBS_DAYS: ${{ inputs.observations_days || '14' }}
+          SAMPLE_DAYS: ${{ inputs.samples_days || '45' }}
+        run: |
+          set -euo pipefail
+          python mexc_archive_retention.py --mode "$MODE" --observations-days "$OBS_DAYS" --samples-days "$SAMPLE_DAYS"
+      - name: Verify archive after cleanup
+        if: ${{ (inputs.cleanup_mode || 'clean') == 'clean' }}
+        run: |
+          set -euo pipefail
+          python mexc_storage_v17181.py --verify
+          python - <<'PYCODE'
+          import json
+          json.load(open('multi_scanner_memory.json', encoding='utf-8'))
+          print('memory.json OK')
+          PYCODE
+      - name: Commit and push (no force)
+        if: ${{ (inputs.cleanup_mode || 'clean') == 'clean' }}
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -A multi_scanner_memory.json research_archive
+          if git diff --cached --quiet; then
+            echo 'Nothing to clean - archive is within retention.'
+            exit 0
+          fi
+          git commit -m 'ATLAS accumulation cleanup: retire old research archive chunks [skip ci]'
+          git push origin HEAD:"${{ github.event.repository.default_branch }}"
