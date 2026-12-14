@@ -32,7 +32,10 @@ def trigger(rows,side,step,tick,kind,atr_fn):
     hi=max(x.high for x in pre);lo=min(x.low for x in pre)
     level=hi if side==1 else lo
     body=side*(b.close-b.open); excess=side*(b.close-level)
-    if not (.08*a<=excess<=1.0*a and .40*a<=body<=1.8*a and b.high-b.low<=2.5*a and side*(b.close-(b.high+b.low)/2)>=.15*a):return None
+    min_ex=.12*a if kind==BOS else .08*a;min_bd=.48*a if kind==BOS else .40*a
+    if not (min_ex<=excess<=1.0*a and min_bd<=body<=1.8*a and b.high-b.low<=2.5*a and side*(b.close-(b.high+b.low)/2)>=.15*a):return None
+    vols=[getattr(x,'volume',0.) for x in rows[-12:-1] if getattr(x,'volume',0.)>0]
+    if len(vols)>=5 and max(vols)>min(vols) and getattr(b,'volume',0.)<1.15*(sum(vols)/len(vols)):return None
     if kind==IGNITION and hi-lo>3.5*a:return None
     if kind in (BOS,CONTINUATION):
         w=wave(rows[:-1],4,step,floor=.85,efficiency_floor=.50)
@@ -78,7 +81,7 @@ def select(sc,base,consumed,now,*,m1,m5,m15,h1,spec):
                     edge=(max(x.high for x in past) if s==1 else min(x.low for x in past)) if past else t['level']
                     if s*(t['ref']-edge)<tick:reason('LOCAL_M5_OPPOSING');continue
                 # Independent market and resting retest choices; no chasing.
-                for limit in (False,True):
+                for limit in ((False,) if route==IGNITION else (False,True)):
                     k=(route,s,limit)
                     if k in seen:continue
                     if limit:

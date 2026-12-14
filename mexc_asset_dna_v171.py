@@ -30,14 +30,16 @@ def full_risk_required(c):return strict_risk() or asset_class(c['symbol'])=='ALT
 
 def evidence(c,history,now):
     """First placed variant per episode, no future labels or cross-class transfer."""
-    cls=asset_class(c['symbol']);side=c['side'];route=c['v167_route'];seen={};exact={};route_exact={}
+    cls=asset_class(c['symbol']);side=c['side'];route=c['v167_route'];seen={};exact={};route_exact={};class_route={}
     for h in history:
         if not h.get('symbol') or asset_class(h.get('symbol'))!=cls or h.get('side')!=side or h.get('v167_route')!=route:continue
         end=h.get('closed_ts');start=h.get('placed_ts') or h.get('opened_ts');v=h.get('net_r');key=h.get('signal_event_key') or h.get('trade_id')
-        if not key or not isinstance(end,int) or not isinstance(start,int) or not start<end<now or now-end>21*86400000 or h.get('quality') not in ('OBSERVED_M1','AMBIGUOUS_LIMIT_FILL') or h.get('cost_status')!='FUNDING_SETTLED_RATE_MARK_PROXY' or not isinstance(v,(int,float)) or not math.isfinite(v):continue
+        if not key or not isinstance(end,int) or not isinstance(start,int) or not start<end<now or now-end>21*86400000 or h.get('quality') not in ('OBSERVED_M1','AMBIGUOUS_LIMIT_FILL','PARTIAL_ENTRY_BAR','QUOTE_EXIT_UNOBSERVED_INTRABAR') or h.get('close_origin')=='MANUAL' or h.get('cost_status')!='FUNDING_SETTLED_RATE_MARK_PROXY' or not isinstance(v,(int,float)) or not math.isfinite(v):continue
         new_policy=h.get('alpha_exit_policy')==POLICY and str(h.get('model_schema') or '').startswith(SCHEMA_PREFIX)
         destinations=[]
         if new_policy:
+            if h.get('source')=='SHADOW':continue
+            destinations.append(class_route)
             if h.get('symbol')==c['symbol'] and h.get('route')==c['order_type']:
                 destinations.append(route_exact)
                 if h.get('model_schema')==c.get('model_schema'):destinations.append(exact)
@@ -47,8 +49,9 @@ def evidence(c,history,now):
         for dest in destinations:
             if key not in dest or order<dest[key][0]:dest[key]=(order,max(-4.,min(6.,v)),weight)
     vals=[v for _,v,_ in seen.values()];new=[(v,w) for _,v,w in exact.values()];ew=sum(w for _,w in new);total=sum(v*w for v,w in new)
-    rt=[(v,w) for _,v,w in route_exact.values()];rw=sum(w for _,w in rt);rs=sum(v*w for v,w in rt)
-    return dict(n=len(vals),prior_r=sum(vals)/(8+len(vals)),observed_mean_r=mean(vals) if vals else None,prior_wr=sum(v>0 for v in vals)/len(vals) if vals else None,exact_n=len(new),exact_effective_n=ew,exact_mean_r=total/ew if ew else None,exact_r=total/(8+ew),route_exact_n=len(rt),route_exact_effective_n=rw,route_exact_mean_r=rs/rw if rw else None)
+    rt=[(v,w) for _,v,w in route_exact.values()];rw=sum(w for _,w in rt);rs=sum(v*w for v,w in rt);rwins=sum(1 for v,_ in rt if v>0)
+    cr=[(v,w) for _,v,w in class_route.values()];cw=sum(w for _,w in cr);cs=sum(v*w for v,w in cr);cwins=sum(1 for v,_ in cr if v>0)
+    return dict(n=len(vals),prior_r=sum(vals)/(8+len(vals)),observed_mean_r=mean(vals) if vals else None,prior_wr=sum(v>0 for v in vals)/len(vals) if vals else None,exact_n=len(new),exact_effective_n=ew,exact_mean_r=total/ew if ew else None,exact_r=total/(8+ew),route_exact_n=len(rt),route_exact_effective_n=rw,route_exact_mean_r=rs/rw if rw else None,route_exact_sum_r=rs,route_exact_wins=rwins,class_route_n=len(cr),class_route_effective_n=cw,class_route_mean_r=cs/cw if cw else None,class_route_sum_r=cs,class_route_wins=cwins)
 
 class EvidenceCache:
     """Scan-local index over the frozen history + probe-history snapshot.
@@ -59,11 +62,14 @@ class EvidenceCache:
     def __init__(self, history, now):
         self.now=now
         self.groups={}
+        self.by_route={}
         self.cache={}
         for row in history:
             if row.get('symbol'):
                 key=(asset_class(row['symbol']),row.get('side'),row.get('v167_route'))
                 self.groups.setdefault(key,[]).append(row)
+                if row.get('v167_route'):
+                    self.by_route.setdefault(row['v167_route'],[]).append(row)
 
     def get(self,c):
         key=(c['symbol'],c['side'],c['v167_route'],c['order_type'],c.get('model_schema'))
@@ -155,6 +161,23 @@ def tag(c):
 
 def admission(c,z,history,now,htf=None,local=None,*,evidence_cache=None):
     ev=evidence_cache.get(c) if evidence_cache is not None else evidence(c,history,now);cls=asset_class(c['symbol']);preferred=c['v167_route'] in PREF[cls]
+    # Adaptive Route Health: aggregate deduplicated outcomes (including Shadow probes) chronologically.
+    ra_rows=evidence_cache.by_route.get(c['v167_route'],()) if evidence_cache is not None else [h for h in history if h.get('v167_route')==c['v167_route']]
+    ra={};sh={}
+    for h in ra_rows:
+        end=h.get('closed_ts');start=h.get('placed_ts') or h.get('opened_ts');v=h.get('net_r');key=h.get('signal_event_key') or h.get('trade_id')
+        if not h.get('symbol') or not key or not isinstance(end,int) or not isinstance(start,int) or not start<end<now or now-end>21*86400000 or h.get('quality') not in ('OBSERVED_M1','AMBIGUOUS_LIMIT_FILL','PARTIAL_ENTRY_BAR','QUOTE_EXIT_UNOBSERVED_INTRABAR') or h.get('close_origin')=='MANUAL' or h.get('cost_status')!='FUNDING_SETTLED_RATE_MARK_PROXY' or not isinstance(v,(int,float)) or not math.isfinite(v):continue
+        if h.get('alpha_exit_policy')==POLICY and str(h.get('model_schema') or '').startswith(SCHEMA_PREFIX):
+            k=(h['symbol'],key);o=(start,str(h.get('model_schema')),str(h.get('signal_id')),end)
+            target=sh if h.get('source')=='SHADOW' else ra
+            if k not in target or o<target[k][0]:target[k]=(o,max(-4.,min(6.,v)),.4 if h.get('quality')=='AMBIGUOUS_LIMIT_FILL' else 1.,end)
+    ra_sorted=sorted(ra.values(),key=lambda x:x[3])
+    ra_w=sum(w for _,_,w,_ in ra_sorted);ra_s=sum(v*w for _,v,w,_ in ra_sorted);ra_wins=sum(1 for _,v,_,_ in ra_sorted if v>0)
+    last_live_ts=ra_sorted[-1][3] if ra_sorted else 0
+    sh_after=[x for x in sorted(sh.values(),key=lambda x:x[3]) if x[3]>last_live_ts]
+    last3=[v for _,v,_,_ in sh_after[-3:]]
+    rehabilitated=(len(last3)==3 and sum(last3)/3>=.15 and last3[-1]>0 and sum(v>0 for v in last3)>=2)
+    drawdown_streak=(len(ra_sorted)>=2 and all(v<0 for _,v,_,_ in ra_sorted[-2:]))
     # Rank structural plausibility and asset-conditioned evidence; never call a
     # hand-authored score a win probability or extrapolate old stop outcomes.
     f=c.get('v1685_features') or {};units=float(f.get('target_atr') or 100*abs(c['tp']-c['entry'])/c['entry'])
@@ -166,13 +189,22 @@ def admission(c,z,history,now,htf=None,local=None,*,evidence_cache=None):
     expansion=(local.get('side')==side and float(local.get('er') or 0)>=.55 and float(local.get('move_atr') or 0)>=1.)
     is_sweep=route in SWEEP_ROUTES
     regime=htf.get('state','UNKNOWN')
+    route_quarantined=((ra_w>=3 and ra_s/ra_w<=-.35) or (ra_w>=2 and ra_wins==0 and ra_s<=-2.4)) and not rehabilitated and not (ev['route_exact_effective_n']>=2 and ev['route_exact_mean_r']>0)
+    probation=rehabilitated or (ra_w>=3 and -.35<ra_s/ra_w<=-.15) or drawdown_streak
+    health='SHADOW_QUARANTINE' if route_quarantined else ('PROBATION_REHABILITATED' if rehabilitated else ('PROBATION_STRICT' if probation else 'ACTIVE'))
     # An isolated M1 ignition is not enough: require a directional M5 leg.
     # Range sweeps retain independent entry logic, and new BOS can exit a flat.
     reason=None
-    if (ev['exact_effective_n']>=12 and ev['exact_mean_r']<=-.25) or (ev['route_exact_effective_n']>=8 and ev['route_exact_mean_r']<=-.35):
+    if (ev['exact_effective_n']>=12 and ev['exact_mean_r']<=-.25) or (ev['route_exact_effective_n']>=3 and ev['route_exact_mean_r']<=-.35) or (ev['route_exact_effective_n']>=2 and ev['route_exact_wins']==0 and ev['route_exact_sum_r']<=-1.6):
         reason='V171_NEGATIVE_EXACT_POLICY'
+    elif route_quarantined and not (route=='MEMORY_RETEST' and htf.get('side')==side and (regime=='TREND' or expansion)):
+        reason='V171_SHADOW_QUARANTINE'
     elif ev['n']>=8 and ev['observed_mean_r']<=-.35 and ev['prior_wr']<=.25 and not (ev['route_exact_effective_n']>=8 and ev['route_exact_mean_r']>0):
         reason='V1711_PRIOR_ROUTE_WEAK'
+    elif probation and not (expansion or is_sweep):
+        reason='V171_PROBATION_NEEDS_EXPANSION'
+    elif route=='MEMORY_RETEST' and not (htf.get('side')==side and (regime=='TREND' or expansion)):
+        reason='V171_MEMORY_RETEST_NEEDS_TREND'
     elif route=='LOCAL_M1_IGNITION' and not expansion:
         reason='V1711_IGNITION_NEEDS_LOCAL_STRUCTURE'
     elif regime=='FLAT' and not (expansion or is_sweep):
@@ -180,9 +212,10 @@ def admission(c,z,history,now,htf=None,local=None,*,evidence_cache=None):
     elif local.get('side')==-side and float(local.get('er') or 0)>=.65 and float(local.get('move_atr') or 0)>=1.5 and not is_sweep:
         reason='V1711_LOCAL_OPPOSING'
     if expansion:score+=1.
+    if probation:score-=(.75 if rehabilitated else 1.0)
     if regime=='FLAT' and not is_sweep:score-=.5
     eligible=reason is None
-    return {'eligible':eligible,'status':reason or 'V1711_ASSET_DNA_PAPER','v1711_regime':regime,'v1711_local_expansion':expansion,'expected_r':0.,'expected_usd':0.,'p_fill':1.,'p_target':None,'v171_rank':score,'v171_evidence':ev,'v171_preferred':preferred,'net_tp_usd':z['v168_net_tp_usd'],'planned_loss_usd':z['portfolio_reserved_risk_usd'],'validated':False,'n':ev['exact_n'],'effective_n':ev['exact_effective_n']}
+    return {'eligible':eligible,'status':reason or ('V171_REHABILITATED_PROBATION' if rehabilitated else ('V171_PROBATION_STRICT' if probation else 'V1711_ASSET_DNA_PAPER')),'v171_route_health':health,'v1711_regime':regime,'v1711_local_expansion':expansion,'expected_r':0.,'expected_usd':0.,'p_fill':1.,'p_target':None,'v171_rank':score,'v171_evidence':ev,'v171_preferred':preferred,'net_tp_usd':z['v168_net_tp_usd'],'planned_loss_usd':z['portfolio_reserved_risk_usd'],'validated':False,'n':ev['exact_n'],'effective_n':ev['exact_effective_n']}
 
 def trend_series(item,now):
     from types import SimpleNamespace
