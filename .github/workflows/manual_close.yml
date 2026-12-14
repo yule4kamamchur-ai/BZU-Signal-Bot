@@ -1,0 +1,233 @@
+name: BZU - Закрити поточні угоди вручну (Manual Close)
+on:
+  workflow_dispatch:
+    inputs:
+      symbol:
+        description: 'Яку угоду закрити: ALL = усі поточні угоди, або конкретний актив'
+        type: choice
+        required: true
+        default: ALL
+        options:
+          - ALL
+          - SOL_USDT
+          - LINK_USDT
+          - LTC_USDT
+          - APT_USDT
+          - ORDI_USDT
+          - SUI_USDT
+          - NEAR_USDT
+          - UKOIL_USDT
+          - XPT_USDT
+          - ATOM_USDT
+      cancel_pending_limit:
+        description: 'Також скасувати невиконані лімітки (PENDING_LIMIT)'
+        type: boolean
+        required: false
+        default: true
+permissions:
+  contents: write
+jobs:
+  manual-close:
+    concurrency:
+      group: bzu-mexc-hybrid-memory
+      cancel-in-progress: false
+    if: ${{ vars.BZU_SERVER_MODE != 'WORKER' && github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      PYTHONUNBUFFERED: '1'
+      MEXC_SCAN_INTERVAL_SEC: ${{ vars.MEXC_SCAN_INTERVAL_SEC || '120' }}
+      MEXC_FUTURES_BASE: 'https://api.mexc.com'
+      BZU_ALLOW_M1_ENTRY: ${{ vars.BZU_ALLOW_M1_ENTRY || 'true' }}
+      BZU_PORTFOLIO_RISK_PCT: ${{ vars.BZU_PORTFOLIO_RISK_PCT || vars.BZU_RISK_PCT || '3' }}
+      MEXC_TAKER_FEE_RATE: ${{ vars.MEXC_TAKER_FEE_RATE || '0.0002' }}
+      MEXC_MAKER_FEE_RATE: ${{ vars.MEXC_MAKER_FEE_RATE || '0.0002' }}
+      MEXC_SLIPPAGE_RATE: ${{ vars.MEXC_SLIPPAGE_RATE || '0.0001' }}
+      BZU_DEPOSIT_USDT: ${{ vars.BZU_DEPOSIT_USDT || '100' }}
+      BZU_RISK_PCT: ${{ vars.BZU_RISK_PCT || '3' }}
+      BZU_MAX_LEVERAGE: ${{ vars.BZU_MAX_LEVERAGE || '5' }}
+      BZU_H1_DEPOSIT_USDT: '100'
+      BZU_H1_RISK_PCT: '3'
+      BZU_ALPHA_EXECUTION_V161: ${{ vars.BZU_ALPHA_EXECUTION_V161 || 'true' }}
+      BZU_EXECUTION_SHADOW_V162: ${{ vars.BZU_EXECUTION_SHADOW_V162 || 'false' }}
+      BZU_SLOT_SHADOW_V1622: ${{ vars.BZU_SLOT_SHADOW_V1622 || 'false' }}
+      BZU_V164_PAPER: ${{ vars.BZU_V164_PAPER || 'true' }}
+      BZU_V164_FLOW: ${{ vars.BZU_V164_FLOW || 'true' }}
+      BZU_V165_EQUITY_RISK: ${{ vars.BZU_V165_EQUITY_RISK || 'true' }}
+      BZU_V168_STRUCTURAL_PILOT: 'true'
+      BZU_V171_ASSET_DNA: 'true'
+      BZU_V1713_RETENTION: ${{ vars.BZU_V1713_RETENTION || 'true' }}
+      BZU_V1715_POSITION_INTELLIGENCE: ${{ vars.BZU_V1715_POSITION_INTELLIGENCE || 'true' }}
+      BZU_V175_BTC_IMPULSE: 'false'
+      BZU_V174_GEOMETRY_TREND: 'false'
+      BZU_V173_QUALITY: 'false'
+      BZU_PAPER_FINANCIAL_RESET: 'false'
+      BZU_V172_LOCAL_EXIT_MODE: ${{ vars.BZU_V172_LOCAL_EXIT_MODE || 'SHADOW' }}
+      BZU_V172_1R_BE_LIVE: ${{ vars.BZU_V172_1R_BE_LIVE || 'true' }}
+      BZU_V171_STRICT_RISK: 'false'
+      BZU_V170_CONFLUENCE: 'true'
+      BZU_V168_PAPER: 'true'
+      BZU_V168_H1_DRAIN: 'true'
+      BZU_V167_PAPER: ${{ vars.BZU_V167_PAPER || 'false' }}
+      BZU_V166_PAPER: ${{ vars.BZU_V166_PAPER || 'true' }}
+      BZU_V165_PAPER: ${{ vars.BZU_V165_PAPER || 'false' }}
+      BZU_V165_RISK5_PAPER: ${{ vars.BZU_V165_RISK5_PAPER || 'false' }}
+      BZU_V160_RESEARCH: ${{ vars.BZU_V160_RESEARCH || 'false' }}
+    outputs:
+      changed: ${{ steps.close.outputs.changed }}
+      data_status: ${{ steps.close.outputs.data_status }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 1
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.11'
+      - name: Close open positions manually (PAPER)
+        id: close
+        env:
+          TELEGRAM_TOKEN: ${{ secrets.TELEGRAM_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          TARGET_SYMBOL: ${{ inputs.symbol || 'ALL' }}
+          CANCEL_PENDING: ${{ inputs.cancel_pending_limit }}
+        run: |
+          set -euo pipefail
+          python -m py_compile mexc_manual_v17165.py mexc_multi_scanner.py mexc_profit_v168.py mexc_parallel_v164.py mexc_notification_center_v172.py mexc_dashboard_events_v1717.py
+          REQ_FILE="$RUNNER_TEMP/manual_requests.json"
+          python mexc_manual_v17165.py collect-workflow \
+            --memory multi_scanner_memory.json \
+            --output "$REQ_FILE" \
+            --symbol "$TARGET_SYMBOL" \
+            --cancel-pending "$CANCEL_PENDING" \
+            --actor "$GITHUB_ACTOR" \
+            --run-id "$GITHUB_RUN_ID"
+
+          COUNT=$(python -c "import json; print(len(json.load(open('$REQ_FILE'))))")
+          if [ "$COUNT" -eq 0 ]; then
+            {
+              echo "### Ручне закриття угод"
+              echo "- Ініціатор: \`$GITHUB_ACTOR\`"
+              echo "- Фільтр: \`$TARGET_SYMBOL\`"
+              echo "- Результат: відкритих угод для закриття не знайдено."
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            echo "data_status=OK" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # Ensure live MEXC ticker quote_ts is strictly after requested_ts.
+          sleep 4
+          python mexc_multi_scanner.py --notify --drain-only --manual-requests "$REQ_FILE"
+
+          PENDING=$(python -c "import json; s=json.load(open('multi_scanner_state.json')); print(sum(1 for r in s.get('manual_control',{}).get('results',[]) if r.get('status')=='PENDING_QUOTE'))")
+          if [ "$PENDING" -gt 0 ]; then
+            sleep 5
+            python mexc_multi_scanner.py --notify --drain-only --manual-requests "$REQ_FILE"
+          fi
+
+          python mexc_dashboard_events_v1717.py
+
+          python - <<'PYCODE'
+          import json, os
+          s = json.load(open('multi_scanner_state.json', encoding='utf-8'))
+          h = s.get('health', {})
+          status = h.get('status', 'UNKNOWN')
+          results = s.get('manual_control', {}).get('results', [])
+          with open(os.environ['GITHUB_OUTPUT'], 'a', encoding='utf-8') as f:
+              f.write("changed=true\n")
+              f.write(f"data_status={status}\n")
+          lines = [
+              "### Ручне закриття угод (людина)",
+              f"- Ініціатор: `{os.environ.get('GITHUB_ACTOR', 'human')}`",
+              f"- Фільтр: `{os.environ.get('TARGET_SYMBOL', 'ALL')}`",
+              f"- Статус даних MEXC: `{status}`",
+              "",
+          ]
+          for r in results:
+              pnl = f" · {r['net_usd']:+.2f} USDT" if r.get('net_usd') is not None else ""
+              rsn = f" · {r['reason']}" if r.get('reason') else ""
+              lines.append(f"- `{r.get('symbol')}` → **{r.get('status')}**{pnl}{rsn}")
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a', encoding='utf-8') as f:
+              f.write("\n".join(lines) + "\n")
+          if status == 'FAILED_DATA':
+              print('::warning::Market data unavailable; open trades were not closed at a fabricated price.')
+          PYCODE
+      - name: Persist updated state and memory
+        id: persist
+        if: ${{ steps.close.outcome == 'success' && steps.close.outputs.changed == 'true' }}
+        env:
+          BOT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -f multi_scanner_state.json multi_scanner_memory.json multi_scanner_events.json
+          if compgen -G "research_archive/*.json.gz" > /dev/null; then git add -f research_archive/*.json.gz; fi
+          if ! git diff --cached --quiet; then
+            git commit -m 'Manual close MEXC PAPER positions [skip ci]'
+            for attempt in 1 2 3; do
+              if git push origin "HEAD:${BOT_BRANCH}"; then exit 0; fi
+              base=$(git rev-parse HEAD^)
+              git fetch --depth=1 origin "$BOT_BRANCH"
+              remote=$(git rev-parse FETCH_HEAD)
+              if ! git diff --quiet "$base" "$remote" -- multi_scanner_state.json multi_scanner_memory.json multi_scanner_events.json research_archive; then
+                echo '::error::Another MEXC writer changed the state; refusing overwrite.'
+                exit 1
+              fi
+              git rebase --onto "$remote" "$base" HEAD
+            done
+            exit 1
+          fi
+      - name: Preserve state on failure
+        if: ${{ always() && steps.close.outputs.changed == 'true' && steps.persist.outcome != 'success' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: mexc-manual-close-recovery-${{ github.run_id }}
+          path: |
+            multi_scanner_state.json
+            multi_scanner_events.json
+            multi_scanner_memory.json
+            research_archive/*.json.gz
+          if-no-files-found: warn
+      - name: Prepare dashboard files
+        env:
+          BOT_BRANCH: ${{ github.event.repository.default_branch }}
+          REPO_PRIVATE: ${{ github.event.repository.private }}
+        if: ${{ steps.persist.outcome == 'success' && steps.close.outputs.changed == 'true' }}
+        run: |
+          mkdir -p pages-artifact
+          cp index.html live_terminal.css multi_scanner.js multi_scanner_state.json multi_scanner_events.json pages-artifact/
+          python - <<'PY'
+          import os, html
+          from pathlib import Path
+          from urllib.parse import quote
+          if os.environ.get('REPO_PRIVATE','true').lower() == 'false':
+              src = 'https://raw.githubusercontent.com/' + os.environ['GITHUB_REPOSITORY'] + '/' + quote(os.environ['BOT_BRANCH'],safe='') + '/multi_scanner_state.json'
+              p = Path('pages-artifact/index.html')
+              p.write_text(p.read_text().replace('name="bzu-state-source" content=""', 'name="bzu-state-source" content="'+html.escape(src,quote=True)+'"'))
+          PY
+      - name: Upload dashboard
+        if: ${{ steps.persist.outcome == 'success' && steps.close.outputs.changed == 'true' }}
+        uses: actions/upload-pages-artifact@v4
+        with:
+          path: pages-artifact
+  deploy-pages:
+    concurrency:
+      group: bzu-mexc-pages-only
+      cancel-in-progress: true
+    needs: manual-close
+    if: ${{ needs.manual-close.result == 'success' && needs.manual-close.outputs.changed == 'true' && vars.BZU_SERVER_MODE != 'WORKER' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Publish dashboard
+        id: deployment
+        uses: actions/deploy-pages@v4
