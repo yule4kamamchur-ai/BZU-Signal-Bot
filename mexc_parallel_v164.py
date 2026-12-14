@@ -60,7 +60,7 @@ def update_latency(root,state):
     return {'expected_sec':expected,'last_interval_sec':interval,'samples':n,'median_sec':rows[n//2] if n else None,
             'p95_sec':rows[max(0,math.ceil(.95*n)-1)] if n else None,'over_180_sec':sum(x>180 for x in rows),'last_scan_sec':d.get('last_scan_sec')}
 
-def update(sc,root,state,inputs,flow,allow_new=True,legacy_ledger=(),primary_profit=False,manual_requests=()):
+def update(sc,root,state,inputs,flow,allow_new=True,legacy_ledger=(),primary_profit=False,manual_requests=(),allow_new_primary=None):
     """root is a transactional copy owned by caller. No writes to main slots."""
     now=int(state['updated_ts']);books=root.setdefault('books',{});latency=update_latency(root,state);result={};observations={}
     # Use a fixed hypothetical $100 per account. Parent sizing defaults may be
@@ -180,7 +180,8 @@ def update(sc,root,state,inputs,flow,allow_new=True,legacy_ledger=(),primary_pro
             result[profit.PROFILE]={'mode':'ERROR','error':type(exc).__name__,'previous':books.get(profit.PROFILE,{}).get('last_summary')}
     # v16.8: distinct account; existing controls and main account remain unchanged.
     import mexc_profit_v168 as v168
-    v168_on=(os.getenv("BZU_V168_PAPER","true").lower() in ("true","1","yes")) if primary_profit else allow_new and v168.enabled()
+    primary_allow = allow_new if allow_new_primary is None else bool(allow_new_primary)
+    v168_on=(primary_allow and os.getenv("BZU_V168_PAPER","true").lower() in ("true","1","yes")) if primary_profit else allow_new and v168.enabled()
     if primary_profit or v168_on or v168.PROFILE in books:
         try:
             book=deepcopy(books.get(v168.PROFILE,{}))

@@ -17,7 +17,7 @@ PREFIX = 'Atlas PAPER CLOSE '
 TITLE = re.compile(r'Atlas PAPER CLOSE (UKOIL|XPT|SOL|LINK|LTC|APT|ORDI|SUI|NEAR|ATOM)_USDT ([0-9]{13})\Z')
 BODY = re.compile(r'trade_id=([A-Za-z0-9_:./+-]{1,220})\Z')
 TTL = 15 * 60 * 1000
-TERMINAL = {'EXECUTED', 'ALREADY_CLOSED', 'STALE_POSITION', 'EXPIRED', 'NOT_OPEN'}
+TERMINAL = {'EXECUTED', 'ALREADY_CLOSED', 'STALE_POSITION', 'EXPIRED', 'NOT_OPEN', 'CANCELLED_PENDING'}
 
 
 def parse_issue(issue, owner, owner_id):
@@ -39,8 +39,12 @@ def parse_issue(issue, owner, owner_id):
 
 
 def same_trade(a, req):
-    return bool(a and a.get('symbol') == req['symbol'] and a.get('opened_ts') == req['opened_ts']
-                and (a.get('trade_id') or a.get('signal_id')) == req['trade_id'])
+    if not (a and a.get('symbol') == req['symbol'] and a.get('opened_ts') == req['opened_ts']
+            and (a.get('trade_id') or a.get('signal_id')) == req['trade_id']):
+        return False
+    if req.get('kind') == 'CANCEL_PENDING' and req.get('placed_ts') is not None:
+        return a.get('placed_ts') == req.get('placed_ts')
+    return True
 
 
 def manual_result(active, item, now, req):
@@ -84,13 +88,15 @@ def prepare_requests(book, requests, now, active, history):
             r.update(status='EXECUTED' if found.get('manual_request_id')==req['issue'] else 'ALREADY_CLOSED', net_usd=found.get('net_usd'), reason=found.get('reason'))
         elif now-req['requested_ts'] > TTL: r['status'] = 'EXPIRED'
         elif not a: r['status'] = 'STALE_POSITION'
+        elif req.get('kind') == 'CANCEL_PENDING' and a.get('phase') == 'PENDING_LIMIT':
+            if req['requested_ts'] <= now: selected.setdefault(a['symbol'], req)
         elif a.get('phase') != 'OPEN': r['status'] = 'NOT_OPEN'
         elif req['requested_ts'] <= now: selected.setdefault(a['symbol'],req)
         results[key]=r
     return selected, results
 
 
-def finalize_requests(book, requests, results, history, now):
+def finalize_requests(book, requests, results, history, now, unfilled=()):
     prior=book.setdefault('v17165_manual_results',{})
     for req in requests:
         key=str(req['issue']); r=results.get(key)
@@ -98,6 +104,10 @@ def finalize_requests(book, requests, results, history, now):
         h=next((h for h in history if same_trade(h, req)),None)
         if h:
             r.update(status='EXECUTED' if h.get('manual_request_id')==req['issue'] else 'ALREADY_CLOSED', net_usd=h.get('net_usd'), reason=h.get('reason'))
+        elif req.get('kind') == 'CANCEL_PENDING':
+            u=next((u for u in unfilled if u.get('manual_request_id')==req['issue'] or (u.get('symbol')==req['symbol'] and u.get('placed_ts')==req.get('placed_ts') and (u.get('signal_id') or u.get('trade_id'))==req['trade_id'])),None)
+            if u:
+                r.update(status='CANCELLED_PENDING', reason=u.get('reason'))
     for key,r in results.items():
         if r['status'] in TERMINAL: prior.setdefault(key,{**r,'processed_ts':now})
     # A stale issue can never be executed again even after receipt eviction.
@@ -168,6 +178,65 @@ def acknowledge(state_path, request_path):
         except Exception as e: print('::warning::Manual receipt acknowledgement failed: '+type(e).__name__)
 
 
+def collect_workflow(memory_path, output_path, *, symbol='ALL', cancel_pending=True, actor='manual', run_id=0, now_ms=None):
+    """Build manual close/cancel requests from the current V168_PROFIT_5_7 positions."""
+    from mexc_storage_v17181 import load_memory
+    import mexc_profit_v168 as p
+    mem = load_memory(Path(memory_path)) if Path(memory_path).exists() else {}
+    book = mem.get('parallel_v164', {}).get('books', {}).get(p.PROFILE, {})
+    target = str(symbol or 'ALL').strip().upper()
+    stamp = int(now_ms if now_ms is not None else time.time() * 1000)
+    base_id = int(run_id or 0) * 100 if int(run_id or 0) > 0 else stamp * 100
+    who = str(actor or '').strip() or 'human'
+    requests = []
+    for idx, a in enumerate(p.positions(book), 1):
+        sym = a.get('symbol')
+        if target != 'ALL' and sym != target:
+            continue
+        phase = a.get('phase')
+        trade_id = a.get('trade_id') or a.get('signal_id')
+        if not sym or not trade_id:
+            continue
+        if phase == 'OPEN' and a.get('opened_ts') is not None:
+            requests.append({
+                'issue': base_id + idx,
+                'symbol': sym,
+                'opened_ts': a['opened_ts'],
+                'trade_id': trade_id,
+                'requested_ts': stamp,
+                'actor': who,
+                'source': 'WORKFLOW_MANUAL_CLOSE',
+                'kind': 'CLOSE_OPEN',
+            })
+        elif phase == 'PENDING_LIMIT' and cancel_pending:
+            requests.append({
+                'issue': base_id + idx,
+                'symbol': sym,
+                'opened_ts': None,
+                'placed_ts': a.get('placed_ts'),
+                'trade_id': trade_id,
+                'requested_ts': stamp,
+                'actor': who,
+                'source': 'WORKFLOW_MANUAL_CLOSE',
+                'kind': 'CANCEL_PENDING',
+            })
+    Path(output_path).write_text(json.dumps(requests, allow_nan=False), encoding='utf-8')
+    return requests
+
+
 if __name__=='__main__':
     if sys.argv[1]=='collect':collect(sys.argv[2])
     elif sys.argv[1]=='acknowledge':acknowledge(sys.argv[2],sys.argv[3])
+    elif sys.argv[1]=='collect-workflow':
+        import argparse
+        ap=argparse.ArgumentParser()
+        ap.add_argument('cmd')
+        ap.add_argument('--memory',type=Path,default=Path('multi_scanner_memory.json'))
+        ap.add_argument('--output',type=Path,required=True)
+        ap.add_argument('--symbol',default='ALL')
+        ap.add_argument('--cancel-pending',default='true')
+        ap.add_argument('--actor',default=os.getenv('GITHUB_ACTOR','human'))
+        ap.add_argument('--run-id',type=int,default=int(os.getenv('GITHUB_RUN_ID') or 0))
+        ns=ap.parse_args()
+        reqs=collect_workflow(ns.memory,ns.output,symbol=ns.symbol,cancel_pending=str(ns.cancel_pending).lower() in ('true','1','yes'),actor=ns.actor,run_id=ns.run_id)
+        print(f"[MANUAL-CLOSE] prepared={len(reqs)} symbol={ns.symbol} actor={ns.actor}")

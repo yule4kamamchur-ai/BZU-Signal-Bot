@@ -62,7 +62,7 @@ FAMILY_RISK_MULT = {
 }
 
 CLOSE_REASON_UA = {
-    "MANUAL_CLOSE": "Закрито вручну",
+    "MANUAL_CLOSE": "Закрито вручну людиною",
     "TAKE_PROFIT": "Тейк-профіт (TP)",
     "TP1_RUNNER_TP": "TP1 (50%) + Runner TP",
     "TP1_BE_STOP": "TP1 (50%) + Б/У залишку",
@@ -1238,7 +1238,7 @@ def _advance_single_slot(
             stop=active["stop"],
             tp=active["tp"],
             be_trigger=active.get("be_trigger"),
-            rr=active["rr"],
+            rr=active.get("rr"),
             score=active["score"],
             sizing=active["sizing"],
             initial_stop=active.get("initial_stop"),
@@ -1392,6 +1392,9 @@ def format_telegram_closed(h: dict[str, Any]) -> str:
     label = h.get("label") or sym
     reason_ua = h.get("reason_ua") or close_reason_ua(h.get("reason"))
     mexc_url = h.get("mexc_url") or f"https://www.mexc.com/futures/{sym}"
+    is_manual = h.get("close_origin") == "MANUAL" or h.get("reason") == "MANUAL_CLOSE"
+    actor = h.get("manual_actor")
+    who_closed = f"Людина (вручну){f' · {actor}' if actor else ''}" if is_manual else "Бот"
     lines = [
         f"{emoji} <b>УГОДУ ЗАКРИТО ({outcome}) · {label}</b>",
         f"Напрямок: <b>{side_word}</b>",
@@ -1399,7 +1402,7 @@ def format_telegram_closed(h: dict[str, Any]) -> str:
         f"Вхід → Вихід: <code>{entry_s}</code> → <code>{exit_s}</code>",
         f"Результат: <b>{net_usd:+.2f} USDT ({net_r:+.2f} R)</b>",
         f"Причина: {reason_ua}",
-        "Хто закрив: " + ("Вручну" if h.get("close_origin")=="MANUAL" or h.get("reason")=="MANUAL_CLOSE" else "Бот"),
+        f"Хто закрив: {who_closed}",
         f"🔗 <a href=\"{mexc_url}\">Відкрити {sym} на MEXC</a>",
     ]
     return "\n".join(lines)
@@ -1845,7 +1848,7 @@ def publish_h4_chart(state, output):
 
 
 @archival_cycle
-def run_cycle(output: Path, memory_path: Path, notify=False, *, fetcher=_http_json, manual_requests=()):
+def run_cycle(output: Path, memory_path: Path, notify=False, *, fetcher=_http_json, manual_requests=(), allow_new=True):
     output.parent.mkdir(parents=True,exist_ok=True); memory_path.parent.mkdir(parents=True,exist_ok=True)
     with open(str(memory_path)+".lock","a") as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
@@ -1869,7 +1872,8 @@ def run_cycle(output: Path, memory_path: Path, notify=False, *, fetcher=_http_js
         paper_started=time.monotonic()
         try:
             book=deepcopy(mem.get(parallel_key,{}))
-            result=parallel_update(sys.modules[__name__],book,state,inputs,micro,allow_new=parallel_enabled(),primary_profit=True,legacy_ledger=mem.get("opportunity_ledger",{}).get("resolved",[]),**({"manual_requests":manual_requests} if manual_requests else {}))
+            allow_entries = allow_new and os.getenv("BZU_ALLOW_NEW_ENTRIES", "true").lower() in ("true", "1", "yes")
+            result=parallel_update(sys.modules[__name__],book,state,inputs,micro,allow_new=parallel_enabled() and allow_entries,primary_profit=True,legacy_ledger=mem.get("opportunity_ledger",{}).get("resolved",[]),allow_new_primary=allow_entries,**({"manual_requests":manual_requests} if manual_requests else {}))
             json.dumps(book,allow_nan=False);json.dumps(result,allow_nan=False)
             mem[parallel_key]=book;state['parallel_v164']=result
         except Exception as exc:
@@ -1982,8 +1986,7 @@ def run_cycle(output: Path, memory_path: Path, notify=False, *, fetcher=_http_js
                 logging.exception("Independent portfolio research failed: %s",profile)
                 state["portfolio_research"][profile]={"mode":"ERROR","error":type(exc).__name__}
         publish(sys.modules[__name__],state,mem)
-        # The Dashboard and production workflow no longer expose manual closing.
-        state['manual_control']={'mode':'DISABLED'}
+        state['manual_control']={'mode':'WORKFLOW_DISPATCH' if manual_requests else 'DISABLED'}
         if state.get('main_status')=='OK':
             state['manual_control']['results']=state['main_summary'].get('manual_results',[])
             state['close_origin_stats']=state['main_summary'].get('close_origin_stats',{})
@@ -2053,10 +2056,11 @@ def main() -> int:
     parser.add_argument("--memory",type=Path,default=Path("multi_scanner_memory.json"))
     parser.add_argument("--notify",action="store_true")
     parser.add_argument("--manual-requests",type=Path,default=None)
+    parser.add_argument("--drain-only",action="store_true")
     args=parser.parse_args()
     for key,value in {'BZU_V168_PAPER':'true','BZU_V171_ASSET_DNA':'true','BZU_V170_CONFLUENCE':'true','BZU_V168_STRUCTURAL_PILOT':'true','BZU_V168_H1_DRAIN':'true'}.items():os.environ.setdefault(key,value)
     requests=json.loads(args.manual_requests.read_text()) if args.manual_requests else []
-    run_cycle(args.output,args.memory,args.notify,manual_requests=requests)
+    run_cycle(args.output,args.memory,args.notify,manual_requests=requests,allow_new=not args.drain_only)
     return 0
 
 

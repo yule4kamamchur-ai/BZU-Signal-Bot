@@ -625,6 +625,7 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True,manual_requests=(),f
         if a.get('phase')=='PENDING_LIMIT' and a is not keep:
             k=slot(a['symbol']);book.setdefault('v1712_restore_cancelled',[]).append({'reason':'ADMIN_RESTORE_SINGLE_RISK','quality':'ADMIN_CANCEL','ts':now,'record':deepcopy(a)})
             book[k+'_active']=None
+    selected_manual,manual_results=manual.prepare_requests(book,manual_requests,now,positions(book),rows(book,'_history')) if manual_requests else ({},{})
     # Advance OPENs before PENDING_LIMIT, regardless of symbol order.
     for sym in sorted(data,key=lambda sym:bool((book.get(slot(sym)+'_active') or {}).get('phase')=='PENDING_LIMIT')):
         base=data[sym][0];k=slot(sym)
@@ -635,7 +636,8 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True,manual_requests=(),f
                 book.setdefault(k+'_unfilled',[]).append({**{f:a.get(f) for f in ('symbol','signal_id','signal_event_key','placed_ts','entry','stop','tp','sizing','model_schema','v167_route','order_type')},'ts':now,'reason':'LIMIT_V168_POLICY_CHANGE','quality':'ADMIN_CANCEL'})
                 book[k+'_active']=None
         if book.get(k+'_active'):
-            sc._advance_single_slot(k,sc._slot_group(base['cluster']),{'instruments':[deepcopy(base)]},book,now_ms=now,advance_only=True)
+            req_for_sym=selected_manual.get(sym)
+            sc._advance_single_slot(k,sc._slot_group(base['cluster']),{'instruments':[deepcopy(base)]},book,now_ms=now,advance_only=True,manual_request=req_for_sym if (req_for_sym and req_for_sym.get('kind')!='CANCEL_PENDING') else None)
             a=book.get(k+'_active')
             if a:mark_risk_check(a,base,now)
     # If a carried LIMIT is still unfilled and protection can no longer be
@@ -651,7 +653,12 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True,manual_requests=(),f
     # Administrative cancellation is not a closed trade or a historical fill label.
     limit_cancellations={}
     for a in positions(book):
-        if a.get('phase')!='PENDING_LIMIT' or a['symbol'] not in data:continue
+        if a.get('phase')!='PENDING_LIMIT':continue
+        req_for_sym=selected_manual.get(a['symbol'])
+        if req_for_sym and req_for_sym.get('kind')=='CANCEL_PENDING' and manual.same_trade(a,req_for_sym):
+            limit_cancellations[a['symbol']]=cancel_pending(book,a,now,'LIMIT_MANUAL_CANCEL',manual_request_id=req_for_sym['issue'],manual_requested_ts=req_for_sym['requested_ts'],manual_actor=req_for_sym['actor'])
+            continue
+        if a['symbol'] not in data:continue
         current_cap=budget(book);used_now,nom_now,margin_now=reservations(book,now)
         if (used_now>current_cap['risk_usd']+1e-8 or nom_now>current_cap['notional_usd']+1e-8 or margin_now>current_cap['deposit_usdt']+1e-8) and pending_priority.safe_pending(a,data[a['symbol']][0],now):
             limit_cancellations[a['symbol']]=cancel_pending(book,a,now,'LIMIT_ALLOCATION_CAP')
@@ -893,7 +900,7 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True,manual_requests=(),f
     summary['research24_validation']=research_review(book.get('v168_probe_history',[]),now)
     summary['asset_stats']=universe.asset_stats(book,hist)
     summary['close_origin_stats']=manual.origin_stats(book,hist,n,wins,net)
-    summary['manual_results']=[]
+    summary['manual_results']=manual.finalize_requests(book,manual_requests,manual_results,rows(book,'_history'),now,unfilled=rows(book,'_unfilled')) if manual_requests else []
     summary['strategy_version']='V1712_RESTORED_SINGLE_RISK_LOCK'
     summary['v176_gate']=gate.summary(book)
     summary['money_scale']=RISK_SCALE

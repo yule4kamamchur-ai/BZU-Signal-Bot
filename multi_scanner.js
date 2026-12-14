@@ -1267,7 +1267,7 @@
     for(const h of history){
       const trade=eventTradeKey(h), when=posNum(h?.closed_ts);if(!trade||!when)continue;
       const key=JSON.stringify([trade,when]);
-      closed.set(key,{trade,symbol:h.symbol,side:Number(h.side),opened:Number(h.opened_ts),when,usd:finiteNumber(h.net_usd),entry:posNum(h.entry),exit:posNum(h.exit),reason:h.reason_ua,manual:h.close_origin==='MANUAL'||h.reason==='MANUAL_CLOSE'});
+      closed.set(key,{trade,symbol:h.symbol,side:Number(h.side),opened:Number(h.opened_ts),when,usd:finiteNumber(h.net_usd),entry:posNum(h.entry),exit:posNum(h.exit),reason:h.reason_ua,manual:h.close_origin==='MANUAL'||h.reason==='MANUAL_CLOSE',manualActor:h.manual_actor||''});
     }
     return {ts,active,closed};
   }
@@ -1301,7 +1301,7 @@
       if(h.opened>previous.ts&&!previous.active.has(h.trade)&&!current.active.has(h.trade))result.push(entry(h,h.opened));
       const kind=h.usd===null||h.usd===0?'neutral':h.usd>0?'win':'loss';
       const pnl=h.usd===null?'P&L —':fmtSigned(h.usd)+' USDT';
-      result.push({symbol:h.symbol,kind,when:h.when,title:h.manual?'Закрито вручну':'Угоду закрито',detail:pnl,short:label(h)+' · '+pnl});
+      result.push({symbol:h.symbol,kind,when:h.when,title:h.manual?'Закрито вручну людиною':'Угоду закрито',detail:pnl+(h.manual&&h.manualActor?' · '+h.manualActor:''),short:label(h)+' · '+pnl});
     }
     return result.sort((a,b)=>a.when-b.when);
   }
@@ -1524,7 +1524,7 @@
   let historyPeriodFilter = 'TODAY';
 
   const REASON_UA_MAP = {
-    MANUAL_CLOSE: 'Закрито вручну',
+    MANUAL_CLOSE: 'Закрито вручну людиною',
     TAKE_PROFIT: 'Тейк-профіт (TP)',
     TP1_RUNNER_TP: 'TP1 (50%) + Runner TP',
     TP1_BE_STOP: 'TP1 (50%) + Б/У залишку',
@@ -1654,7 +1654,9 @@
     const incomplete=main&&(Number(latestData.main_summary?.trades)>rows.length||rows.length>=120);
     for(const [period,id] of [['TODAY','ms-day-total'],['TWO_DAYS','ms-day-two'],['WEEK','ms-day-week']]){
       const el=$(id), sub=$(id+'-sub'); if(!el&&!sub)continue;
-      let a=historyTotals(filterVisibleHistory(rows,period,now));
+      const periodRows=filterVisibleHistory(rows,period,now);
+      let a=historyTotals(periodRows);
+      const manualCount=periodRows.filter(r=>r.close_origin==='MANUAL'||r.reason==='MANUAL_CLOSE').length;
       // Preserve the historical daily aggregate for old legacy snapshots only.
       if(!main&&period==='TODAY'&&now<assistantHistoryStart){
         const daily=['oil_slot','cm_slot','metal_slot'].map(k=>latestData[k]?.daily_all||latestData[k]?.daily).filter(Boolean);
@@ -1665,7 +1667,7 @@
         }
       }
       if(el){el.textContent=`${a.trades} уг. · ${fmtSigned(a.net_usd)} USDT`;el.className=a.net_usd>0?'ms-up':a.net_usd<0?'ms-dn':'';}
-      if(sub)sub.textContent=`${historyRangeLabel(period,now)} · ${a.wins} + / ${a.losses} − · ${fmtSigned(a.net_r)} R${incomplete?' · доступні записи':''}`;
+      if(sub)sub.textContent=`${historyRangeLabel(period,now)} · ${a.wins} + / ${a.losses} − · ${fmtSigned(a.net_r)} R${manualCount?` · вручну людиною: ${manualCount}`:''}${incomplete?' · доступні записи':''}`;
     }
   }
 
@@ -1699,7 +1701,7 @@
       const all=historySlotFilter==='ALL'&&historyPeriodFilter==='ALL'&&latestData?.close_origin_stats;
       originStats.innerHTML=['MANUAL','BOT'].map(k=>{
         const rr=rows.filter(r=>origin(r)===k), a=all?.[k]||{trades:rr.length,wins:rr.filter(r=>Number(r.net_usd)>0).length,net_usd:rr.reduce((v,r)=>v+Number(r.net_usd||0),0)};
-        return `<div class="ms-hkpi"><small>${k==='MANUAL'?'ЗАКРИТО ВРУЧНУ':'ЗАКРИТО БОТОМ'}${all?' · увесь облік':''}</small><strong>${Number(a.trades)||0} уг. · ${fmtSigned(Number(a.net_usd)||0)} USDT</strong></div>`;
+        return `<div class="ms-hkpi"><small>${k==='MANUAL'?'ЗАКРИТО ВРУЧНУ ЛЮДИНОЮ':'ЗАКРИТО БОТОМ'}${all?' · увесь облік':''}</small><strong>${Number(a.trades)||0} уг. · ${fmtSigned(Number(a.net_usd)||0)} USDT</strong></div>`;
       }).join('');
     }
     if(historyOriginFilter!=='ALL')rows=rows.filter(r=>origin(r)===historyOriginFilter);
@@ -1730,9 +1732,10 @@
       const resCls = usd > 0 ? 'ms-up' : usd < 0 ? 'ms-dn' : '';
       const reasonCode = String(r.reason || '');
       const reasonTxt = r.reason_ua || REASON_UA_MAP[reasonCode] || reasonCode || '—';
+      const isManualOrigin = origin(r) === 'MANUAL';
       const pillCls = (reasonCode === 'TAKE_PROFIT' || reasonCode === 'TP1_RUNNER_TP' || usd > 0)
         ? 'ms-reason-win'
-        : (reasonCode === 'STALE_EXIT' || reasonCode === 'BE_STOP' || reasonCode === 'TP1_BE_STOP' || reasonCode === 'TIME_EXIT')
+        : (reasonCode === 'STALE_EXIT' || reasonCode === 'BE_STOP' || reasonCode === 'TP1_BE_STOP' || reasonCode === 'TIME_EXIT' || (isManualOrigin && usd === 0))
           ? 'ms-reason-warn'
           : 'ms-reason-loss';
       const sideCls = Number(r.side || 1) === 1 ? 'ms-up' : 'ms-dn';
@@ -1747,7 +1750,7 @@
           <td><strong>${r.label || r.symbol}</strong> · <span class="${sideCls}">${r.side_ua || (r.side === 1 ? 'LONG ↑' : 'SHORT ↓')}</span><small>${setupTxt}${r.tp1_hit ? ` · ⚡ TP1 ${Math.round(100*Number(r.partial_pct ?? .5))}%` : ''}</small></td>
           <td class="ms-num">${fmtPrice(r.entry, tick)} → ${fmtPrice(r.exit, tick)}</td>
           <td class="ms-num ${resCls}"><strong>${fmtSigned(usd)} USDT</strong><small>${fmtSigned(nr)} R</small></td>
-          <td><span class="ms-reason-pill ${pillCls}">${escapeHtml(reasonTxt)}</span><small class="ms-close-origin">${origin(r)==='MANUAL'?'Вручну':'Бот'}</small>${stopAudit}${touchAudit}${processedAudit}</td>
+          <td><span class="ms-reason-pill ${pillCls}">${escapeHtml(reasonTxt)}</span><small class="ms-close-origin">${isManualOrigin ? 'Закрито вручну людиною' + (r.manual_actor ? ' (' + escapeHtml(r.manual_actor) + ')' : '') : 'Закрито ботом'}</small>${stopAudit}${touchAudit}${processedAudit}</td>
         </tr>
       `;
     }).join('');

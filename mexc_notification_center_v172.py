@@ -153,12 +153,15 @@ def journal(state, previous=None):
             partial(k, a)
         pnl = number(h.get('net_usd'))
         reason = h.get('reason')
-        title = 'Закрито вручну' if reason == 'MANUAL_CLOSE' or h.get('close_origin') == 'MANUAL' else 'Угоду закрито'
+        is_manual = reason == 'MANUAL_CLOSE' or h.get('close_origin') == 'MANUAL'
+        title = 'Закрито вручну людиною' if is_manual else 'Угоду закрито'
         if reason == 'TAKE_PROFIT':
             title = 'Тейк спрацював \u00b7 угоду закрито'
         elif reason in ('STOP', 'STOP_LOSS', 'BE_STOP', 'TRAIL_STOP'):
             title = 'Стоп спрацював \u00b7 угоду закрито'
         detail = (f'{pnl:+.2f} USDT' if pnl is not None else 'P&L \u2014')
+        if is_manual and h.get('manual_actor'):
+            detail += ' \u00b7 ' + short(h['manual_actor'], 40)
         if h.get('reason_ua'):
             detail += ' \u00b7 ' + short(h['reason_ua'], 110)
         emit(k, a, 'CLOSE', 'neutral' if pnl is None or pnl == 0 else 'win' if pnl > 0 else 'loss', when, title, detail)

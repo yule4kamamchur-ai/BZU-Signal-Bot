@@ -19,7 +19,7 @@ def event_index(state: dict) -> dict:
         'updated_ts': updated, 'last_attempt_ts': attempt,
         'revision': max(updated, attempt),
         'active': active,
-        'closed': [{k: h.get(k) for k in ('symbol', 'signal_id', 'trade_id', 'opened_ts', 'closed_ts', 'side', 'net_usd', 'reason')} for h in closed],
+        'closed': [{k: h.get(k) for k in ('symbol', 'signal_id', 'trade_id', 'opened_ts', 'closed_ts', 'side', 'net_usd', 'reason', 'close_origin')} for h in closed],
     }
 
 
