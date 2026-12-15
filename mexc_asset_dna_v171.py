@@ -238,9 +238,20 @@ def protect(active,stop,peak,price,ts,tick,trends):
     """
     s=int(active['side']);e=float(active['entry']);d=float(active['risk'])
     from mexc_adaptive_profit_lock import trigger_r
-    if peak<trigger_r(active) and not active.get('v171_locked'):return stop
     # Account for modeled round-trip costs and stressed funding/slippage at lock.
     f=float((active.get('sizing') or {}).get('v168_funding_reserve_rate',active.get('v168_funding_reserve_rate',.0006)));accrued=max(0.,float(active.get('funding_r',0.)))*d
+    if peak<trigger_r(active) and not active.get('v171_locked'):
+        if peak<1.0:return stop
+        be_lock=e
+        for _ in range(4):
+            cost=cost_r(active,be_lock,partial=False)*d+.0004*max(e,be_lock)+f*e+accrued
+            be_lock=e+s*cost
+        be_lock=directional_round(be_lock,tick,s)
+        if be_lock<=0 or s*(price-be_lock)<tick*.5:return stop
+        if s*(be_lock-stop)>tick*.5:
+            active.update(be_armed=True,stop_effective_ts=ts,trail_reason='V171_BE_1R',action_alert={'code':POLICY,'level':'success','ts':ts,'title_ua':f'Б/У +1.0R: SL {be_lock}','detail_ua':'Ціна досягла +1.0R; стоп перенесено в чистий беззбиток із запасом на комісію та funding.'})
+            return be_lock
+        return stop
     lock=e+s*.4*d
     for _ in range(4):
         cost=cost_r(active,lock,partial=False)*d+.0004*max(e,lock)+f*e+accrued
