@@ -901,7 +901,7 @@
           pInfo.vwap_dist_pct != null ? `VWAP: ${pInfo.vwap_dist_pct > 0 ? '+' : ''}${pInfo.vwap_dist_pct}%` : '',
         ].filter(Boolean).join(' · ');
         bannerEl.className = 'ms-btc-banner is-alert';
-        bannerEl.innerHTML = `<div class="ms-btc-banner-main"><strong>Увага: BTC виходить за межі звичайного шуму</strong><span class="ms-btc-banner-badge">${esc(pInfo.label_ua || (lvl >= 2 ? 'Рівень 2 — Сильний шок' : 'Рівень 1 — Помірний тиск'))}</span></div><div class="ms-btc-banner-metrics">${esc(parts)}</div>`;
+        bannerEl.innerHTML = `<div class="ms-btc-banner-main"><strong>Увага: BTC виходить за межі звичайного шуму</strong><span class="ms-btc-banner-badge">${escapeHtml(pInfo.label_ua || (lvl >= 2 ? 'Рівень 2 — Сильний шок' : 'Рівень 1 — Помірний тиск'))}</span></div><div class="ms-btc-banner-metrics">${escapeHtml(parts)}</div>`;
         bannerEl.hidden = false;
       } else if (pInfo && st === 'NORMALIZED') {
         bannerEl.className = 'ms-btc-banner is-normalized';
