@@ -18,7 +18,8 @@ NEGATIVE = 'V175_NEGATIVE_SCORE'
 MISSING = 'V175_SCORE_UNAVAILABLE'
 TIER1_VETO = 'V175_BTC_TIER1_MARKET_VETO'
 TIER2_VETO = 'V175_BTC_TIER2_SHOCK_VETO'
-NORMALIZED_TTL_MS = 30 * 60 * 1000
+NORMALIZED_TTL_MS = 15 * 60 * 1000
+TIER2_HOLD_MS = 6 * 60 * 1000
 
 
 def _flag(name, default=True):
@@ -240,9 +241,11 @@ def evaluate_pressure(btc_macro, bars_15m, bars_1h, instruments=None, now=None):
     shock_15 = ret_15m is not None and abs(ret_15m) >= cfg['shock_15m_pct']
     shock_z15 = z_15m is not None and abs(z_15m) >= cfg['z15_shock']
     shock_4h = ret_4h is not None and abs(ret_4h) >= cfg['shock_4h_pct']
-    shock_sync = (vwap_dist is not None and abs(vwap_dist) >= cfg['vwap_dist_pct'] and
+    shock_sync = (vwap_dist is not None and ret_1h is not None and
+                  vwap_dist * ret_1h > 0 and
+                  abs(vwap_dist) >= cfg['vwap_dist_pct'] and
                   breadth is not None and breadth >= cfg['breadth_min'] and
-                  ret_1h is not None and abs(ret_1h) >= cfg['tier1_1h_pct'])
+                  abs(ret_1h) >= cfg['tier1_1h_pct'])
     raw_tier2 = shock_15 or shock_z15 or shock_4h or shock_sync
 
     # Check Exhaustion / Rebound Release (Step 1: release Tier 2 hard veto)
@@ -315,19 +318,46 @@ def _with_book_state(btc_macro, book, now):
                     allow_counter_limit=True, ts=now)
     if book is None or now is None:
         return p
+    cfg = pressure_settings()
     st = book.setdefault('v175_pressure_state', {})
     lvl = int(p.get('level') or 0)
-    if lvl >= 1:
+    r15 = p.get('ret_15m')
+    pside = int(p.get('pressure_side') or 0)
+    last_t2_ts = int(st.get('last_tier2_ts') or 0)
+    last_t2_side = int(st.get('last_tier2_side') or 0)
+
+    # Hysteresis: prevent 2-minute flickering when ret_15m wiggles around 0.80% (e.g. +0.81% -> +0.74%)
+    if lvl >= 2:
+        st['last_tier2_ts'] = now
+        st['last_tier2_side'] = pside
         st['last_active_ts'] = now
-        st['last_active_level'] = max(lvl, int(st.get('last_active_level') or 0))
+        st['normalized_until_ts'] = 0
+    elif last_t2_ts and 0 <= now - last_t2_ts < TIER2_HOLD_MS and not p.get('hard_veto_released'):
+        # Keep Tier 2 until either real rebound or ret_15m cools well below hysteresis band (0.60%)
+        rebound = r15 is not None and last_t2_side in (-1, 1) and last_t2_side * r15 <= -cfg['rebound_15m_pct']
+        cooled = r15 is not None and abs(r15) < 0.60
+        if not rebound and not cooled:
+            p['level'] = 2
+            p['pressure_side'] = last_t2_side or pside
+            p['status'] = 'SHOCK'
+            p['label_ua'] = 'Рівень 2 — Сильний шок'
+            p['alert_title'] = 'Увага: BTC виходить за межі звичайного шуму'
+            p['allow_counter_market'] = False
+            p['allow_counter_limit'] = False
+            st['last_active_ts'] = now
+            return p
+
+    if int(p.get('level') or 0) == 1:
+        st['last_active_ts'] = now
         if p.get('hard_veto_released'):
+            st['last_tier2_ts'] = 0
             st['normalized_until_ts'] = now + NORMALIZED_TTL_MS
-    else:
-        last_ts = st.get('last_active_ts') or 0
+    elif int(p.get('level') or 0) == 0:
+        last_ts = int(st.get('last_active_ts') or 0)
         if last_ts and 0 <= now - last_ts <= NORMALIZED_TTL_MS:
-            st['normalized_until_ts'] = last_ts + NORMALIZED_TTL_MS
+            st['normalized_until_ts'] = now + NORMALIZED_TTL_MS
             st['last_active_ts'] = 0
-            st['last_active_level'] = 0
+            st['last_tier2_ts'] = 0
         if (st.get('normalized_until_ts') or 0) > now:
             p['status'] = 'NORMALIZED'
             p['label_ua'] = 'рух нормалізовано - знято жорстке вето BTC'
