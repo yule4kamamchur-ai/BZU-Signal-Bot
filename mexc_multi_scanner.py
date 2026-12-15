@@ -1665,6 +1665,11 @@ def run_scan(*, fetcher=_http_json, now_ms: int | None=None, deposit=100., risk_
         except Exception as exc:
             errors.append(f"{sym}: {type(exc).__name__}")
     now=now_ms if now_ms is not None else int(time.time()*1000)
+    try:
+        import mexc_btc_impulse_v175 as _v175
+        btc_macro["pressure"]=_v175.evaluate_pressure(btc_macro,btc15 if btc_fresh else [],btc1 if btc_fresh else [],results,quote_ts)
+    except Exception:
+        pass
     if apply_locks: ranked,top=rank_and_lock_clusters(results)
     else: ranked,top=results,None
     timings["scan_s"]=round(time.monotonic()-started,3)

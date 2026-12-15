@@ -23,6 +23,7 @@ import mexc_decision_v1688 as decision
 import mexc_asset_dna_v171 as dna
 import mexc_pending_priority as pending_priority
 import mexc_signal_gate_v176 as gate
+import mexc_btc_impulse_v175 as v175
 from mexc_microstructure_v164 import fresh as flow_fresh
 from mexc_direction import closed_prefix
 from mexc_equity_v165 import equity
@@ -851,6 +852,8 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True,manual_requests=(),f
     if eligible:
         eligible,gate_report=gate.filter_pool(eligible,flow_snaps,book,now)
         for sym,items in gate_report.items():diag.setdefault(sym,{})['v176_gate']=items
+        eligible,p_report=v175.filter_pool(eligible,state.get('btc_macro'),book,now)
+        for sym,items in p_report.items():diag.setdefault(sym,{})['v175_pressure']=items
     for pick in ranked_candidates(eligible):
         k=slot(pick['symbol'])
         if replaceable is not None and not free:
@@ -903,6 +906,7 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True,manual_requests=(),f
     summary['manual_results']=manual.finalize_requests(book,manual_requests,manual_results,rows(book,'_history'),now,unfilled=rows(book,'_unfilled')) if manual_requests else []
     summary['strategy_version']='V1712_RESTORED_SINGLE_RISK_LOCK'
     summary['v176_gate']=gate.summary(book)
+    summary['v175_pressure']=v175.summary(book,state.get('btc_macro'),now)
     summary['money_scale']=RISK_SCALE
     summary['selection_policy']='QUALITY_FIRST_MARKET_LIMIT'
     paper_session.present(book,summary,hist,now)
