@@ -265,7 +265,7 @@ def evaluate_pressure(btc_macro, bars_15m, bars_1h, instruments=None, now=None):
     hard_veto_released = bool(raw_tier2 and not (shock_15 or shock_z15) and (rebound_trigger or last2_flat))
 
     # Tier 1 check (Moderate pressure -> block counter-trend MARKET, allow LIMIT)
-    tier1_raw = (ret_1h is not None and abs(ret_1h) >= cfg['tier1_1h_pct']) or (z_1h is not None and abs(z_1h) >= cfg['z1h_tier1'])
+    tier1_raw = ((ret_1h is not None and abs(ret_1h) >= max(1.25, cfg['tier1_1h_pct']) and z_1h is not None and abs(z_1h) >= 1.3) or (z_1h is not None and abs(z_1h) >= max(1.8, cfg['z1h_tier1'])))
     bias_15m = int(macro.get('bias_15m') or 0)
     step2_flipped = (shock_side in (-1, 1) and bias_15m == -shock_side and ret_15m is not None and shock_side * ret_15m <= -0.25)
 
