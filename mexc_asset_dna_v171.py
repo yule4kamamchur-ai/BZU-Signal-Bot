@@ -188,6 +188,19 @@ def _route_calibration(route, ra_rows):
         'label_ua': ' · '.join(parts),
     }
 
+
+def _shadow_matches_calibration(h, calib):
+    """Filter SHADOW probes through this route's per-route calibration."""
+    if calib.get('limit_only') and (h.get('order_type') or h.get('route')) == 'MARKET':
+        return False
+    if calib.get('require_htf_trend') and not str(h.get('regime') or '').startswith('TREND'):
+        return False
+    if calib.get('strict_expansion'):
+        er = (h.get('v1685_features') or {}).get('er')
+        if isinstance(er, (int, float)) and float(er) < 0.65:
+            return False
+    return True
+
 def admission(c,z,history,now,htf=None,local=None,*,evidence_cache=None):
     ev=evidence_cache.get(c) if evidence_cache is not None else evidence(c,history,now);cls=asset_class(c['symbol']);preferred=c['v167_route'] in PREF[cls]
     # Adaptive Route Health: aggregate deduplicated outcomes (including Shadow probes) chronologically.
@@ -205,7 +218,8 @@ def admission(c,z,history,now,htf=None,local=None,*,evidence_cache=None):
     sh_w=sum(x[2] for x in sh.values());sh_s=sum(x[1]*x[2] for x in sh.values())
     nonpref_market_proven=(ev['route_exact_effective_n']>=3 and (ev['route_exact_mean_r'] or 0)>0) or (sh_w>=10 and sh_s>0)
     last_live_ts=ra_sorted[-1][3] if ra_sorted else 0
-    sh_after=[x for x in sorted(sh.values(),key=lambda x:x[3]) if x[3]>last_live_ts]
+    calib_pre=_route_calibration(c['v167_route'],[x[4] for x in ra_sorted])
+    sh_after=[x for x in sorted(sh.values(),key=lambda x:x[3]) if x[3]>last_live_ts and _shadow_matches_calibration(x[4],calib_pre)]
     last3=[x[1] for x in sh_after[-3:]]
     rehabilitated=(len(last3)==3 and sum(last3)/3>=.15 and last3[-1]>0 and sum(v>0 for v in last3)>=2)
     drawdown_streak=(len(ra_sorted)>=2 and all(x[1]<0 for x in ra_sorted[-2:]))
@@ -351,7 +365,8 @@ def quarantine_monitor_update(routes, history, now, memory):
         ra_s = sum(x[1] * x[2] for x in ra_sorted)
         ra_wins = sum(1 for x in ra_sorted if x[1] > 0)
         last_live_ts = ra_sorted[-1][3] if ra_sorted else 0
-        sh_after = [x for x in sorted(sh.values(), key=lambda x: x[3]) if x[3] > last_live_ts]
+        calib_pre = _route_calibration(r, [x[4] for x in ra_sorted])
+        sh_after = [x for x in sorted(sh.values(), key=lambda x: x[3]) if x[3] > last_live_ts and _shadow_matches_calibration(x[4], calib_pre)]
         last3 = [x[1] for x in sh_after[-3:]]
         rehabilitated = (len(last3) == 3 and sum(last3) / 3 >= .15 and last3[-1] > 0 and sum(v > 0 for v in last3) >= 2)
         drawdown_streak = (len(ra_sorted) >= 2 and all(x[1] < 0 for x in ra_sorted[-2:]))
