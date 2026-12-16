@@ -173,6 +173,8 @@ def admission(c,z,history,now,htf=None,local=None,*,evidence_cache=None):
             if k not in target or o<target[k][0]:target[k]=(o,max(-4.,min(6.,v)),.4 if h.get('quality')=='AMBIGUOUS_LIMIT_FILL' else 1.,end)
     ra_sorted=sorted(ra.values(),key=lambda x:x[3])
     ra_w=sum(w for _,_,w,_ in ra_sorted);ra_s=sum(v*w for _,v,w,_ in ra_sorted);ra_wins=sum(1 for _,v,_,_ in ra_sorted if v>0)
+    sh_w=sum(w for _,_,w,_ in sh.values());sh_s=sum(v*w for _,v,w,_ in sh.values())
+    nonpref_market_proven=(ev['route_exact_effective_n']>=3 and (ev['route_exact_mean_r'] or 0)>0) or (sh_w>=10 and sh_s>0)
     last_live_ts=ra_sorted[-1][3] if ra_sorted else 0
     sh_after=[x for x in sorted(sh.values(),key=lambda x:x[3]) if x[3]>last_live_ts]
     last3=[v for _,v,_,_ in sh_after[-3:]]
@@ -211,6 +213,8 @@ def admission(c,z,history,now,htf=None,local=None,*,evidence_cache=None):
         reason='V1711_FLAT_WITHOUT_BREAK'
     elif local.get('side')==-side and float(local.get('er') or 0)>=.65 and float(local.get('move_atr') or 0)>=1.5 and not is_sweep:
         reason='V1711_LOCAL_OPPOSING'
+    elif not preferred and c.get('order_type')=='MARKET' and not nonpref_market_proven:
+        reason='V171_NONPREF_MARKET_NEEDS_PROOF'
     if expansion:score+=1.
     if probation:score-=(.75 if rehabilitated else 1.0)
     if regime=='FLAT' and not is_sweep:score-=.5
