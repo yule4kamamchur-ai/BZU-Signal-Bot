@@ -48,6 +48,9 @@ def publish(sc,state,memory):
         daily=dict(day=day,trades=len(today),wins=sum(h['net_usd']>0 for h in today),losses=sum(h['net_usd']<0 for h in today),net_r=round(sum(h.get('net_r',0) for h in today),4),net_usd=round(sum(h['net_usd'] for h in today),2))
         state[k+'_slot']=dict(occupied=bool(ah),active=ah[0] if ah else None,active_positions=ah,daily=daily,daily_all=daily,last_closed=hh[-1] if hh else None,history=hh[-50:])
     state['closed_history']=sorted(all_hist,key=lambda h:h['closed_ts'],reverse=True)[:120]
+    from mexc_profit_v168 import ROUTES as V168_ROUTES, old_evidence as v168_old_evidence
+    _q_hist=[h for h in rows(book,'_history') if v168_old_evidence(h)]+[h for h in book.get('v168_probe_history',[]) if v168_old_evidence(h)]
+    state['quarantine_monitor']=dna.quarantine_monitor_update(V168_ROUTES,_q_hist,now,memory)
     cap=budget(book)
     state['main_policy']['initial_balance_usdt']=cap['initial_balance_usdt']
     state['defaults']={'deposit_usdt':cap['deposit_usdt'],'risk_pct':100*MAX_RISK/POSITION_MARGIN,'max_leverage':MAX_LEVERAGE,'min_leverage':MIN_LEVERAGE,'position_margin_usdt':POSITION_MARGIN,'max_positions':MAX_POSITIONS}

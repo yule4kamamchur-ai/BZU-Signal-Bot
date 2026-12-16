@@ -1244,7 +1244,9 @@
       port.classList.toggle('ms-dn',['LEGACY_EXCEEDS_BUDGET','OVER_CAP','ERROR'].includes(budget?.status));
     }
     renderHistorySummary();
+    renderQuarantineSummary();
     if (historyModalOpen) renderHistoryModal();
+    if (quarantineModalOpen) renderQuarantineModal();
   }
 
 
@@ -1546,6 +1548,7 @@
 
   // === Interactive Trade History Modal ===
   let historyModalOpen = false;
+  let quarantineModalOpen = false;
   let historySlotFilter = 'ALL';
   let historyOriginFilter = 'ALL';
   let historyPeriodFilter = 'TODAY';
@@ -1583,7 +1586,9 @@
         if (merged.length) {
           fallbackMemoryHistory = merged;
           renderHistorySummary();
+          renderQuarantineSummary();
           if (historyModalOpen) renderHistoryModal();
+          if (quarantineModalOpen) renderQuarantineModal();
           return;
         }
       } catch (_) {}
@@ -1838,6 +1843,137 @@
     });
   }
 
+
+  function renderQuarantineSummary() {
+    const el = $('ms-quarantine-count');
+    const sub = $('ms-quarantine-sub');
+    if (!el && !sub) return;
+    const qm = latestData && latestData.quarantine_monitor;
+    if (!qm || typeof qm !== 'object') {
+      if (el) { el.textContent = 'Очікуємо дані'; el.className = ''; }
+      if (sub) sub.textContent = "З'явиться після наступного скану";
+      return;
+    }
+    const active = Number(qm.active_count || 0);
+    const total = Number(qm.total_count || 0);
+    const quar = Number(qm.quarantined_count || 0);
+    const prob = Number(qm.probation_count || 0);
+    if (el) {
+      el.textContent = `Активних: ${active}/${total} · Карантин: ${quar}`;
+      el.className = quar > 0 ? 'ms-dn' : 'ms-up';
+    }
+    const events = Array.isArray(qm.events) ? qm.events : [];
+    const latest = events[0];
+    if (sub) {
+      if (latest) {
+        const dir = latest.event === 'EXIT_QUARANTINE' ? 'вийшов з карантину' : 'пішов у карантин';
+        const qList = Array.isArray(qm.quarantined_routes) && qm.quarantined_routes.length ? ` · Зараз: ${qm.quarantined_routes.join(', ')}` : '';
+        sub.textContent = `${latest.kyiv || ''} · ${latest.route || ''} ${dir}${qList}`;
+      } else if (prob > 0) {
+        sub.textContent = `На випробуванні: ${prob} · у карантині: 0`;
+      } else {
+        sub.textContent = `Усі ${total} сетапів активні · карантин порожній`;
+      }
+    }
+  }
+
+  function renderQuarantineModal() {
+    const kpis = $('ms-quarantine-kpis');
+    const evBody = $('ms-quarantine-events');
+    const rtBody = $('ms-quarantine-routes');
+    if (!kpis || !evBody || !rtBody) return;
+    const qm = latestData && latestData.quarantine_monitor;
+    if (!qm || typeof qm !== 'object') {
+      kpis.innerHTML = '';
+      evBody.innerHTML = '<tr><td colspan="4" class="ms-empty">Очікуємо дані після наступного скану.</td></tr>';
+      rtBody.innerHTML = '<tr><td colspan="5" class="ms-empty">Очікуємо дані сетапів.</td></tr>';
+      return;
+    }
+    const active = Number(qm.active_count || 0);
+    const total = Number(qm.total_count || 0);
+    const quar = Number(qm.quarantined_count || 0);
+    const prob = Number(qm.probation_count || 0);
+    const sub = $('ms-quarantine-subtitle');
+    if (sub) {
+      sub.textContent = `Активних сетапів: ${active} з ${total} · В карантині: ${quar} · Оновлено: ${qm.updated_kyiv || '—'} (Київ)`;
+    }
+    kpis.innerHTML = [
+      { label: 'Активні сетапи', value: `${active} / ${total}`, cls: active > 0 ? 'ms-up' : '' },
+      { label: 'В карантині (Shadow)', value: `${quar}`, cls: quar > 0 ? 'ms-dn' : 'ms-up' },
+      { label: 'На випробуванні', value: `${prob}`, cls: '' },
+      { label: 'Подій в журналі', value: `${Array.isArray(qm.events) ? qm.events.length : 0}`, cls: '' }
+    ].map((k) => `<div class="ms-hkpi"><small>${esc(k.label)}</small><strong class="${k.cls}">${esc(k.value)}</strong></div>`).join('');
+
+    const events = Array.isArray(qm.events) ? qm.events : [];
+    if (!events.length) {
+      evBody.innerHTML = '<tr><td colspan="4" class="ms-empty">Переходів у карантин або виходів із карантину ще не зафіксовано.</td></tr>';
+    } else {
+      evBody.innerHTML = events.map((ev) => {
+        const isExit = ev.event === 'EXIT_QUARANTINE';
+        const badgeCls = isExit ? 'is-exit' : 'is-enter';
+        const badgeText = ev.event_ua || (isExit ? 'Вийшов з карантину' : 'Пішов у карантин');
+        return `<tr>
+          <td>${esc(ev.kyiv || '—')}</td>
+          <td><strong>${esc(ev.route || '—')}</strong></td>
+          <td><span class="ms-q-badge ${badgeCls}">${esc(badgeText)}</span></td>
+          <td>${esc(ev.detail_ua || '—')}</td>
+        </tr>`;
+      }).join('');
+    }
+
+    const routes = Array.isArray(qm.routes) ? qm.routes : [];
+    if (!routes.length) {
+      rtBody.innerHTML = '<tr><td colspan="5" class="ms-empty">Немає даних про сетапи.</td></tr>';
+    } else {
+      const order = { SHADOW_QUARANTINE: 0, PROBATION_STRICT: 1, PROBATION_REHABILITATED: 2, ACTIVE: 3 };
+      const sorted = routes.slice().sort((a, b) => (order[a.health] ?? 9) - (order[b.health] ?? 9) || String(a.route).localeCompare(String(b.route)));
+      rtBody.innerHTML = sorted.map((r) => {
+        const cls = r.in_quarantine ? 'is-quarantine' : (r.on_probation ? 'is-probation' : 'is-active');
+        const label = r.in_quarantine ? 'В карантині' : (r.health === 'PROBATION_REHABILITATED' ? 'Реабілітований' : (r.on_probation ? 'На випробуванні' : 'Активний'));
+        const liveTxt = r.live_n ? `${r.live_n} (${r.live_wins}+) · ${r.live_avg_r >= 0 ? '+' : ''}${Number(r.live_avg_r || 0).toFixed(2)}R` : '0';
+        const shLast = Array.isArray(r.shadow_last3) && r.shadow_last3.length ? r.shadow_last3.map((v) => `${v >= 0 ? '+' : ''}${Number(v).toFixed(2)}R`).join(', ') : `${r.shadow_after_n || 0}/3`;
+        return `<tr>
+          <td><strong>${esc(r.route || '—')}</strong>${r.preferred ? ' <small class="muted">★</small>' : ''}</td>
+          <td><span class="ms-q-badge ${cls}">${esc(label)}</span></td>
+          <td class="ms-num">${esc(liveTxt)}</td>
+          <td class="ms-num">${esc(shLast)}</td>
+          <td>${esc(r.reason_ua || '—')}</td>
+        </tr>`;
+      }).join('');
+    }
+  }
+
+  function openQuarantineModal() {
+    const modal = $('ms-quarantine-modal');
+    if (!modal) return;
+    quarantineModalOpen = true;
+    modal.hidden = false;
+    modal.setAttribute('aria-hidden', 'false');
+    renderQuarantineModal();
+  }
+
+  function closeQuarantineModal() {
+    const modal = $('ms-quarantine-modal');
+    if (!modal) return;
+    quarantineModalOpen = false;
+    modal.hidden = true;
+    modal.setAttribute('aria-hidden', 'true');
+  }
+
+  function wireQuarantineModal() {
+    const modal = $('ms-quarantine-modal');
+    if (!modal) return;
+    const btn = $('ms-quarantine-btn');
+    if (btn) {
+      btn.addEventListener('click', openQuarantineModal);
+      btn.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openQuarantineModal(); } });
+    }
+    const closeBtn = $('ms-quarantine-close');
+    if (closeBtn) closeBtn.addEventListener('click', closeQuarantineModal);
+    modal.addEventListener('click', (e) => { if (e.target === modal) closeQuarantineModal(); });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && quarantineModalOpen) closeQuarantineModal(); });
+  }
+
   function wireSoundButton() {
     const btn = $('ms-sound-btn');
     if (!btn) return;
@@ -2028,6 +2164,7 @@
     wireSoundButton();
     wireNotificationCenter();
     wireHistoryModal();
+    wireQuarantineModal();
     if (!$('multi-scanner-section')) return;
     ['ms-deposit', 'ms-risk', 'ms-lev'].forEach((id) => {
       const el = $(id);

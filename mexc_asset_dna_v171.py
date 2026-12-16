@@ -277,3 +277,147 @@ def protect(active,stop,peak,price,ts,tick,trends):
         active.update(v171_locked=True,be_armed=True,stop_effective_ts=ts,trail_reason='V171_PROFIT_LOCK_RUNNER',action_alert={'code':POLICY,'level':'success','ts':ts,'title_ua':f'Profit-Lock Runner: SL {new}','detail_ua':'Стоп у модельній зоні прибутку; цінової стелі TP немає. Гепи, прослизання і funding можуть змінити фактичний результат.'})
         return new
     return stop
+
+def _kyiv_dt(ts_ms):
+    from datetime import datetime, timezone
+    from zoneinfo import ZoneInfo
+    return datetime.fromtimestamp(int(ts_ms) / 1000.0, timezone.utc).astimezone(ZoneInfo('Europe/Kyiv')).strftime('%d.%m.%Y %H:%M')
+
+
+def quarantine_monitor_update(routes, history, now, memory):
+    """Track route quarantine/probation health and log enter/exit transitions in memory."""
+    by_route = {}
+    for h in history:
+        r = h.get('v167_route')
+        if r:
+            by_route.setdefault(r, []).append(h)
+
+    route_rows = []
+    for r in routes:
+        ra = {}
+        sh = {}
+        for h in by_route.get(r, ()):
+            end = h.get('closed_ts')
+            start = h.get('placed_ts') or h.get('opened_ts')
+            v = h.get('net_r')
+            key = h.get('signal_event_key') or h.get('trade_id')
+            if not h.get('symbol') or not key or not isinstance(end, int) or not isinstance(start, int) or not start < end <= now or now - end > 21 * 86400000 or h.get('quality') not in ('OBSERVED_M1', 'AMBIGUOUS_LIMIT_FILL', 'PARTIAL_ENTRY_BAR', 'QUOTE_EXIT_UNOBSERVED_INTRABAR') or h.get('close_origin') == 'MANUAL' or h.get('cost_status') != 'FUNDING_SETTLED_RATE_MARK_PROXY' or not isinstance(v, (int, float)) or not math.isfinite(v):
+                continue
+            if h.get('alpha_exit_policy') == POLICY and str(h.get('model_schema') or '').startswith(SCHEMA_PREFIX):
+                k = (h['symbol'], key)
+                o = (start, str(h.get('model_schema')), str(h.get('signal_id')), end)
+                target = sh if h.get('source') == 'SHADOW' else ra
+                if k not in target or o < target[k][0]:
+                    target[k] = (o, max(-4., min(6., v)), .4 if h.get('quality') == 'AMBIGUOUS_LIMIT_FILL' else 1., end)
+        ra_sorted = sorted(ra.values(), key=lambda x: x[3])
+        ra_w = sum(w for _, _, w, _ in ra_sorted)
+        ra_s = sum(v * w for _, v, w, _ in ra_sorted)
+        ra_wins = sum(1 for _, v, _, _ in ra_sorted if v > 0)
+        last_live_ts = ra_sorted[-1][3] if ra_sorted else 0
+        sh_after = [x for x in sorted(sh.values(), key=lambda x: x[3]) if x[3] > last_live_ts]
+        last3 = [v for _, v, _, _ in sh_after[-3:]]
+        rehabilitated = (len(last3) == 3 and sum(last3) / 3 >= .15 and last3[-1] > 0 and sum(v > 0 for v in last3) >= 2)
+        drawdown_streak = (len(ra_sorted) >= 2 and all(v < 0 for _, v, _, _ in ra_sorted[-2:]))
+        route_quarantined = ((ra_w >= 3 and ra_s / ra_w <= -.35) or (ra_w >= 2 and ra_wins == 0 and ra_s <= -2.4)) and not rehabilitated
+        probation = rehabilitated or (ra_w >= 3 and -.35 < ra_s / ra_w <= -.15) or drawdown_streak
+        health = 'SHADOW_QUARANTINE' if route_quarantined else ('PROBATION_REHABILITATED' if rehabilitated else ('PROBATION_STRICT' if probation else 'ACTIVE'))
+        avg_r = (ra_s / ra_w) if ra_w else None
+        if health == 'SHADOW_QUARANTINE':
+            if ra_w >= 2 and ra_wins == 0 and ra_s <= -2.4:
+                reason_ua = f'Live: {len(ra_sorted)} збитки (0+), сума {ra_s:+.2f}R · Shadow після: {len(sh_after)}/3'
+            else:
+                reason_ua = f'Live: n={len(ra_sorted)}, сер. {avg_r:+.2f}R (≤ -0.35R) · Shadow після: {len(sh_after)}/3'
+        elif health == 'PROBATION_REHABILITATED':
+            reason_ua = f'Вийшов з карантину через Shadow ({len(last3)}/3)'
+        elif health == 'PROBATION_STRICT':
+            if drawdown_streak:
+                reason_ua = f'На випробуванні: 2 збитки поспіль (Live n={len(ra_sorted)}, сер. {avg_r:+.2f}R)'
+            else:
+                reason_ua = f'На випробуванні: Live n={len(ra_sorted)}, сер. {avg_r:+.2f}R'
+        else:
+            reason_ua = f'Активний · Live n={len(ra_sorted)}, сер. {avg_r:+.2f}R' if ra_sorted else 'Активний · без збитків'
+        route_rows.append({
+            'route': r,
+            'health': health,
+            'in_quarantine': bool(route_quarantined),
+            'on_probation': bool(probation and not route_quarantined),
+            'preferred': r in PREF['ALT'],
+            'live_n': len(ra_sorted),
+            'live_wins': ra_wins,
+            'live_avg_r': round(avg_r, 2) if avg_r is not None else None,
+            'live_sum_r': round(ra_s, 2) if ra_w else 0.0,
+            'shadow_after_n': len(sh_after),
+            'shadow_last3': [round(v, 2) for v in last3],
+            'last_live_ts': last_live_ts or None,
+            'reason_ua': reason_ua,
+        })
+
+    mon = memory.setdefault('v171_quarantine_monitor', {'states': {}, 'events': []})
+    prev_states = mon.get('states') or {}
+    events = list(mon.get('events') or [])
+    is_initial = not prev_states
+    new_states = {row['route']: row['health'] for row in route_rows}
+
+    for row in route_rows:
+        r = row['route']
+        prev_h = prev_states.get(r)
+        curr_h = row['health']
+        if is_initial:
+            if curr_h == 'SHADOW_QUARANTINE':
+                ev_ts = row['last_live_ts'] or now
+                events.append({
+                    'ts': ev_ts,
+                    'kyiv': _kyiv_dt(ev_ts),
+                    'route': r,
+                    'event': 'ENTER_QUARANTINE',
+                    'event_ua': 'Пішов у карантин',
+                    'from_health': 'ACTIVE',
+                    'to_health': curr_h,
+                    'detail_ua': row['reason_ua'],
+                })
+        elif prev_h != curr_h:
+            if prev_h != 'SHADOW_QUARANTINE' and curr_h == 'SHADOW_QUARANTINE':
+                events.append({
+                    'ts': now,
+                    'kyiv': _kyiv_dt(now),
+                    'route': r,
+                    'event': 'ENTER_QUARANTINE',
+                    'event_ua': 'Пішов у карантин',
+                    'from_health': prev_h or 'ACTIVE',
+                    'to_health': curr_h,
+                    'detail_ua': row['reason_ua'],
+                })
+            elif prev_h == 'SHADOW_QUARANTINE' and curr_h != 'SHADOW_QUARANTINE':
+                events.append({
+                    'ts': now,
+                    'kyiv': _kyiv_dt(now),
+                    'route': r,
+                    'event': 'EXIT_QUARANTINE',
+                    'event_ua': 'Вийшов з карантину',
+                    'from_health': prev_h,
+                    'to_health': curr_h,
+                    'detail_ua': row['reason_ua'],
+                })
+
+    events.sort(key=lambda e: int(e.get('ts') or 0), reverse=True)
+    events = events[:60]
+    mon['states'] = new_states
+    mon['events'] = events
+    mon['updated_ts'] = now
+
+    active_routes = [row['route'] for row in route_rows if not row['in_quarantine']]
+    quarantined_routes = [row['route'] for row in route_rows if row['in_quarantine']]
+    probation_routes = [row['route'] for row in route_rows if row['on_probation']]
+    return {
+        'updated_ts': now,
+        'updated_kyiv': _kyiv_dt(now),
+        'total_count': len(route_rows),
+        'active_count': len(active_routes),
+        'quarantined_count': len(quarantined_routes),
+        'probation_count': len(probation_routes),
+        'active_routes': active_routes,
+        'quarantined_routes': quarantined_routes,
+        'probation_routes': probation_routes,
+        'routes': route_rows,
+        'events': events[:30],
+    }
