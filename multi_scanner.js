@@ -1902,7 +1902,7 @@
       { label: 'В карантині (Shadow)', value: `${quar}`, cls: quar > 0 ? 'ms-dn' : 'ms-up' },
       { label: 'На випробуванні', value: `${prob}`, cls: '' },
       { label: 'Подій в журналі', value: `${Array.isArray(qm.events) ? qm.events.length : 0}`, cls: '' }
-    ].map((k) => `<div class="ms-hkpi"><small>${esc(k.label)}</small><strong class="${k.cls}">${esc(k.value)}</strong></div>`).join('');
+    ].map((k) => `<div class="ms-hkpi"><small>${escapeHtml(k.label)}</small><strong class="${k.cls}">${escapeHtml(k.value)}</strong></div>`).join('');
 
     const events = Array.isArray(qm.events) ? qm.events : [];
     if (!events.length) {
@@ -1913,10 +1913,10 @@
         const badgeCls = isExit ? 'is-exit' : 'is-enter';
         const badgeText = ev.event_ua || (isExit ? 'Вийшов з карантину' : 'Пішов у карантин');
         return `<tr>
-          <td>${esc(ev.kyiv || '—')}</td>
-          <td><strong>${esc(ev.route || '—')}</strong></td>
-          <td><span class="ms-q-badge ${badgeCls}">${esc(badgeText)}</span></td>
-          <td>${esc(ev.detail_ua || '—')}</td>
+          <td>${escapeHtml(ev.kyiv || '—')}</td>
+          <td><strong>${escapeHtml(ev.route || '—')}</strong></td>
+          <td><span class="ms-q-badge ${badgeCls}">${escapeHtml(badgeText)}</span></td>
+          <td>${escapeHtml(ev.detail_ua || '—')}</td>
         </tr>`;
       }).join('');
     }
@@ -1933,11 +1933,11 @@
         const liveTxt = r.live_n ? `${r.live_n} (${r.live_wins}+) · ${r.live_avg_r >= 0 ? '+' : ''}${Number(r.live_avg_r || 0).toFixed(2)}R` : '0';
         const shLast = Array.isArray(r.shadow_last3) && r.shadow_last3.length ? r.shadow_last3.map((v) => `${v >= 0 ? '+' : ''}${Number(v).toFixed(2)}R`).join(', ') : `${r.shadow_after_n || 0}/3`;
         return `<tr>
-          <td><strong>${esc(r.route || '—')}</strong>${r.preferred ? ' <small class="muted">★</small>' : ''}</td>
-          <td><span class="ms-q-badge ${cls}">${esc(label)}</span></td>
-          <td class="ms-num">${esc(liveTxt)}</td>
-          <td class="ms-num">${esc(shLast)}</td>
-          <td>${esc(r.reason_ua || '—')}</td>
+          <td><strong>${escapeHtml(r.route || '—')}</strong>${r.preferred ? ' <small class="muted">★</small>' : ''}</td>
+          <td><span class="ms-q-badge ${cls}">${escapeHtml(label)}</span></td>
+          <td class="ms-num">${escapeHtml(liveTxt)}</td>
+          <td class="ms-num">${escapeHtml(shLast)}</td>
+          <td>${escapeHtml(r.reason_ua || '—')}</td>
         </tr>`;
       }).join('');
     }
