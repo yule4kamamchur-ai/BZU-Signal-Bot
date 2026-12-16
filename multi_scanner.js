@@ -1844,6 +1844,28 @@
   }
 
 
+  const QUARANTINE_SETUP_INFO = {
+    SMC_SWEEP_MSS: { group: 'Smart Money', desc: 'Зняття стопів (ліквідності) за рівнем + злам структури (MSS) і ретест.' },
+    LIQUIDITY_SWEEP: { group: 'Smart Money', desc: 'Швидкий прокол рівня ліквідності з поверненням ціни назад у діапазон.' },
+    SMC_ORDER_BLOCK: { group: 'Smart Money', desc: 'Вхід від зони останньої протилежної свічки перед сильним імпульсом (ордер-блок).' },
+    SMC_FVG: { group: 'Smart Money', desc: 'Відпрацювання цінового імбалансу / розриву (Fair Value Gap).' },
+    SMC_ACCUMULATION: { group: 'Smart Money', desc: 'Вихід із вузької зони накопичення позиції.' },
+    ST_M15_CONTROL: { group: 'SuperTrend / Рівні', desc: 'Класичний вхід за трендом SuperTrend M15 на відкаті M1.' },
+    ST_M1_SHORT_PULLBACK: { group: 'SuperTrend / Рівні', desc: 'Швидкий вхід на короткому M1-відкаті за основним трендом.' },
+    ST_M5_STRUCTURE: { group: 'SuperTrend / Рівні', desc: 'Структурний вхід на M5 у бік SuperTrend.' },
+    ST_LIMIT_RETEST: { group: 'SuperTrend / Рівні', desc: 'Лімітний підбір на ретесті лінії SuperTrend.' },
+    EARLY_TREND_M1: { group: 'SuperTrend / Рівні', desc: 'Ранній вхід на зародженні нового тренду SuperTrend на M1.' },
+    RETEST_12: { group: 'SuperTrend / Рівні', desc: 'Ретест пробитого рівня структури.' },
+    MEMORY_RETEST: { group: 'SuperTrend / Рівні', desc: 'Повторний ретест важливого рівня з історії сканера.' },
+    LOCAL_M5_BOS: { group: 'Локальна структура', desc: 'Локальний злам структури (Break of Structure) на 5-хвилинці.' },
+    LOCAL_M5_CONTINUATION: { group: 'Локальна структура', desc: 'Продовження локального руху на M5 після паузи.' },
+    LOCAL_M1_IGNITION: { group: 'Локальна структура', desc: 'Різкий локальний імпульс на M1 (без підтвердження по MARKET не заходить).' },
+    R24_PULLBACK_CONTINUATION: { group: 'Трендові (R24)', desc: 'Відкат до середньої ціни в напрямку тренду H1.' },
+    R24_FRESH_BASE_CONTINUATION: { group: 'Трендові (R24)', desc: 'Вихід із свіжої вузької проторговки (бази) за трендом H1.' },
+    R24_MOMENTUM_NO_PULLBACK_CONTINUATION: { group: 'Трендові (R24)', desc: 'Сильний безвідкатний імпульс за трендом.' },
+    R24_TREND_IGNITION: { group: 'Трендові (R24)', desc: 'Різкий старт нового руху зі стиснутого діапазону.' }
+  };
+
   function renderQuarantineSummary() {
     const el = $('ms-quarantine-count');
     const sub = $('ms-quarantine-sub');
@@ -1886,7 +1908,7 @@
     if (!qm || typeof qm !== 'object') {
       kpis.innerHTML = '';
       evBody.innerHTML = '<tr><td colspan="4" class="ms-empty">Очікуємо дані після наступного скану.</td></tr>';
-      rtBody.innerHTML = '<tr><td colspan="5" class="ms-empty">Очікуємо дані сетапів.</td></tr>';
+      rtBody.innerHTML = '<tr><td colspan="4" class="ms-empty">Очікуємо дані сетапів.</td></tr>';
       return;
     }
     const active = Number(qm.active_count || 0);
@@ -1923,21 +1945,26 @@
 
     const routes = Array.isArray(qm.routes) ? qm.routes : [];
     if (!routes.length) {
-      rtBody.innerHTML = '<tr><td colspan="5" class="ms-empty">Немає даних про сетапи.</td></tr>';
+      rtBody.innerHTML = '<tr><td colspan="4" class="ms-empty">Немає даних про сетапи.</td></tr>';
     } else {
       const order = { SHADOW_QUARANTINE: 0, PROBATION_STRICT: 1, PROBATION_REHABILITATED: 2, ACTIVE: 3 };
       const sorted = routes.slice().sort((a, b) => (order[a.health] ?? 9) - (order[b.health] ?? 9) || String(a.route).localeCompare(String(b.route)));
       rtBody.innerHTML = sorted.map((r) => {
         const cls = r.in_quarantine ? 'is-quarantine' : (r.on_probation ? 'is-probation' : 'is-active');
         const label = r.in_quarantine ? 'В карантині' : (r.health === 'PROBATION_REHABILITATED' ? 'Реабілітований' : (r.on_probation ? 'На випробуванні' : 'Активний'));
-        const liveTxt = r.live_n ? `${r.live_n} (${r.live_wins}+) · ${r.live_avg_r >= 0 ? '+' : ''}${Number(r.live_avg_r || 0).toFixed(2)}R` : '0';
-        const shLast = Array.isArray(r.shadow_last3) && r.shadow_last3.length ? r.shadow_last3.map((v) => `${v >= 0 ? '+' : ''}${Number(v).toFixed(2)}R`).join(', ') : `${r.shadow_after_n || 0}/3`;
+        const info = QUARANTINE_SETUP_INFO[r.route] || { group: '', desc: '' };
+        const rawReason = String(r.reason_ua || '—');
+        const calSplit = rawReason.split('· Калібровка:');
+        const detailTxt = calSplit[0].trim() || '—';
+        const calibTxt = calSplit[1] ? calSplit[1].trim() : '';
+        const calibHtml = calibTxt
+          ? `<span class="ms-q-badge is-calib">Відкалібровано</span><small class="ms-q-desc">${escapeHtml(calibTxt)}</small>`
+          : `<span class="ms-q-badge is-base">Базовий</span>`;
         return `<tr>
-          <td><strong>${escapeHtml(r.route || '—')}</strong>${r.preferred ? ' <small class="muted">★</small>' : ''}</td>
+          <td><strong>${escapeHtml(r.route || '—')}</strong>${r.preferred ? ' <small class="muted">★</small>' : ''}${info.group ? `<span class="ms-q-group">${escapeHtml(info.group)}</span>` : ''}${info.desc ? `<small class="ms-q-desc">${escapeHtml(info.desc)}</small>` : ''}</td>
           <td><span class="ms-q-badge ${cls}">${escapeHtml(label)}</span></td>
-          <td class="ms-num">${escapeHtml(liveTxt)}</td>
-          <td class="ms-num">${escapeHtml(shLast)}</td>
-          <td>${escapeHtml(r.reason_ua || '—')}</td>
+          <td>${calibHtml}</td>
+          <td>${escapeHtml(detailTxt)}</td>
         </tr>`;
       }).join('');
     }
