@@ -159,6 +159,35 @@ def market_variant(c,series,now):
 def tag(c):
     return {**c,'v171_asset_class':asset_class(c['symbol']),'alpha_exit_policy':POLICY,'v171_runner':True,'model_schema':schema(c,c['v168_tp_band'])}
 
+
+def _route_calibration(route, ra_rows):
+    """Derive per-route calibration constraints strictly from this route's own losing live trades."""
+    losses = [h for h in ra_rows if isinstance(h.get('net_r'), (int, float)) and float(h['net_r']) < 0]
+    if not losses:
+        return {'limit_only': False, 'require_htf_trend': False, 'strict_expansion': False, 'label_ua': ''}
+    n_loss = len(losses)
+    mkt_losses = sum(1 for h in losses if (h.get('order_type') or h.get('route')) == 'MARKET')
+    non_trend_losses = sum(1 for h in losses if not str(h.get('regime') or '').startswith('TREND'))
+    no_follow_losses = sum(1 for h in losses if h.get('peak_r') is None or float(h.get('peak_r') or 0) < 0.35)
+    limit_only = mkt_losses * 2 >= n_loss
+    require_htf_trend = (route not in SWEEP_ROUTES) and (non_trend_losses / n_loss >= 0.6)
+    strict_expansion = (no_follow_losses / n_loss >= 0.6)
+    if not (limit_only or require_htf_trend or strict_expansion):
+        strict_expansion = True
+    parts = []
+    if limit_only:
+        parts.append('тільки LIMIT')
+    if require_htf_trend:
+        parts.append('лише H1 TREND')
+    if strict_expansion:
+        parts.append('сильний імпульс (ER≥0.65)')
+    return {
+        'limit_only': limit_only,
+        'require_htf_trend': require_htf_trend,
+        'strict_expansion': strict_expansion,
+        'label_ua': ' · '.join(parts),
+    }
+
 def admission(c,z,history,now,htf=None,local=None,*,evidence_cache=None):
     ev=evidence_cache.get(c) if evidence_cache is not None else evidence(c,history,now);cls=asset_class(c['symbol']);preferred=c['v167_route'] in PREF[cls]
     # Adaptive Route Health: aggregate deduplicated outcomes (including Shadow probes) chronologically.
@@ -170,16 +199,16 @@ def admission(c,z,history,now,htf=None,local=None,*,evidence_cache=None):
         if h.get('alpha_exit_policy')==POLICY and str(h.get('model_schema') or '').startswith(SCHEMA_PREFIX):
             k=(h['symbol'],key);o=(start,str(h.get('model_schema')),str(h.get('signal_id')),end)
             target=sh if h.get('source')=='SHADOW' else ra
-            if k not in target or o<target[k][0]:target[k]=(o,max(-4.,min(6.,v)),.4 if h.get('quality')=='AMBIGUOUS_LIMIT_FILL' else 1.,end)
+            if k not in target or o<target[k][0]:target[k]=(o,max(-4.,min(6.,v)),.4 if h.get('quality')=='AMBIGUOUS_LIMIT_FILL' else 1.,end,h)
     ra_sorted=sorted(ra.values(),key=lambda x:x[3])
-    ra_w=sum(w for _,_,w,_ in ra_sorted);ra_s=sum(v*w for _,v,w,_ in ra_sorted);ra_wins=sum(1 for _,v,_,_ in ra_sorted if v>0)
-    sh_w=sum(w for _,_,w,_ in sh.values());sh_s=sum(v*w for _,v,w,_ in sh.values())
+    ra_w=sum(x[2] for x in ra_sorted);ra_s=sum(x[1]*x[2] for x in ra_sorted);ra_wins=sum(1 for x in ra_sorted if x[1]>0)
+    sh_w=sum(x[2] for x in sh.values());sh_s=sum(x[1]*x[2] for x in sh.values())
     nonpref_market_proven=(ev['route_exact_effective_n']>=3 and (ev['route_exact_mean_r'] or 0)>0) or (sh_w>=10 and sh_s>0)
     last_live_ts=ra_sorted[-1][3] if ra_sorted else 0
     sh_after=[x for x in sorted(sh.values(),key=lambda x:x[3]) if x[3]>last_live_ts]
-    last3=[v for _,v,_,_ in sh_after[-3:]]
+    last3=[x[1] for x in sh_after[-3:]]
     rehabilitated=(len(last3)==3 and sum(last3)/3>=.15 and last3[-1]>0 and sum(v>0 for v in last3)>=2)
-    drawdown_streak=(len(ra_sorted)>=2 and all(v<0 for _,v,_,_ in ra_sorted[-2:]))
+    drawdown_streak=(len(ra_sorted)>=2 and all(x[1]<0 for x in ra_sorted[-2:]))
     # Rank structural plausibility and asset-conditioned evidence; never call a
     # hand-authored score a win probability or extrapolate old stop outcomes.
     f=c.get('v1685_features') or {};units=float(f.get('target_atr') or 100*abs(c['tp']-c['entry'])/c['entry'])
@@ -194,6 +223,8 @@ def admission(c,z,history,now,htf=None,local=None,*,evidence_cache=None):
     route_quarantined=((ra_w>=3 and ra_s/ra_w<=-.35) or (ra_w>=2 and ra_wins==0 and ra_s<=-2.4)) and not rehabilitated and not (ev['route_exact_effective_n']>=2 and ev['route_exact_mean_r']>0)
     probation=rehabilitated or (ra_w>=3 and -.35<ra_s/ra_w<=-.15) or drawdown_streak
     health='SHADOW_QUARANTINE' if route_quarantined else ('PROBATION_REHABILITATED' if rehabilitated else ('PROBATION_STRICT' if probation else 'ACTIVE'))
+    calib=_route_calibration(route,[h for _,_,_,_,h in ra.values()]) if health in ('SHADOW_QUARANTINE','PROBATION_REHABILITATED') else {'limit_only':False,'require_htf_trend':False,'strict_expansion':False,'label_ua':''}
+    strict_exp=(local.get('side')==side and float(local.get('er') or 0)>=.65 and float(local.get('move_atr') or 0)>=1.3)
     # An isolated M1 ignition is not enough: require a directional M5 leg.
     # Range sweeps retain independent entry logic, and new BOS can exit a flat.
     reason=None
@@ -203,6 +234,12 @@ def admission(c,z,history,now,htf=None,local=None,*,evidence_cache=None):
         reason='V171_SHADOW_QUARANTINE'
     elif ev['n']>=8 and ev['observed_mean_r']<=-.35 and ev['prior_wr']<=.25 and not (ev['route_exact_effective_n']>=8 and ev['route_exact_mean_r']>0):
         reason='V1711_PRIOR_ROUTE_WEAK'
+    elif health=='PROBATION_REHABILITATED' and calib['limit_only'] and c.get('order_type')=='MARKET':
+        reason='V171_CALIB_LIMIT_ONLY'
+    elif health=='PROBATION_REHABILITATED' and calib['require_htf_trend'] and not (regime=='TREND' and htf.get('side')==side):
+        reason='V171_CALIB_NEEDS_TREND'
+    elif health=='PROBATION_REHABILITATED' and calib['strict_expansion'] and not (strict_exp or is_sweep):
+        reason='V171_CALIB_NEEDS_STRONG_EXPANSION'
     elif probation and not (expansion or is_sweep):
         reason='V171_PROBATION_NEEDS_EXPANSION'
     elif route=='MEMORY_RETEST' and not (htf.get('side')==side and (regime=='TREND' or expansion)):
@@ -308,27 +345,29 @@ def quarantine_monitor_update(routes, history, now, memory):
                 o = (start, str(h.get('model_schema')), str(h.get('signal_id')), end)
                 target = sh if h.get('source') == 'SHADOW' else ra
                 if k not in target or o < target[k][0]:
-                    target[k] = (o, max(-4., min(6., v)), .4 if h.get('quality') == 'AMBIGUOUS_LIMIT_FILL' else 1., end)
+                    target[k] = (o, max(-4., min(6., v)), .4 if h.get('quality') == 'AMBIGUOUS_LIMIT_FILL' else 1., end, h)
         ra_sorted = sorted(ra.values(), key=lambda x: x[3])
-        ra_w = sum(w for _, _, w, _ in ra_sorted)
-        ra_s = sum(v * w for _, v, w, _ in ra_sorted)
-        ra_wins = sum(1 for _, v, _, _ in ra_sorted if v > 0)
+        ra_w = sum(x[2] for x in ra_sorted)
+        ra_s = sum(x[1] * x[2] for x in ra_sorted)
+        ra_wins = sum(1 for x in ra_sorted if x[1] > 0)
         last_live_ts = ra_sorted[-1][3] if ra_sorted else 0
         sh_after = [x for x in sorted(sh.values(), key=lambda x: x[3]) if x[3] > last_live_ts]
-        last3 = [v for _, v, _, _ in sh_after[-3:]]
+        last3 = [x[1] for x in sh_after[-3:]]
         rehabilitated = (len(last3) == 3 and sum(last3) / 3 >= .15 and last3[-1] > 0 and sum(v > 0 for v in last3) >= 2)
-        drawdown_streak = (len(ra_sorted) >= 2 and all(v < 0 for _, v, _, _ in ra_sorted[-2:]))
+        drawdown_streak = (len(ra_sorted) >= 2 and all(x[1] < 0 for x in ra_sorted[-2:]))
         route_quarantined = ((ra_w >= 3 and ra_s / ra_w <= -.35) or (ra_w >= 2 and ra_wins == 0 and ra_s <= -2.4)) and not rehabilitated
         probation = rehabilitated or (ra_w >= 3 and -.35 < ra_s / ra_w <= -.15) or drawdown_streak
         health = 'SHADOW_QUARANTINE' if route_quarantined else ('PROBATION_REHABILITATED' if rehabilitated else ('PROBATION_STRICT' if probation else 'ACTIVE'))
         avg_r = (ra_s / ra_w) if ra_w else None
+        calib = _route_calibration(r, [x[4] for x in ra_sorted]) if health in ('SHADOW_QUARANTINE', 'PROBATION_REHABILITATED') else {'label_ua': ''}
+        calib_note = f" · Калібровка: {calib['label_ua']}" if calib.get('label_ua') else ''
         if health == 'SHADOW_QUARANTINE':
             if ra_w >= 2 and ra_wins == 0 and ra_s <= -2.4:
-                reason_ua = f'Live: {len(ra_sorted)} збитки (0+), сума {ra_s:+.2f}R · Shadow після: {len(sh_after)}/3'
+                reason_ua = f'Live: {len(ra_sorted)} збитки (0+), сума {ra_s:+.2f}R · Shadow після: {len(sh_after)}/3{calib_note}'
             else:
-                reason_ua = f'Live: n={len(ra_sorted)}, сер. {avg_r:+.2f}R (≤ -0.35R) · Shadow після: {len(sh_after)}/3'
+                reason_ua = f'Live: n={len(ra_sorted)}, сер. {avg_r:+.2f}R (≤ -0.35R) · Shadow після: {len(sh_after)}/3{calib_note}'
         elif health == 'PROBATION_REHABILITATED':
-            reason_ua = f'Вийшов з карантину через Shadow ({len(last3)}/3)'
+            reason_ua = f'Вийшов з карантину через Shadow ({len(last3)}/3){calib_note}'
         elif health == 'PROBATION_STRICT':
             if drawdown_streak:
                 reason_ua = f'На випробуванні: 2 збитки поспіль (Live n={len(ra_sorted)}, сер. {avg_r:+.2f}R)'
