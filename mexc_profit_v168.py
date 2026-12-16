@@ -33,8 +33,8 @@ from mexc_portfolio_intelligence import size as contract_size
 
 PROFILE='V168_PROFIT_5_7'
 ORIGINAL_ROUTES=('ST_M15_CONTROL','RETEST_12','MEMORY_RETEST','LIQUIDITY_SWEEP')
-ROUTES=ORIGINAL_ROUTES+entries.ROUTES+smc.ROUTES+early.ROUTES
-RESEARCH_ROUTES=setups.ROUTES
+ROUTES=ORIGINAL_ROUTES+entries.ROUTES+smc.ROUTES+early.ROUTES+setups.ROUTES
+RESEARCH_ROUTES=()
 ALL_ROUTES=ROUTES+RESEARCH_ROUTES
 # The original _1 schema mixed target policies in the supplied v16.8.1 patch.
 # Keep it recognized for funding/settlement of existing positions, never as exact new evidence.
@@ -676,6 +676,13 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True,manual_requests=(),f
             trial=replacement_book(book,a)
             if risk_slots(trial,now,budget(book))['free_slots']:
                 replaceable=a;candidate_book=trial
+    # Prune retired R24_* routes from live shadow memory so only the 4 promoted R24 routes remain.
+    for _pk in ('v168_probe_history','v168_probe_unfilled'):
+        if isinstance(book.get(_pk),list):
+            book[_pk]=[h for h in book[_pk] if not (str(h.get('v167_route') or h.get('route') or '').startswith('R24_') and (h.get('v167_route') or h.get('route')) not in setups.ROUTES)]
+    if isinstance(book.get('v168_probes'),dict):
+        for _k in [k for k,v in book['v168_probes'].items() if str(v.get('v167_route') or v.get('route') or '').startswith('R24_') and (v.get('v167_route') or v.get('route')) not in setups.ROUTES]:
+            book['v168_probes'].pop(_k,None)
     probe_advance(sc,book,data,now)
     # Rebuild the dedup index from recent real attempts before administrative pruning.
     # This also protects migrated books whose seen index is missing/incomplete.
