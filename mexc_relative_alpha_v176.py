@@ -161,23 +161,39 @@ def compute_relative_alpha(bars_15m, btc_bars_15m, relative_strength=None) -> di
     ]
     resil = round(sum(down_res) / len(down_res), 4) if len(down_res) >= MIN_DOWN_BARS else None
 
-    # Classification
-    if abs(corr) < CORR_INDEPENDENT_THRESHOLD:
-        label = "INDEPENDENT"
-    elif (
+    # Classification: check true Leader / Laggard divergence FIRST so a coin
+    # decoupling sharply up or down (like LTC dumping -2% vs BTC) is NOT masked as INDEPENDENT.
+    is_leader = (
         alpha_4h is not None
-        and alpha_4h >= LEADER_ALPHA_4H_PCT
+        and alpha_4h >= 0.30
         and (resil is not None and resil > 0.0)
         and (alpha_1h is None or alpha_1h >= LEADER_ALPHA_1H_FLOOR_PCT)
-    ):
-        label = "LEADER"
-    elif (
+    ) or (
+        alpha_1h is not None
+        and alpha_1h >= 0.70
+        and (alpha_24h is None or alpha_24h >= 1.50)
+        and (alpha_4h is None or alpha_4h >= 0.0)
+        and (resil is None or resil >= 0.0)
+    )
+    is_laggard = (
         alpha_4h is not None
-        and alpha_4h <= LAGGARD_ALPHA_4H_PCT
+        and alpha_4h <= -0.30
         and (resil is not None and resil < 0.0)
         and (alpha_1h is None or alpha_1h <= LAGGARD_ALPHA_1H_CEIL_PCT)
-    ):
+    ) or (
+        alpha_1h is not None
+        and alpha_1h <= -0.70
+        and (
+            (alpha_24h is not None and alpha_24h <= -0.50)
+            or (alpha_4h is not None and alpha_4h <= -0.50)
+        )
+    )
+    if is_leader and not is_laggard:
+        label = "LEADER"
+    elif is_laggard and not is_leader:
         label = "LAGGARD"
+    elif abs(corr) < CORR_INDEPENDENT_THRESHOLD:
+        label = "INDEPENDENT"
     else:
         label = "NEUTRAL"
 
@@ -194,7 +210,7 @@ def compute_relative_alpha(bars_15m, btc_bars_15m, relative_strength=None) -> di
     w_sum = sum(w for w, _ in parts)
     raw_score = sum(w * v for w, v in parts) / w_sum if w_sum > 0 else 0.0
     # Dampen score when asset is decoupled from BTC
-    corr_factor = 1.0 if abs(corr) >= CORR_INDEPENDENT_THRESHOLD else 0.25
+    corr_factor = 1.0 if (abs(corr) >= CORR_INDEPENDENT_THRESHOLD or label in ('LEADER', 'LAGGARD')) else 0.25
     alpha_score = round(_clip(raw_score * corr_factor), 3)
 
     return {
