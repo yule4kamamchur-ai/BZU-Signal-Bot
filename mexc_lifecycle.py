@@ -161,7 +161,7 @@ def _advance_v1712(active, item, now, *, round_price, legacy_cursor=0):
                     return finish('STOP', min(o, stop) if side == 1 else max(o, stop), end)
                 cursor = end
                 continue
-            if (h >= tp if side == 1 else l <= tp):
+            if (side == 1 and tp > entry and h >= entry + 0.75 * (tp - entry)) or (side == -1 and tp < entry and l <= entry - 0.75 * (entry - tp)):
                 return finish('LIMIT_MISSED_TARGET', entry, end)
             cursor = end
             continue
