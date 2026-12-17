@@ -25,6 +25,7 @@ import mexc_geometry_research
 from mexc_storage_v1716 import archival_cycle
 import mexc_universe_v1718 as universe
 from copy import deepcopy
+from mexc_relative_alpha_v176 import compute_relative_alpha, evaluate_relative_alpha_gate
 from mexc_direction import (context as direction_context, relative_strength, detect_transitions,
     closed_prefix, contiguous, trigger_age_limit, signal_event_key, delayed_guard)
 from mexc_geometry import geometry, POLICY
@@ -623,12 +624,13 @@ def analyze_instrument(
     htf_regime="TREND_UP" if t1==1 and t4!=-1 else "TREND_DOWN" if t1==-1 and t4!=1 else "RANGE_TRANSITION"
     local=direction_context(bars_5m,bars_15m)
     relative=beta_relative(bars_15m,btc_bars_15m,relative_strength(bars_15m,btc_bars_15m)) if spec["use_btc_filter"] else {"available":False,"side":0}
+    relative_alpha=compute_relative_alpha(bars_15m,btc_bars_15m,relative) if spec["use_btc_filter"] else {"available":False,"label":"UNAVAILABLE","alpha_score":0.0}
     wave_side=local["side"]
     htf_side=t1 or b1 or b4
     regime=("TRANSITION_UP" if wave_side==1 else "TRANSITION_DOWN") if wave_side and htf_side==-wave_side else ("LOCAL_UP" if wave_side==1 else "LOCAL_DOWN") if wave_side and htf_regime=="RANGE_TRANSITION" else htf_regime
     ms=market_state(bars_5m,bars_15m,local,htf_side,ask-bid)
     base_out["opportunity_breaks"]=break_memory(bars_5m,prior_breaks,now_ms,tick)
-    base_out.update(market_state=ms,htf_regime=htf_regime,regime=regime,local_wave=local,relative_strength=relative,
+    base_out.update(market_state=ms,htf_regime=htf_regime,regime=regime,local_wave=local,relative_strength=relative,relative_alpha=relative_alpha,
                     wave_side=wave_side,observed_wave_side=wave_side or local["m15"]["side"],model_schema=MODEL_SCHEMA)
     candidates=[]
     diagnostics={str(side):{"side":side,"local_support":wave_side==side,"windows_checked":[],"detected":0,"ready":0,"rejections":[]} for side in (1,-1)}
@@ -815,6 +817,16 @@ def analyze_instrument(
                 if tf=="M5" and offset: reason+=" · попередня M5, повторна перевірка ціни"
                 if reasons: reason+=" · "+", ".join(dict.fromkeys(reasons))
                 if adverse: reason+=" · зустрічний імпульс"
+                ra_gate=evaluate_relative_alpha_gate(side,relative_alpha,relative)
+                rank=rank+ra_gate["rank_delta"]
+                if ra_gate["veto"] and actionable:
+                    actionable=False
+                    reasons.append(ra_gate["code"])
+                    reason+=" · "+ra_gate["reason_ua"]
+                elif ra_gate["rank_delta"]>0.05:
+                    reason+=f" · {relative_alpha.get('label_ua','')} (+{ra_gate['rank_delta']:.2f})"
+                elif ra_gate["rank_delta"]<-0.05:
+                    reason+=f" · {relative_alpha.get('label_ua','')} ({ra_gate['rank_delta']:.2f})"
                 candidates.append({**thesis,**g,"status":"READY" if actionable else "WATCH",
                     "status_ua":("ЛІМІТКА ГОТОВА" if route=="LIMIT" else f"ВХІД ЗАРАЗ ({tf})") if actionable else "ЛИШЕ SHADOW" if thesis.get("research_variant") else "СПОСТЕРЕЖЕННЯ",
                     "score":score,"rank_score":round(rank,3),"side":side,"side_ua":"LONG ↑" if side==1 else "SHORT ↓",
@@ -822,7 +834,7 @@ def analyze_instrument(
                     "regime":regime,"meta":meta,"btc_aligned":not btc_opposes,"reason_ua":reason,
                     "signal_id":signal_id,"signal_event_key":event_key,"rejection_codes":list(dict.fromkeys(reasons)),
                     "signal_known_ts":known,"trigger_offset":offset,"signal_age_sec":round((now_ms-known)/1000,1),
-                    "local_support":local_support,"relative_support":rel_support,"chase_cap":round(chase_cap,8),
+                    "local_support":local_support,"relative_support":rel_support,"relative_alpha":relative_alpha,"alpha_rank_delta":ra_gate["rank_delta"],"chase_cap":round(chase_cap,8),
                     "alignment_tier":align_tier,"risk_multiplier":total_risk_mult,
                     "funding_rate":funding_rate,"funding_pct":funding_pct,"open_interest":round(open_interest,2),
                     "funding_regime":funding_regime,"funding_risk_mult":funding_risk_mult,"early_close_hint_ua":early_close_hint_ua,
