@@ -817,7 +817,7 @@ def analyze_instrument(
                 if tf=="M5" and offset: reason+=" · попередня M5, повторна перевірка ціни"
                 if reasons: reason+=" · "+", ".join(dict.fromkeys(reasons))
                 if adverse: reason+=" · зустрічний імпульс"
-                ra_gate=evaluate_relative_alpha_gate(side,relative_alpha,relative)
+                ra_gate=evaluate_relative_alpha_gate(side,relative_alpha,relative,btc_macro=btc_macro)
                 rank=rank+ra_gate["rank_delta"]
                 if ra_gate["veto"] and actionable:
                     actionable=False
