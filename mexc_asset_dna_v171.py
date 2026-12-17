@@ -201,7 +201,7 @@ def _shadow_matches_calibration(h, calib):
             return False
     return True
 
-def admission(c,z,history,now,htf=None,local=None,*,evidence_cache=None,btc_pressure=None,rel_alpha=None):
+def admission(c,z,history,now,htf=None,local=None,*,evidence_cache=None,btc_pressure=None,rel_alpha=None,btc_macro=None):
     ev=evidence_cache.get(c) if evidence_cache is not None else evidence(c,history,now);cls=asset_class(c['symbol']);preferred=c['v167_route'] in PREF[cls]
     # Adaptive Route Health: aggregate deduplicated outcomes (including Shadow probes) chronologically.
     ra_rows=evidence_cache.by_route.get(c['v167_route'],()) if evidence_cache is not None else [h for h in history if h.get('v167_route')==c['v167_route']]
@@ -264,11 +264,22 @@ def admission(c,z,history,now,htf=None,local=None,*,evidence_cache=None,btc_pres
         reason='V1711_FLAT_WITHOUT_BREAK'
     elif local.get('side')==-side and float(local.get('er') or 0)>=.65 and float(local.get('move_atr') or 0)>=1.5 and not is_sweep:
         reason='V1711_LOCAL_OPPOSING'
-    pr=btc_pressure or {};ra_ctx=rel_alpha or {}
+    pr=btc_pressure if isinstance(btc_pressure,dict) else {};ra_ctx=rel_alpha if isinstance(rel_alpha,dict) else {}
+    bm=btc_macro if isinstance(btc_macro,dict) else {}
+    if not pr and isinstance(bm.get('pressure'),dict):pr=bm['pressure']
     p_level=int(pr.get('level') or 0) if isinstance(pr.get('level'),(int,float)) else 0
     p_side=int(pr.get('pressure_side') or 0) if isinstance(pr.get('pressure_side'),(int,float)) else 0
     z15=pr.get('z_15m');z15_ok=isinstance(z15,(int,float)) and abs(float(z15))<2.5
     ra_lbl=ra_ctx.get('label')
+    if reason is None and side==-1 and bm.get('state')=='BULLISH' and ra_ctx.get('available'):
+        b15=ra_ctx.get('btc_ret_15m_pct')
+        if not isinstance(b15,(int,float)) or not math.isfinite(b15):b15=pr.get('ret_15m')
+        b1h=ra_ctx.get('btc_ret_1h_pct')
+        if not isinstance(b1h,(int,float)) or not math.isfinite(b1h):b1h=pr.get('ret_1h')
+        if ra_lbl=='LEADER':
+            reason='V176_BTC_BULLISH_SHORT_LEADER'
+        elif isinstance(b15,(int,float)) and math.isfinite(b15) and isinstance(b1h,(int,float)) and math.isfinite(b1h) and not (float(b15)<0.0 and float(b1h)<0.0):
+            reason='V176_BTC_BULLISH_SHORT_GUARD'
     moderate_market_ok=(
         c.get('order_type')=='MARKET' and p_level==1 and z15_ok and (
             (side==1 and p_side==1 and ra_lbl=='LEADER') or
