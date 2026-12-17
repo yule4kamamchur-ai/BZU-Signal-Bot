@@ -315,6 +315,118 @@ def evaluate_relative_alpha_gate(side: int, rel_alpha: dict | None, relative_str
 
 SHOCK_PRIORITY_BOOST = 0.35
 
+def _bar_close_map(item: dict) -> dict[int, float]:
+    out = {}
+    for b in (item.get("candles_15m") or []):
+        try:
+            t = int(b["t"])
+            c = float(b["c"])
+            if math.isfinite(c) and c > 0:
+                out[t] = c
+        except (KeyError, TypeError, ValueError):
+            continue
+    return out
+
+
+def _range_pos_20h_pct(item: dict) -> float | None:
+    bars = item.get("candles_15m") or []
+    if len(bars) < 12:
+        return None
+    lows, highs = [], []
+    last_c = None
+    for b in bars[-80:]:
+        try:
+            lo = float(b["l"])
+            hi = float(b["h"])
+            cl = float(b["c"])
+            if math.isfinite(lo) and math.isfinite(hi) and math.isfinite(cl) and hi >= lo > 0:
+                lows.append(lo)
+                highs.append(hi)
+                last_c = cl
+        except (KeyError, TypeError, ValueError):
+            continue
+    if len(lows) < 12 or last_c is None:
+        return None
+    mn, mx = min(lows), max(highs)
+    if mx <= mn:
+        return None
+    return round(100.0 * _clip((last_c - mn) / (mx - mn), 0.0, 1.0), 1)
+
+
+def _compute_lag_8h_metrics(eligible: list[dict], bottom_n: int = 2, lookback_bars: int = 32) -> dict[str, dict]:
+    """Count how often each coin ranked in bottom_n over the last 8h (32 M15 bars).
+
+    Uses 0.5*ret_1h (4 bars) + 0.5*ret_4h (16 bars) from already-fetched candles_15m.
+    No lookahead, zero extra API calls.
+    """
+    maps = {}
+    all_ts = set()
+    for r in eligible:
+        sym = r.get("symbol")
+        if not sym:
+            continue
+        m = _bar_close_map(r)
+        if len(m) >= 20:
+            maps[sym] = m
+            all_ts.update(m.keys())
+    if len(maps) < max(4, bottom_n + 2) or not all_ts:
+        return {}
+    ts_sorted = sorted(all_ts)
+    target_ts = ts_sorted[-lookback_bars:]
+    lag_counts = {sym: 0 for sym in maps}
+    sample_counts = {sym: 0 for sym in maps}
+    for t in target_ts:
+        t_1h = t - 4 * 900
+        t_4h = t - 16 * 900
+        scores = []
+        for sym, m in maps.items():
+            c_now = m.get(t)
+            c_1h = m.get(t_1h)
+            c_4h = m.get(t_4h)
+            if c_now and c_1h and c_4h:
+                r1 = (c_now - c_1h) / c_1h
+                r4 = (c_now - c_4h) / c_4h
+                scores.append((0.5 * r1 + 0.5 * r4, sym))
+        if len(scores) < max(4, bottom_n + 2):
+            continue
+        scores.sort()
+        bot = {sym for _, sym in scores[:bottom_n]}
+        for _, sym in scores:
+            sample_counts[sym] += 1
+            if sym in bot:
+                lag_counts[sym] += 1
+    out = {}
+    for sym in maps:
+        n = sample_counts[sym]
+        if n >= 8:
+            cnt = lag_counts[sym]
+            out[sym] = {
+                "lag_share_8h": round(cnt / n, 3),
+                "lag_count_8h": cnt,
+                "lag_samples_8h": n,
+            }
+    return out
+
+
+def _lag_8h_rank_delta(side: int | None, lag_share: float | None) -> tuple[float, str | None]:
+    """Soft ranking nudge only — never blocks or vetoes an entry."""
+    if side not in (1, -1) or not _finite(lag_share):
+        return 0.0, None
+    ls = float(lag_share)
+    if ls >= 0.65:
+        delta = -0.60 if side == 1 else 0.25
+        note = f"хронічний аутсайдер 8г ({int(round(ls * 100))}%, ранг {delta:+.2f})"
+        return delta, note
+    if ls >= 0.40:
+        delta = -0.30 if side == 1 else 0.15
+        note = f"частий аутсайдер 8г ({int(round(ls * 100))}%, ранг {delta:+.2f})"
+        return delta, note
+    if ls < 0.15:
+        delta = 0.25 if side == 1 else -0.25
+        note = f"стабільно не аутсайдер 8г ({int(round(ls * 100))}%, ранг {delta:+.2f})"
+        return delta, note
+    return 0.0, None
+
 
 def assign_cross_sectional_alpha(results: list[dict], btc_macro: dict | None = None, top_n: int = 2, bottom_n: int = 2) -> list[dict]:
     """Cross-sectional TOP-2 / BOTTOM-2 ranking across active crypto alts in one scan.
@@ -389,5 +501,25 @@ def assign_cross_sectional_alpha(results: list[dict], btc_macro: dict | None = N
                 r["rank_score"] = round(float(r["rank_score"]) + boost, 3)
             if note and note not in str(r.get("reason_ua") or ""):
                 r["reason_ua"] = (str(r.get("reason_ua") or "").strip() + " · " + note).strip(" ·")
+
+    # Soft 8h LAGGARD persistence scoring + informational 20h range position (no hard veto)
+    lag_metrics = _compute_lag_8h_metrics(eligible, bottom_n=bottom_n, lookback_bars=32)
+    for r in eligible:
+        ra = r["relative_alpha"]
+        rp20 = _range_pos_20h_pct(r)
+        if rp20 is not None:
+            ra["range_pos_20h_pct"] = rp20
+        sym = r.get("symbol")
+        lm = lag_metrics.get(sym)
+        if lm:
+            ra.update(lm)
+        delta, lnote = _lag_8h_rank_delta(r.get("side"), lm.get("lag_share_8h") if lm else None)
+        ra["lag_8h_rank_delta"] = delta
+        r["alpha_lag_8h_delta"] = delta
+        if delta != 0.0:
+            if _finite(r.get("rank_score")):
+                r["rank_score"] = round(float(r["rank_score"]) + delta, 3)
+            if lnote and lnote not in str(r.get("reason_ua") or ""):
+                r["reason_ua"] = (str(r.get("reason_ua") or "").strip() + " · " + lnote).strip(" ·")
 
     return results
