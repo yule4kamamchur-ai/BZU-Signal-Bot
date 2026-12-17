@@ -222,6 +222,16 @@ def compute_relative_alpha(bars_15m, btc_bars_15m, relative_strength=None) -> di
         parts.append((0.40, _clip(alpha_4h / 2.0)))
     w_sum = sum(w for w, _ in parts)
     raw_score = sum(w * v for w, v in parts) / w_sum if w_sum > 0 else 0.0
+    # Unclipped weighted strength for tie-free cross-sectional TOP-2 / BOTTOM-2 ranking
+    uc_parts = []
+    if alpha_30m is not None:
+        uc_parts.append((0.20, alpha_30m / 0.6))
+    if alpha_1h is not None:
+        uc_parts.append((0.40, alpha_1h / 1.0))
+    if alpha_4h is not None:
+        uc_parts.append((0.40, alpha_4h / 2.0))
+    uc_w = sum(w for w, _ in uc_parts)
+    rank_alpha = round(sum(w * v for w, v in uc_parts) / uc_w, 4) if uc_w > 0 else 0.0
     corr_factor = 1.0 if (abs(corr) >= CORR_INDEPENDENT_THRESHOLD or label in ("LEADER", "LAGGARD")) else 0.25
     alpha_score = round(_clip(raw_score * corr_factor), 3)
 
@@ -231,6 +241,7 @@ def compute_relative_alpha(bars_15m, btc_bars_15m, relative_strength=None) -> di
         "label": label,
         "label_ua": LABEL_UA[label],
         "alpha_score": alpha_score,
+        "rank_alpha": rank_alpha,
         "alpha_30m_pct": alpha_30m,
         "alpha_1h_pct": alpha_1h,
         "alpha_4h_pct": alpha_4h,
@@ -301,3 +312,82 @@ def evaluate_relative_alpha_gate(side: int, rel_alpha: dict | None, relative_str
             out["reason_ua"] = f"BTC BULLISH без відкату вниз (15m={b15:+.2f}%, 1h={b1h:+.2f}%)"
 
     return out
+
+SHOCK_PRIORITY_BOOST = 0.35
+
+
+def assign_cross_sectional_alpha(results: list[dict], btc_macro: dict | None = None, top_n: int = 2, bottom_n: int = 2) -> list[dict]:
+    """Cross-sectional TOP-2 / BOTTOM-2 ranking across active crypto alts in one scan.
+
+    Prevents 7/7 coins turning LEADER during a BTC shock and applies a priority boost
+    when BTC shock aligns with LEADER (LONG) or LAGGARD (SHORT).
+    """
+    eligible = []
+    for r in results:
+        if r.get("retired_symbol"):
+            continue
+        ra = r.get("relative_alpha")
+        if isinstance(ra, dict) and ra.get("available"):
+            eligible.append(r)
+
+    if len(eligible) >= top_n + bottom_n:
+        def _sort_key(item: dict) -> float:
+            ra = item["relative_alpha"]
+            if _finite(ra.get("rank_alpha")):
+                return float(ra["rank_alpha"])
+            # Fallback if snapshot came from older alpha dict
+            a30 = ra.get("alpha_30m_pct")
+            a1 = ra.get("alpha_1h_pct")
+            a4 = ra.get("alpha_4h_pct")
+            parts = []
+            if _finite(a30): parts.append((0.20, float(a30) / 0.6))
+            if _finite(a1): parts.append((0.40, float(a1) / 1.0))
+            if _finite(a4): parts.append((0.40, float(a4) / 2.0))
+            if parts:
+                return sum(w * v for w, v in parts) / sum(w for w, _ in parts)
+            return float(ra.get("alpha_score") or 0.0)
+
+        ordered = sorted(eligible, key=_sort_key, reverse=True)
+        total = len(ordered)
+        for idx, item in enumerate(ordered):
+            ra = item["relative_alpha"]
+            ra["cross_rank"] = idx + 1
+            corr = ra.get("corr_btc")
+            if idx < top_n:
+                lbl = "LEADER"
+            elif idx >= total - bottom_n:
+                lbl = "LAGGARD"
+            elif _finite(corr) and abs(float(corr)) < CORR_INDEPENDENT_THRESHOLD:
+                lbl = "INDEPENDENT"
+            else:
+                lbl = "NEUTRAL"
+            ra["label"] = lbl
+            ra["label_ua"] = LABEL_UA[lbl]
+
+    # BTC shock priority boost:
+    # - BTC shock UP   -> boost LONG entries on LEADER
+    # - BTC shock DOWN -> boost SHORT entries on LAGGARD
+    pressure = (btc_macro or {}).get("pressure") or {}
+    shock_level = int(pressure.get("level") or 0) if _finite(pressure.get("level")) else 0
+    shock_side = int(pressure.get("pressure_side") or 0) if _finite(pressure.get("pressure_side")) else 0
+
+    for r in eligible:
+        ra = r["relative_alpha"]
+        lbl = ra.get("label")
+        side = r.get("side")
+        boost = 0.0
+        note = None
+        if shock_level >= 1 and shock_side == 1 and lbl == "LEADER" and side == 1:
+            boost = SHOCK_PRIORITY_BOOST
+            note = f"BTC шок ↑ + Лідер ↑ (пріоритет LONG +{boost:.2f})"
+        elif shock_level >= 1 and shock_side == -1 and lbl == "LAGGARD" and side == -1:
+            boost = SHOCK_PRIORITY_BOOST
+            note = f"BTC шок ↓ + Аутсайдер ↓ (пріоритет SHORT +{boost:.2f})"
+        r["alpha_shock_boost"] = boost
+        if boost > 0.0:
+            if _finite(r.get("rank_score")):
+                r["rank_score"] = round(float(r["rank_score"]) + boost, 3)
+            if note and note not in str(r.get("reason_ua") or ""):
+                r["reason_ua"] = (str(r.get("reason_ua") or "").strip() + " · " + note).strip(" ·")
+
+    return results

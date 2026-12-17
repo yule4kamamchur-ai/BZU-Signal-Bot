@@ -25,7 +25,7 @@ import mexc_geometry_research
 from mexc_storage_v1716 import archival_cycle
 import mexc_universe_v1718 as universe
 from copy import deepcopy
-from mexc_relative_alpha_v176 import compute_relative_alpha, evaluate_relative_alpha_gate
+from mexc_relative_alpha_v176 import compute_relative_alpha, evaluate_relative_alpha_gate, assign_cross_sectional_alpha
 from mexc_direction import (context as direction_context, relative_strength, detect_transitions,
     closed_prefix, contiguous, trigger_age_limit, signal_event_key, delayed_guard)
 from mexc_geometry import geometry, POLICY
@@ -1682,6 +1682,7 @@ def run_scan(*, fetcher=_http_json, now_ms: int | None=None, deposit=100., risk_
         btc_macro["pressure"]=_v175.evaluate_pressure(btc_macro,btc15 if btc_fresh else [],btc1 if btc_fresh else [],results,quote_ts)
     except Exception:
         pass
+    assign_cross_sectional_alpha(results,btc_macro=btc_macro)
     if apply_locks: ranked,top=rank_and_lock_clusters(results)
     else: ranked,top=results,None
     timings["scan_s"]=round(time.monotonic()-started,3)
