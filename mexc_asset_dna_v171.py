@@ -274,12 +274,17 @@ def admission(c,z,history,now,htf=None,local=None,*,evidence_cache=None,btc_pres
     if reason is None and side==-1 and bm.get('state')=='BULLISH' and ra_ctx.get('available'):
         b15=ra_ctx.get('btc_ret_15m_pct')
         if not isinstance(b15,(int,float)) or not math.isfinite(b15):b15=pr.get('ret_15m')
+        b30=ra_ctx.get('btc_ret_30m_pct')
         b1h=ra_ctx.get('btc_ret_1h_pct')
         if not isinstance(b1h,(int,float)) or not math.isfinite(b1h):b1h=pr.get('ret_1h')
+        b15_ok=isinstance(b15,(int,float)) and math.isfinite(b15)
+        b30_ok=isinstance(b30,(int,float)) and math.isfinite(b30)
+        b1h_ok=isinstance(b1h,(int,float)) and math.isfinite(b1h)
         if ra_lbl=='LEADER':
             reason='V176_BTC_BULLISH_SHORT_LEADER'
-        elif isinstance(b15,(int,float)) and math.isfinite(b15) and isinstance(b1h,(int,float)) and math.isfinite(b1h) and not (float(b15)<0.0 and float(b1h)<0.0):
-            reason='V176_BTC_BULLISH_SHORT_GUARD'
+        elif b15_ok and (b30_ok or b1h_ok):
+            if not (float(b15)<0.0 and ((b30_ok and float(b30)<0.0) or (b1h_ok and float(b1h)<0.0))):
+                reason='V176_BTC_BULLISH_SHORT_GUARD'
     moderate_market_ok=(
         c.get('order_type')=='MARKET' and p_level==1 and z15_ok and (
             (side==1 and p_side==1 and ra_lbl=='LEADER') or

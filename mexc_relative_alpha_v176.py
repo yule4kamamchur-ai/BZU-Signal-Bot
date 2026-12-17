@@ -105,6 +105,7 @@ def compute_relative_alpha(bars_15m, btc_bars_15m, relative_strength=None) -> di
         "corr_btc": None,
         "beta": None,
         "btc_ret_15m_pct": None,
+        "btc_ret_30m_pct": None,
         "btc_ret_1h_pct": None,
         "matched_bars": 0,
         "down_bars": 0,
@@ -156,6 +157,7 @@ def compute_relative_alpha(bars_15m, btc_bars_15m, relative_strength=None) -> di
     alpha_4h = _window_alpha(BARS_4H, 12)
     alpha_24h = _window_alpha(BARS_24H, 48)  # informational only
     btc_ret_15m = round(btc_rets[-1], 3) if n >= 1 else None
+    btc_ret_30m = round(sum(btc_rets[-BARS_30M:]), 3) if n >= BARS_30M else None
     btc_ret_1h = round(sum(btc_rets[-BARS_1H:]), 3) if n >= BARS_1H else None
 
     # Intraday 6h pullback resilience on BTC red/flat M15 bars
@@ -250,6 +252,7 @@ def compute_relative_alpha(bars_15m, btc_bars_15m, relative_strength=None) -> di
         "corr_btc": round(corr, 3),
         "beta": round(beta, 3),
         "btc_ret_15m_pct": btc_ret_15m,
+        "btc_ret_30m_pct": btc_ret_30m,
         "btc_ret_1h_pct": btc_ret_1h,
         "matched_bars": n,
         "down_bars": len(down_res),
@@ -276,9 +279,7 @@ def evaluate_relative_alpha_gate(side: int, rel_alpha: dict | None, relative_str
     rs = relative_strength or {}
     rel_atr = rs.get("relative_atr")
 
-    # Ranking nudge for slot competition (leaders preferred for LONG, laggards for SHORT)
-    if (_finite(corr) and abs(corr) >= CORR_INDEPENDENT_THRESHOLD) or label in ("LEADER", "LAGGARD"):
-        out["rank_delta"] = round(_clip(MAX_RANK_DELTA * side * float(score), -MAX_RANK_DELTA, MAX_RANK_DELTA), 3)
+    # Redundant rank_delta removed; ranking uses only SHOCK_PRIORITY_BOOST + lag_8h_rank_delta.
 
     # Extreme counter-leader veto (disabled immediately when 30m flips against the leader/laggard)
     if _finite(corr) and corr >= CORR_VETO_THRESHOLD and _finite(rel_atr) and _finite(a4) and _finite(resil):
@@ -293,12 +294,13 @@ def evaluate_relative_alpha_gate(side: int, rel_alpha: dict | None, relative_str
             out["code"] = "V176_ALPHA_COUNTER_LAGGARD_LONG"
             out["reason_ua"] = f"блокування LONG на аутсайдері (relATR={rel_atr:+.2f}, 4h={a4:+.2f}%, res={resil:+.3f}%)"
 
-    # BTC BULLISH pullback guard: allow SHORT only when BTC ret_15m < 0 AND ret_1h < 0 AND coin is not LEADER
+    # BTC BULLISH pullback guard: allow SHORT only when non-LEADER AND BTC ret_15m < 0 AND (ret_30m < 0 OR ret_1h < 0)
     if side == -1 and not out["veto"] and isinstance(btc_macro, dict) and btc_macro.get("state") == "BULLISH":
         pressure = btc_macro.get("pressure") or {}
         b15 = rel_alpha.get("btc_ret_15m_pct")
         if not _finite(b15):
             b15 = pressure.get("ret_15m")
+        b30 = rel_alpha.get("btc_ret_30m_pct")
         b1h = rel_alpha.get("btc_ret_1h_pct")
         if not _finite(b1h):
             b1h = pressure.get("ret_1h")
@@ -306,10 +308,14 @@ def evaluate_relative_alpha_gate(side: int, rel_alpha: dict | None, relative_str
             out["veto"] = True
             out["code"] = "V176_BTC_BULLISH_SHORT_LEADER"
             out["reason_ua"] = "BTC BULLISH · заборона SHORT по Лідер ↑"
-        elif _finite(b15) and _finite(b1h) and not (b15 < 0.0 and b1h < 0.0):
-            out["veto"] = True
-            out["code"] = "V176_BTC_BULLISH_SHORT_GUARD"
-            out["reason_ua"] = f"BTC BULLISH без відкату вниз (15m={b15:+.2f}%, 1h={b1h:+.2f}%)"
+        elif _finite(b15) and (_finite(b30) or _finite(b1h)):
+            pullback_ok = (b15 < 0.0) and ((_finite(b30) and b30 < 0.0) or (_finite(b1h) and b1h < 0.0))
+            if not pullback_ok:
+                out["veto"] = True
+                out["code"] = "V176_BTC_BULLISH_SHORT_GUARD"
+                b30_txt = f", 30m={b30:+.2f}%" if _finite(b30) else ""
+                b1h_txt = f", 1h={b1h:+.2f}%" if _finite(b1h) else ""
+                out["reason_ua"] = f"BTC BULLISH без відкату вниз (15m={b15:+.2f}%{b30_txt}{b1h_txt})"
 
     return out
 
