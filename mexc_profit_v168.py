@@ -775,7 +775,7 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True,manual_requests=(),f
                     if z is None:
                         option['reason']=c.get('alpha_execution_reason');rejections.append(option['reason']);continue
                     d['candidates']+=1
-                    meta=dna.admission(c,z,evidence_history,now,htf_ctx,local,evidence_cache=dna_cache);c['v167_expected']=meta
+                    meta=dna.admission(c,z,evidence_history,now,htf_ctx,local,evidence_cache=dna_cache,btc_pressure=(state.get('btc_macro') or {}).get('pressure'),rel_alpha=raw.get('relative_alpha'));c['v167_expected']=meta
                     option.update(v171_asset_class=c['v171_asset_class'],v171_entry=c.get('v171_entry'),v171_evidence=meta['v171_evidence'],v171_preferred=meta['v171_preferred'],net_tp_usd=z['v168_net_tp_usd'],planned_loss_usd=z['portfolio_reserved_risk_usd'],risk_status=z.get('v171_risk_status'),expected_usd=None)
                     watch_pool.append(c)
                     actual=size(c,candidate_book,cap)

@@ -201,7 +201,7 @@ def _shadow_matches_calibration(h, calib):
             return False
     return True
 
-def admission(c,z,history,now,htf=None,local=None,*,evidence_cache=None):
+def admission(c,z,history,now,htf=None,local=None,*,evidence_cache=None,btc_pressure=None,rel_alpha=None):
     ev=evidence_cache.get(c) if evidence_cache is not None else evidence(c,history,now);cls=asset_class(c['symbol']);preferred=c['v167_route'] in PREF[cls]
     # Adaptive Route Health: aggregate deduplicated outcomes (including Shadow probes) chronologically.
     ra_rows=evidence_cache.by_route.get(c['v167_route'],()) if evidence_cache is not None else [h for h in history if h.get('v167_route')==c['v167_route']]
@@ -264,13 +264,24 @@ def admission(c,z,history,now,htf=None,local=None,*,evidence_cache=None):
         reason='V1711_FLAT_WITHOUT_BREAK'
     elif local.get('side')==-side and float(local.get('er') or 0)>=.65 and float(local.get('move_atr') or 0)>=1.5 and not is_sweep:
         reason='V1711_LOCAL_OPPOSING'
-    elif not preferred and c.get('order_type')=='MARKET' and not nonpref_market_proven:
+    pr=btc_pressure or {};ra_ctx=rel_alpha or {}
+    p_level=int(pr.get('level') or 0) if isinstance(pr.get('level'),(int,float)) else 0
+    p_side=int(pr.get('pressure_side') or 0) if isinstance(pr.get('pressure_side'),(int,float)) else 0
+    z15=pr.get('z_15m');z15_ok=isinstance(z15,(int,float)) and abs(float(z15))<2.5
+    ra_lbl=ra_ctx.get('label')
+    moderate_market_ok=(
+        c.get('order_type')=='MARKET' and p_level==1 and z15_ok and (
+            (side==1 and p_side==1 and ra_lbl=='LEADER') or
+            (side==-1 and p_side==-1 and ra_lbl=='LAGGARD')
+        )
+    )
+    if reason is None and not preferred and c.get('order_type')=='MARKET' and not nonpref_market_proven and not moderate_market_ok:
         reason='V171_NONPREF_MARKET_NEEDS_PROOF'
     if expansion:score+=1.
     if probation:score-=(.75 if rehabilitated else 1.0)
     if regime=='FLAT' and not is_sweep:score-=.5
     eligible=reason is None
-    return {'eligible':eligible,'status':reason or ('V171_REHABILITATED_PROBATION' if rehabilitated else ('V171_PROBATION_STRICT' if probation else 'V1711_ASSET_DNA_PAPER')),'v171_route_health':health,'v1711_regime':regime,'v1711_local_expansion':expansion,'expected_r':0.,'expected_usd':0.,'p_fill':1.,'p_target':None,'v171_rank':score,'v171_evidence':ev,'v171_preferred':preferred,'net_tp_usd':z['v168_net_tp_usd'],'planned_loss_usd':z['portfolio_reserved_risk_usd'],'validated':False,'n':ev['exact_n'],'effective_n':ev['exact_effective_n']}
+    return {'eligible':eligible,'status':reason or ('V176_MODERATE_ALPHA_MARKET' if (moderate_market_ok and not preferred and not nonpref_market_proven) else ('V171_REHABILITATED_PROBATION' if rehabilitated else ('V171_PROBATION_STRICT' if probation else 'V1711_ASSET_DNA_PAPER'))),'v171_route_health':health,'v1711_regime':regime,'v1711_local_expansion':expansion,'expected_r':0.,'expected_usd':0.,'p_fill':1.,'p_target':None,'v171_rank':score,'v171_evidence':ev,'v171_preferred':preferred,'net_tp_usd':z['v168_net_tp_usd'],'planned_loss_usd':z['portfolio_reserved_risk_usd'],'validated':False,'n':ev['exact_n'],'effective_n':ev['exact_effective_n']}
 
 def trend_series(item,now):
     from types import SimpleNamespace
