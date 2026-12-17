@@ -772,12 +772,35 @@
     `;
   }
 
+  function relativeAlphaCell(item) {
+    const ra = item && item.relative_alpha;
+    if (!ra || !ra.available) return '<span class="ms-alpha-badge ms-alpha-none">—</span>';
+    const label = ra.label || 'NEUTRAL';
+    const map = {
+      LEADER: ['Лідер ↑', 'ms-alpha-leader'],
+      LAGGARD: ['Аутсайдер ↓', 'ms-alpha-laggard'],
+      INDEPENDENT: ['Незалежний', 'ms-alpha-indep'],
+      NEUTRAL: ['Нейтральний', 'ms-alpha-neutral'],
+    };
+    const [txt, cls] = map[label] || ['Нейтральний', 'ms-alpha-neutral'];
+    const fmtPct = (v) => (typeof v === 'number' && Number.isFinite(v) ? `${v >= 0 ? '+' : ''}${v.toFixed(2)}%` : '—');
+    const tipParts = [
+      `1h: ${fmtPct(ra.alpha_1h_pct)}`,
+      `4h: ${fmtPct(ra.alpha_4h_pct)}`,
+      `24h: ${fmtPct(ra.alpha_24h_pct)}`,
+      `res: ${fmtPct(ra.pullback_resilience_pct)}`,
+      `corr: ${typeof ra.corr_btc === 'number' ? ra.corr_btc.toFixed(2) : '—'}`,
+      `β: ${typeof ra.beta === 'number' ? ra.beta.toFixed(2) : '—'}`,
+    ];
+    return `<span class="ms-alpha-badge ${cls}" title="${escapeHtml(tipParts.join(' · '))}">${txt}</span>`;
+  }
+
   function renderTable(data, updateChart) {
     const tbody = $('ms-rows');
     if (!tbody) return;
     const list = data.instruments || [];
     if (!list.length) {
-      tbody.innerHTML = '<tr><td colspan="4" class="ms-empty">Дані Atlas ще не згенеровані.</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="5" class="ms-empty">Дані Atlas ще не згенеровані.</td></tr>';
       renderPositionTabs(data);
       return;
     }
@@ -818,6 +841,7 @@
             <small class="${chgCls}" data-live-chg="${item.symbol}">${chg >= 0 ? '+' : ''}${chg.toFixed(2)}%</small>
           </td>
           <td role="cell" class="ms-direction-cell ${decision.directionSide===1?'ms-up':decision.directionSide===-1?'ms-dn':'ms-flat'}">${openClass?positionDirectionBadge(decision.direction,openClass):escapeHtml(decision.direction)}</td>
+          <td role="cell" class="ms-alpha-cell">${relativeAlphaCell(item)}</td>
           <td role="cell" class="ms-decision-cell">${openClass?`${pnlBadge(item,pnl)}${stale||item.quote_valid===false?'<small>Дані несвіжі</small>':''}`:`<span class="ms-pill ${decision.cls}">${decision.label}</span><small>${escapeHtml(decision.reason)}</small>`}</td>
         </tr>
       `;
