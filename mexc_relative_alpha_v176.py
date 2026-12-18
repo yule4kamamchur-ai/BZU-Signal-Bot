@@ -317,28 +317,12 @@ def evaluate_relative_alpha_gate(side: int, rel_alpha: dict | None, relative_str
                 b1h_txt = f", 1h={b1h:+.2f}%" if _finite(b1h) else ""
                 out["reason_ua"] = f"BTC BULLISH без відкату вниз (15m={b15:+.2f}%{b30_txt}{b1h_txt})"
 
-    # Symmetric BTC BEARISH bounce guard: allow LONG only when non-LAGGARD AND BTC ret_15m > 0 AND (ret_30m > 0 OR ret_1h > 0)
+    # BTC BEARISH guard: block LONG on LAGGARD only (removed LONG_GUARD which cut profitable reversals)
     if side == 1 and not out["veto"] and isinstance(btc_macro, dict) and btc_macro.get("state") == "BEARISH":
-        pressure = btc_macro.get("pressure") or {}
-        b15 = rel_alpha.get("btc_ret_15m_pct")
-        if not _finite(b15):
-            b15 = pressure.get("ret_15m")
-        b30 = rel_alpha.get("btc_ret_30m_pct")
-        b1h = rel_alpha.get("btc_ret_1h_pct")
-        if not _finite(b1h):
-            b1h = pressure.get("ret_1h")
         if label == "LAGGARD":
             out["veto"] = True
             out["code"] = "V176_BTC_BEARISH_LONG_LAGGARD"
             out["reason_ua"] = "BTC BEARISH · заборона LONG по Аутсайдер ↓"
-        elif _finite(b15) and (_finite(b30) or _finite(b1h)):
-            bounce_ok = (b15 > 0.0) and ((_finite(b30) and b30 > 0.0) or (_finite(b1h) and b1h > 0.0))
-            if not bounce_ok:
-                out["veto"] = True
-                out["code"] = "V176_BTC_BEARISH_LONG_GUARD"
-                b30_txt = f", 30m={b30:+.2f}%" if _finite(b30) else ""
-                b1h_txt = f", 1h={b1h:+.2f}%" if _finite(b1h) else ""
-                out["reason_ua"] = f"BTC BEARISH без відскоку вгору (15m={b15:+.2f}%{b30_txt}{b1h_txt})"
 
     return out
 
