@@ -202,6 +202,28 @@ def advance(active, item, now, *, round_price, legacy_cursor=0):
                 continue
             if (side == 1 and tp > entry and h >= entry + 0.75 * (tp - entry)) or (side == -1 and tp < entry and l <= entry - 0.75 * (entry - tp)):
                 return finish('LIMIT_MISSED_TARGET', entry, end)
+            # v17.7 one-time reprice from distal to prox on the SAME order, SAME stop, SAME dollar risk.
+            if (active.get('v177_two_step_limit') and active.get('v177_limit_stage') == 'DISTAL'
+                    and end < expires and not (l <= stop if side == 1 else h >= stop)):
+                prox_e = float(active.get('v177_prox_entry') or 0.0)
+                if prox_e > 0 and (l <= prox_e if side == 1 else h >= prox_e):
+                    old_risk = float(active.get('risk') or (side * (entry - stop)))
+                    new_risk = side * (prox_e - stop)
+                    if old_risk > 0 and new_risk > 0:
+                        scale_f = min(1.0, old_risk / new_risk)
+                        sz = active.get('sizing')
+                        if isinstance(sz, dict):
+                            for qk in ('qty', 'contracts', 'position_usdt', 'notional_usdt'):
+                                if isinstance(sz.get(qk), (int, float)) and sz[qk] > 0:
+                                    sz[qk] = sz[qk] * scale_f
+                            if 'contracts' in sz and isinstance(sz.get('contracts'), (int, float)):
+                                sz['contracts'] = max(1, int(sz['contracts']))
+                            if isinstance(sz.get('qty'), (int, float)) and isinstance(sz.get('position_usdt'), (int, float)):
+                                sz['position_usdt'] = sz['qty'] * prox_e
+                        active['entry'] = entry = prox_e
+                        active['risk'] = new_risk
+                        active['v177_limit_stage'] = 'PROX'
+                        active['v177_repriced_ts'] = end
             cursor = end
             continue
 

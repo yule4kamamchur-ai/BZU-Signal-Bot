@@ -3,6 +3,10 @@ M5/M15/H1/H4 zones, independent of SuperTrend. PAPER only.
 """
 from __future__ import annotations
 import math
+import os
+
+def two_step_enabled():
+    return os.getenv('BZU_SMC_TWO_STEP_LIMIT','true').lower() in ('true','1','yes')
 from mexc_direction import contiguous, scale, signal_event_key
 from mexc_geometry import directional_round
 from mexc_opportunity import rates, cost_r
@@ -111,10 +115,20 @@ def select(sc,base,series,spec,now,consumed,zones,local=None):
             reasons[route]='SMC_COUNTER_LOCAL_WAIT_REACTION';continue
         if not reaction and not passive:
             reasons[route]='SMC_IMPULSE_EXHAUSTED' if overextended else 'SMC_WAIT_RETEST';continue
-        order='MARKET' if reaction else 'LIMIT';e=directional_round(q if reaction else passive_level,tick,s if reaction else -s)
-        anchor=distal;floor=max(float(spec['min_stop_pct'])*e,2*tick,.8*a5)
-        stop=directional_round(e-s*max(floor,s*(e-anchor)+max(2*tick,.15*a5)),tick,-s);d=s*(e-stop)
-        if e<=0 or stop<=0 or d<=0 or d/e>float(spec['max_stop_pct']) or ask-bid>.20*d:reasons[route]='STOP_OR_SPREAD';continue
+        order='MARKET' if reaction else 'LIMIT';prox_e=directional_round(q if reaction else passive_level,tick,s if reaction else -s)
+        anchor=distal;floor=max(float(spec['min_stop_pct'])*prox_e,2*tick,.8*a5)
+        stop=directional_round(prox_e-s*max(floor,s*(prox_e-anchor)+max(2*tick,.15*a5)),tick,-s);prox_d=s*(prox_e-stop)
+        if prox_e<=0 or stop<=0 or prox_d<=0 or prox_d/prox_e>float(spec['max_stop_pct']) or ask-bid>.20*prox_d:reasons[route]='STOP_OR_SPREAD';continue
+        # v17.7 two-step LIMIT (distal -> prox) for ACCUMULATION / ORDER_BLOCK only; FVG untouched.
+        two_step=False;distal_e=directional_round(distal,tick,-s)
+        if (two_step_enabled() and order=='LIMIT' and not overextended
+                and z['kind'] in ('ACCUMULATION','ORDER_BLOCK')
+                and distal_e>0 and s*(q-distal_e)>=2*tick
+                and s*(prox_e-distal_e)>=tick and s*(distal_e-stop)>=max(2*tick,float(spec['min_stop_pct'])*distal_e)
+                and ask-bid<=.20*s*(distal_e-stop)):
+            e=distal_e;d=s*(distal_e-stop);two_step=True
+        else:
+            e=prox_e;d=prox_d
         # Provisional geometry is NOT a permitted target. Actual TP must be an observed level.
         tp=directional_round(e+s*2.5*d,tick,-s)
         if tp<=0:continue
@@ -122,7 +136,7 @@ def select(sc,base,series,spec,now,consumed,zones,local=None):
         event=signal_event_key(base['symbol'],s,confirm if reaction else z['known'])
         if ident in consumed or event in consumed:reasons[route]='CONSUMED';continue
         fees=rates(base['symbol'],order);rr=s*(tp-e)/d
-        c={**base,**fees,'side':s,'entry':e,'stop':stop,'risk':d,'tp':tp,'tick':tick,'order_type':order,'fee_rate':(fees['entry_fee_rate']+fees['exit_fee_rate'])/2,'slippage_rate':(fees['entry_slip_rate']+fees['exit_slip_rate'])/2,'spread_cost_rate':.0004+(ask-bid)/(2*e),'status':'READY','side_ua':'LONG' if s==1 else 'SHORT','status_ua':LABELS[route],'reason_ua':LABELS[route],'research_variant':None,'setup':route,'setup_ua':LABELS[route],'family':'LIQUIDITY_SWEEP' if z['kind']=='SWEEP_MSS' else 'BREAKOUT_RETEST','regime':'TRANSITION','signal_id':ident,'signal_event_key':event,'signal_known_ts':confirm,'trigger_tf':tf,'trigger_ts':trigger.ts,'rr':rr,'score':82,'valid':True,'rejection_codes':[],'structural_stop':anchor,'reference':q,'retest_level':passive_level,'alpha_limit_strict':True,'limit_ttl_min':6,'maker_pullback':not reaction,'trail_atr_m5':a5,'risk_multiplier':1.,'v1684_deferred_target':True,'v1686_zone':z,'target_kind':'SMC_PLACEHOLDER'}
+        c={**base,**fees,'side':s,'entry':e,'stop':stop,'risk':d,'tp':tp,'tick':tick,'order_type':order,'fee_rate':(fees['entry_fee_rate']+fees['exit_fee_rate'])/2,'slippage_rate':(fees['entry_slip_rate']+fees['exit_slip_rate'])/2,'spread_cost_rate':.0004+(ask-bid)/(2*e),'status':'READY','side_ua':'LONG' if s==1 else 'SHORT','status_ua':LABELS[route],'reason_ua':LABELS[route],'research_variant':None,'setup':route,'setup_ua':LABELS[route],'family':'LIQUIDITY_SWEEP' if z['kind']=='SWEEP_MSS' else 'BREAKOUT_RETEST','regime':'TRANSITION','signal_id':ident,'signal_event_key':event,'signal_known_ts':confirm,'trigger_tf':tf,'trigger_ts':trigger.ts,'rr':rr,'score':82,'valid':True,'rejection_codes':[],'structural_stop':anchor,'reference':q,'retest_level':passive_level,'alpha_limit_strict':True,'limit_ttl_min':6,'maker_pullback':not reaction,'trail_atr_m5':a5,'risk_multiplier':1.,'v1684_deferred_target':True,'v1686_zone':z,'target_kind':'SMC_PLACEHOLDER',**({'v177_two_step_limit':True,'v177_limit_stage':'DISTAL','v177_distal_entry':distal_e,'v177_prox_entry':prox_e,'v177_prox_risk':prox_d} if two_step else {})}
         c['net_rr']=c['net_rr_estimate']=rr-cost_r(c,tp,partial=False)
         ranked.append((not reaction,abs(q-prox)/a5,-z['step'],-z['known'],c))
     seen=set()
