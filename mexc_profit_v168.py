@@ -24,6 +24,7 @@ import mexc_asset_dna_v171 as dna
 import mexc_pending_priority as pending_priority
 import mexc_signal_gate_v176 as gate
 import mexc_btc_impulse_v175 as v175
+import mexc_paired_entry_v178 as paired
 from mexc_microstructure_v164 import fresh as flow_fresh
 from mexc_direction import closed_prefix
 from mexc_equity_v165 import equity
@@ -228,7 +229,7 @@ def positions(b):
     slots=universe.slots(b,[slot(sym) for sym in universe.ACTIVE_SYMBOLS])
     return [b[k+'_active'] for k in slots if b.get(k+'_active')]
 def route(c):
-    if c.get('setup') in entries.ROUTES+smc.ROUTES+early.ROUTES+RESEARCH_ROUTES:return c['setup']
+    if c.get('setup') in entries.ROUTES+smc.ROUTES+early.ROUTES+setups.ROUTES+RESEARCH_ROUTES:return c['setup']
     if c.get('setup')=='SUPERTREND_M15_M1_PULLBACK':return ROUTES[0]
     if c.get('research_variant') in ROUTES[1:3] and c.get('family')=='BREAKOUT_RETEST':return c['research_variant']
     if c.get('family')=='LIQUIDITY_SWEEP' and not c.get('research_variant'):return ROUTES[3]
@@ -607,7 +608,7 @@ def prepare(sc,base,raw,history,unfilled,consumed,now,m1,m5,m15,h1,spec):
     name=route(raw)
     if not name:return None
     # Reuse existing safety, passive recovery, and causal detector geometry.
-    c=prev.prepare(sc,base,raw,history,[],consumed,now,m1,m5,m15,h1,spec,{},supertrend_route=name in entries.ROUTES+smc.ROUTES+early.ROUTES+RESEARCH_ROUTES,defer_target=True)
+    c=prev.prepare(sc,base,raw,history,[],consumed,now,m1,m5,m15,h1,spec,{},supertrend_route=name in entries.ROUTES+smc.ROUTES+early.ROUTES+setups.ROUTES+RESEARCH_ROUTES,defer_target=True)
     if c is None:return None
     c.update(v168=True,v167=False,model_schema=schema_for(name,'BASE'),v168_min_stop_pct=float(spec['min_stop_pct']),alpha_profile=PROFILE,v167_route=name,alpha_exit_policy='V168_STRUCTURAL',risk_multiplier=1.,geometry_policy=POLICY,trail_start_r=1.5,tp1_enabled=False,tp1=None,time_stop_enabled=False,idea_review_enabled=False,be_trigger=None)
     c=tag_target(c)
@@ -633,7 +634,7 @@ def probe_advance(sc,book,data,now):
             continue
         fund,status=funding_accrual(a,item,res['closed_ts']);e=a['entry'];d=a['risk'];x=res['exit']
         net=a['side']*(x-e)/d-cost_r(a,x,partial=False)-fund
-        out.append({**{f:a.get(f) for f in ('symbol','side','family','regime','model_schema','v167_route','signal_event_key','signal_id','opened_ts','placed_ts','alpha_exit_policy','entry','initial_stop','risk','tp','v168_tp_band','v168_barrier_count','v168_barrier_class','v1684_policy','v1684_predicted_tp','v1684_raw_tp','v1684_reject_reason','setup_timeframe','v1685_features','v1686_zone','v1686_target_zone','v171_runner','v171_asset_class','v171_entry','v1713_policy','v1713_migrated','v1715_policy','v1715_migrated','v172_quality','v175_btc_impulse','spread_cost_rate','v1712_adaptive_lock','v172_local_exit','trail_reason')},'source':'SHADOW','route':a['order_type'],'exit':x,'reason':res['reason'],'net_r':net,'close_r':round(net,4),'peak_r':round(float(a.get('peak_r') or 0.),4),'be_trigger_reasons':list(a.get('be_trigger_reasons') or []),'be_target_net_r':a.get('be_target_net_r'),'quality':'AMBIGUOUS_OHLC' if a.get('ambiguous_ohlc') else res['quality'],'cost_status':status,'closed_ts':res['closed_ts']})
+        out.append({**{f:a.get(f) for f in ('symbol','side','family','regime','model_schema','v167_route','signal_event_key','signal_id','opened_ts','placed_ts','alpha_exit_policy','entry','initial_stop','risk','tp','v168_tp_band','v168_barrier_count','v168_barrier_class','v1684_policy','v1684_predicted_tp','v1684_raw_tp','v1684_reject_reason','setup_timeframe','v1685_features','v1686_zone','v1686_target_zone','v171_runner','v171_asset_class','v171_entry','v178_origin','v178_context','v1713_policy','v1713_migrated','v1715_policy','v1715_migrated','v172_quality','v175_btc_impulse','spread_cost_rate','v1712_adaptive_lock','v172_local_exit','trail_reason')},'source':'SHADOW','route':a['order_type'],'exit':x,'reason':res['reason'],'net_r':net,'close_r':round(net,4),'peak_r':round(float(a.get('peak_r') or 0.),4),'be_trigger_reasons':list(a.get('be_trigger_reasons') or []),'be_target_net_r':a.get('be_target_net_r'),'quality':'AMBIGUOUS_OHLC' if a.get('ambiguous_ohlc') else res['quality'],'cost_status':status,'closed_ts':res['closed_ts']})
     from mexc_storage_v1716 import stage
     stage(book,'v168_probe_history',out[:-1800]);del out[:-1800]
 
@@ -647,7 +648,7 @@ def probe_start(book,c,now):
     if not quota.can_add(pending,ev,spent=len(prior)):return
     if c.get('v167_route') in RESEARCH_ROUTES and sum(a.get('v167_route') in RESEARCH_ROUTES for a in pending.values())>=100:return
     seen[identity]=now
-    fields=('symbol','side','entry','stop','tp','risk','tick','order_type','signal_id','signal_event_key','family','regime','model_schema','alpha_exit_policy','v167_route','fee_rate','slippage_rate','entry_fee_rate','exit_fee_rate','entry_slip_rate','exit_slip_rate','spread_cost_rate','geometry_policy','trail_start_r','trail_atr_m5','alpha_limit_strict','funding_rate','v168_tp_band','v168_barrier_count','v168_barrier_class','v1684_policy','v1684_predicted_tp','v1684_raw_tp','v1684_reject_reason','setup_timeframe','v1685_features','v1686_zone','v1686_target_zone','v171_runner','v171_asset_class','v171_entry')
+    fields=('symbol','side','entry','stop','tp','risk','tick','order_type','signal_id','signal_event_key','family','regime','model_schema','alpha_exit_policy','v167_route','fee_rate','slippage_rate','entry_fee_rate','exit_fee_rate','entry_slip_rate','exit_slip_rate','spread_cost_rate','geometry_policy','trail_start_r','trail_atr_m5','alpha_limit_strict','funding_rate','v168_tp_band','v168_barrier_count','v168_barrier_class','v1684_policy','v1684_predicted_tp','v1684_raw_tp','v1684_reject_reason','setup_timeframe','v1685_features','v1686_zone','v1686_target_zone','v171_runner','v171_asset_class','v171_entry','v178_origin','v178_context')
     a={f:c[f] for f in fields if f in c};limit=c['order_type']=='LIMIT'
     a.update(v168_funding_reserve_rate=funding_rate_reserve(c),phase='PENDING_LIMIT' if limit else 'OPEN',opened_ts=None if limit else now,placed_ts=now,initial_stop=c['stop'],processed_until_ts=now,stop_effective_ts=now,trail_start_ts=now,expires_ts=now+int(c.get('limit_ttl_min') or 8)*60000,quality='OBSERVED_M1',peak_r=0.,be_armed=False,tp1_enabled=False,idea_review_enabled=False,time_stop_enabled=False)
     pending[k]=a
@@ -754,7 +755,7 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True,manual_requests=(),f
     data={};diag={}
     for row in state['instruments']:
         sym=row['symbol'];raw=deepcopy(inputs.get(sym) or {});base={**deepcopy(row),**{k:v for k,v in raw.items() if k!='_alpha_candidates' and not k.startswith('_v164_')}}
-        for k in ('candles_1m','candles_5m','candles_15m','_trend_h1','_trend_h4','contract_spec','quote_valid','analysis_fresh','trend_tick_valid','quote_ts','bid','ask','price'):
+        for k in ('candles_1m','candles_5m','candles_15m','_trend_h1','_trend_h4','contract_spec','quote_valid','analysis_fresh','trend_tick_valid','quote_ts','bid','ask','price','relative_alpha','v178_relative'):
             if k in row:base[k]=deepcopy(row[k])
         fund=raw.get('_v164_funding_fields')
         if fund is not None:
@@ -838,6 +839,7 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True,manual_requests=(),f
         for _k in [k for k,v in book['v168_probes'].items() if str(v.get('v167_route') or v.get('route') or '').startswith('R24_') and (v.get('v167_route') or v.get('route')) not in setups.ROUTES]:
             book['v168_probes'].pop(_k,None)
     probe_advance(sc,book,data,now)
+    paired.advance(sc,book,data,now)
     # Rebuild the dedup index from recent real attempts before administrative pruning.
     # This also protects migrated books whose seen index is missing/incomplete.
     for a in list(book.get('v168_probes',{}).values())+book.get('v168_probe_history',[])+book.get('v168_probe_unfilled',[]):
@@ -871,7 +873,7 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True,manual_requests=(),f
         rebuilt,research_diag=setups.select(sc,base,series,specs[sym],now,book['consumed_signals'])
         d['research24']=research_diag
         candidates=[r for r in raw if route(r) and route(r) not in entries.ROUTES]+[stc]; alternatives=[]
-        d['entry_routes']={**dict.fromkeys(ROUTES[1:4],'NO_PATTERN'),ROUTES[0]:d['st_reason'] or 'NO_PATTERN',**route_reasons,**smc_reasons,**early_reasons}
+        d['entry_routes']={**dict.fromkeys(ROUTES[1:4],'NO_PATTERN'),ROUTES[0]:d['st_reason'] or 'NO_PATTERN',**route_reasons,**smc_reasons,**early_reasons,**research_diag}
         for r in candidates:
             name=route(r)
             if name and name!=ROUTES[0]:d['entry_routes'][name]='DETECTED'
@@ -882,8 +884,8 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True,manual_requests=(),f
             a=prev.passive(sc,x,base,specs[sym],m1,m5,m15,h1,now,force_alt=True)
             if a is not None:alternatives.append(a)
         seen=set()
-        htf_ctx = st.context(m15, h1, now) if confluence.enabled() or dna.enabled() else None
-        raw_dir_pool = [{'side': r.get('side'), 'v167_route': route(r)} for r in candidates + alternatives + new + smc_new + early_new if route(r) and route(r) not in RESEARCH_ROUTES and r.get('side') in (1, -1) and r.get('status') in ('READY', 'WATCH')]
+        htf_ctx = st.context(m15, h1, now) if confluence.enabled() or dna.enabled() or paired.enabled() else None
+        raw_dir_pool = [{'side': r.get('side'), 'v167_route': route(r)} for r in candidates + alternatives + new + smc_new + early_new + rebuilt if route(r) and route(r) not in RESEARCH_ROUTES and r.get('side') in (1, -1) and r.get('status') in ('READY', 'WATCH')]
         agree_map, oppose_map = confluence.direction_map(raw_dir_pool) if confluence.enabled() else ({1: set(), -1: set()}, {1: set(), -1: set()})
         for rawc in candidates+alternatives+new+smc_new+early_new+rebuilt:
             name=route(rawc)
@@ -899,6 +901,8 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True,manual_requests=(),f
                 if route_diag.get(name) not in ('GEOMETRY_OK','SHADOW','ELIGIBLE'):route_diag[name]='V168_ROUTE_REVALIDATION'
                 continue
             if route_diag.get(name) not in ('SHADOW','ELIGIBLE'):route_diag[name]='GEOMETRY_OK'
+            c["v178_origin"]=paired.origin(c)
+            c["v178_context"]=paired.context(htf_ctx,local,base.get("relative_alpha"),base.get("v178_relative"),c["side"],state.get("btc_macro"))
             entry_variants=[c]
             use_dna=dna.enabled() and name not in RESEARCH_ROUTES
             if use_dna and dna.asset_class(sym)=='ALT':
@@ -934,6 +938,7 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True,manual_requests=(),f
                     watch_pool.append(c)
                     actual=size(c,candidate_book,cap)
                     option['money_ok']=reference_sizing(z)['v168_net_tp_usd']>=dna.minimum_tp(c)-1e-8 and (reference_sizing(z)['portfolio_reserved_risk_usd']>=dna.RISK_TARGET-1e-8 or not dna.full_risk_required(c))
+                    if option['money_ok']:c['_v178_pair_sizing']=z
                     option.update(v1711_regime=meta['v1711_regime'],v1711_local_expansion=meta['v1711_local_expansion'])
                     if actual is not None:option.update(net_tp_usd=actual['v168_net_tp_usd'],planned_loss_usd=actual['portfolio_reserved_risk_usd'],risk_status=actual.get('v171_risk_status'))
                     if actual is None or not meta['eligible']:
@@ -961,6 +966,7 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True,manual_requests=(),f
                 watch_pool.append(c)
                 money_reason='V168_NET_TP_LT_7' if reference_sizing(z)['v168_net_tp_usd']<REFERENCE_MIN_TP-1e-8 else None
                 option['money_ok']=money_reason is None
+                if option['money_ok']:c['_v178_pair_sizing']=z
                 if money_reason:
                     c['v1684_reject_reason']=money_reason;option.update(reason=money_reason,eligible=False);rejections.append(money_reason)
                     if route_diag.get(name) not in ('SHADOW','ELIGIBLE'):route_diag[name]=money_reason
@@ -1043,6 +1049,8 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True,manual_requests=(),f
     # Fair bounded probe allocation: one per policy per symbol and no duplicate episode.
     for c in quota.fair_candidates(watch_pool,RESEARCH_ROUTES):
         if c is not selected:probe_start(book,c,now)
+    if allow_new and not quiet_hours and paired.enabled():
+        paired.register_candidates(book,selected,quota.fair_candidates(watch_pool,RESEARCH_ROUTES),now)
     book['last_run_ts']=now;book['cycles']=book.get('cycles',0)+1
     cancelled=book.get('v1712_restore_cancelled',[])
     if len(cancelled)>240:
@@ -1065,6 +1073,7 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True,manual_requests=(),f
         if a.get('phase')!='PENDING_LIMIT':update_reversal_risk(a,state.get('btc_macro'),now,inst=next((x for x in (state.get('instruments') or []) if x.get('symbol')==a.get('symbol')),None))
         diag.setdefault(a['symbol'],{}).update(disposition='PENDING_LIMIT' if a['phase']=='PENDING_LIMIT' else 'IN_TRADE',route=a.get('v167_route'),expected=a.get('v167_expected'))
     summary=dict(mode='PAPER_SEPARATE_ACCOUNT',started_ts=book['started_ts'],asof_ts=now,cycles=book['cycles'],initial_deposit=starting_balance(book),balance_usdt=bal,equity_usdt=eq,realised_usdt=net,policy_realised_usdt=net-float(book.get(CAPITAL_KEY,{}).get('pre_upgrade_realised_usdt',0.)),capital_migration=dict(book.get(CAPITAL_KEY,{})),trades=n,wins=wins,wr_pct=100*wins/n if n else None,pf=gp/gl if gl else None,scan_mdd_usdt=book['mdd'],reserved_usdt=used,risk_budget_usdt=cap['risk_usd'],risk_policy='V168_SINGLE_RISK',max_positions=MAX_POSITIONS,max_unprotected=MAX_UNPROTECTED,position_margin_usdt=POSITION_MARGIN,max_trade_risk_usdt=MAX_RISK,**slots,free_margin_usdt=max(0.,cap['deposit_usdt']-margin),reserved_notional_usdt=nom,margin_used_usdt=margin,notional_cap_usdt=cap['notional_usd'],over_cap=slots['unprotected_count']>MAX_UNPROTECTED or len(active)>MAX_POSITIONS or used>cap['risk_usd']+1e-6 or nom>cap['notional_usd']+1e-6 or margin>cap['deposit_usdt']+1e-6,open_count=len(active),open_positions=[{**{k:a.get(k) for k in ('symbol','side','entry','stop','tp','phase','pnl_usd','v167_route','v167_expected','v168_tp_band','v168_barrier_count','v171_runner','v171_asset_class','v171_entry','v171_locked','v177_two_step_limit','v177_limit_stage','v177_distal_entry','v177_prox_entry','v177_prox_risk','v177_repriced_ts','v177_reversal_risk','v177_reversal_risk_ts')},'planned_loss_usd':exposure(a,now)[0],'locked_profit_usd':locked_profit(a,now),'net_tp_usd':a['sizing']['v168_net_tp_usd']} for a in active],recent_closed=sorted(hist,key=lambda h:h['closed_ts'],reverse=True)[:3],weekly_closed_usdt=sum(h['net_usd'] for h in hist if h['closed_ts']>=cut) if covered else None,weekly_full=covered and book['started_ts']<=cut,v168=diag,shadow_open=len(book.get('v168_probes',{})),shadow_closed=len(book.get('v168_probe_history',[])),allow_new=allow_new,quiet_hours_active=quiet_hours,quiet_hours_window=f'{_q_start:02d}:00-{_q_end:02d}:00 Europe/Kyiv',admissions=book.get('admissions',0),extra_spread_bps=4)
+    summary['v178_paired_entry']=paired.summary(book)
     summary['potential_calibration']=potential.calibration(hist+book.get('v168_probe_history',[]),now)
     summary['potential_policy']='V1711_ASSET_DNA_PAPER' if dna.enabled() else 'V170_UNIFIED_CONFLUENCE_PAPER' if confluence.enabled() else 'V1688_CONDITIONED_STRUCTURE_PAPER'
     summary['structural_pilot_enabled']=decision.enabled()

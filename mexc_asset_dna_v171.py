@@ -100,19 +100,37 @@ def displaced(c,series,zones,now):
     a=scale(five);ah=scale(hour)
     if not a or not ah:return [],'V171_H1_STRUCTURE_UNAVAILABLE'
     quote=bid if s==1 else ask;levels=[]
-    # Past confirmed swings only; place beyond the obvious swing, not on it.
-    for p,known in _pivots(five[-30:],s,300000):
-        levels.append((p-s*.65*a,p,known,'M5_SWEEP_PROXY'))
-    for z in zones:
-        if z.get('kind')=='ORDER_BLOCK' and z.get('side')==s and z.get('known',now+1)<=now:
-            levels.append((z['low'] if s==1 else z['high'],z['low'] if s==1 else z['high'],z['known'],'OB_DISTAL'))
+    # A named SMC route must retain its own detector zone. An unrelated
+    # liquidity level is not evidence for this episode.
+    source=c.get('v1686_zone')
+    if source:
+        lo,hi,known=source.get('low'),source.get('high'),source.get('known')
+        if not all(isinstance(v,(int,float)) and math.isfinite(v) for v in (lo,hi,known)) or lo<=0 or hi<lo or known>now or source.get('side')!=s:
+            return [],'V178_INVALID_ORIGIN_ZONE'
+        distal=lo if s==1 else hi
+        levels=[(distal,distal,known,'ORIGIN_DISTAL'),((lo+hi)/2,distal,known,'ORIGIN_MID')]
+    elif str(c.get('v167_route','')).startswith('R24_') or c.get('v167_route') in ('RETEST_12','MEMORY_RETEST'):
+        # A confirmed retest retains its detector level, not an OB from a
+        # different event. The detector anchor also constrains the new stop.
+        level=c.get('retest_level') or c['entry'];known=c.get('signal_known_ts') or now
+        levels=[(level,level,known,'ORIGIN_RETEST')]
+    else:
+        # Generic routes retain their existing liquidity-search geometry.
+        for p,known in _pivots(five[-30:],s,300000):
+            levels.append((p-s*.65*a,p,known,'M5_SWEEP_PROXY'))
+        for z in zones:
+            if z.get('kind')=='ORDER_BLOCK' and z.get('side')==s and z.get('known',now+1)<=now:
+                levels.append((z['low'] if s==1 else z['high'],z['low'] if s==1 else z['high'],z['known'],'OB_DISTAL'))
     anchors=list(_pivots(hour[-96:],s,3600000));out=[];seen=set()
     for price,level,known,kind in sorted(levels,key=lambda x:abs(quote-x[0])):
         e=directional_round(price,tick,-s)
         if e in seen or e<=0 or not tick<=s*(quote-e)<=4*a:continue
+        if source and not lo-tick*1e-6<=e<=hi+tick*1e-6:continue
         stops=[]
         for anchor,anchor_known in anchors:
             stop=directional_round(anchor-s*max(2*tick,.1*ah),tick,-s);d=s*(e-stop)
+            if source and (s*(distal-stop)<tick*.5 or s*(float(c.get('structural_stop') or c['stop'])-stop)<-tick*1e-6):continue
+            if kind=='ORIGIN_RETEST' and s*(float(c.get('structural_stop') or c['stop'])-stop)<-tick*1e-6:continue
             if stop>0 and H1_STOP_MIN-1e-10<=d/e<=H1_STOP_MAX+1e-10 and s*(quote-stop)>0:stops.append((d,stop,anchor,anchor_known))
         if not stops:continue
         d,stop,anchor,anchor_known=min(stops)
@@ -157,8 +175,14 @@ def market_variant(c,series,now):
             'v171_entry':{'kind':'MARKET_H1_CONFIRMED','level':e,'known':now,'h1_anchor':anchor,'h1_known':known}}
 
 def tag(c):
+    # DNA has rebuilt entry/stop. The legacy SMC reprice coordinates are no
+    # longer valid. Existing open positions retain their stored state.
+    c={k:v for k,v in c.items() if not k.startswith('v177_')}
     return {**c,'v171_asset_class':asset_class(c['symbol']),'alpha_exit_policy':POLICY,'v171_runner':True,'model_schema':schema(c,c['v168_tp_band'])}
 
+
+def _calibration_htf(h):
+    return (h.get('v178_context') or {}).get('htf_state') or (h.get('v167_expected') or {}).get('v1711_regime')
 
 def _route_calibration(route, ra_rows):
     """Derive per-route calibration constraints strictly from this route's own losing live trades."""
@@ -167,18 +191,18 @@ def _route_calibration(route, ra_rows):
         return {'limit_only': False, 'require_htf_trend': False, 'strict_expansion': False, 'label_ua': ''}
     n_loss = len(losses)
     mkt_losses = sum(1 for h in losses if (h.get('order_type') or h.get('route')) == 'MARKET')
-    non_trend_losses = sum(1 for h in losses if not str(h.get('regime') or '').startswith('TREND'))
-    no_follow_losses = sum(1 for h in losses if h.get('peak_r') is None or float(h.get('peak_r') or 0) < 0.35)
+    known_states=[_calibration_htf(h) for h in losses if _calibration_htf(h) in ('TREND','FLAT','TRANSITION')]
+    known_peaks=[h['peak_r'] for h in losses if isinstance(h.get('peak_r'),(int,float)) and math.isfinite(h['peak_r'])]
+    non_trend_losses=sum(v!='TREND' for v in known_states)
+    no_follow_losses=sum(v<.35 for v in known_peaks)
     limit_only = mkt_losses * 2 >= n_loss
-    require_htf_trend = (route not in SWEEP_ROUTES) and (non_trend_losses / n_loss >= 0.6)
-    strict_expansion = (no_follow_losses / n_loss >= 0.6)
-    if not (limit_only or require_htf_trend or strict_expansion):
-        strict_expansion = True
+    require_htf_trend = (route not in SWEEP_ROUTES) and bool(known_states and non_trend_losses / len(known_states) >= 0.6)
+    strict_expansion = bool(known_peaks and no_follow_losses / len(known_peaks) >= 0.6)
     parts = []
     if limit_only:
         parts.append('тільки LIMIT')
     if require_htf_trend:
-        parts.append('лише H1 TREND')
+        parts.append('лише HTF TREND (M15/H1)')
     if strict_expansion:
         parts.append('сильний імпульс (ER≥0.65)')
     return {
@@ -193,11 +217,12 @@ def _shadow_matches_calibration(h, calib):
     """Filter SHADOW probes through this route's per-route calibration."""
     if calib.get('limit_only') and (h.get('order_type') or h.get('route')) == 'MARKET':
         return False
-    if calib.get('require_htf_trend') and not str(h.get('regime') or '').startswith('TREND'):
+    if calib.get('require_htf_trend') and _calibration_htf(h)!='TREND':
         return False
     if calib.get('strict_expansion'):
-        er = (h.get('v1685_features') or {}).get('er')
-        if isinstance(er, (int, float)) and float(er) < 0.65:
+        ctx=h.get('v178_context') or {}
+        er=ctx.get('local_er');move=ctx.get('local_move_atr')
+        if not (isinstance(er,(int,float)) and isinstance(move,(int,float)) and er>=.65 and move>=1.3 and ctx.get('local_side')==h.get('side')):
             return False
     return True
 
@@ -216,7 +241,8 @@ def admission(c,z,history,now,htf=None,local=None,*,evidence_cache=None,btc_pres
     ra_sorted=sorted(ra.values(),key=lambda x:x[3])
     ra_w=sum(x[2] for x in ra_sorted);ra_s=sum(x[1]*x[2] for x in ra_sorted);ra_wins=sum(1 for x in ra_sorted if x[1]>0)
     sh_w=sum(x[2] for x in sh.values());sh_s=sum(x[1]*x[2] for x in sh.values())
-    nonpref_market_proven=(ev['route_exact_effective_n']>=3 and (ev['route_exact_mean_r'] or 0)>0) or (sh_w>=10 and sh_s>0)
+    sh_market=[x for x in sh.values() if x[4].get('side')==c['side'] and asset_class(x[4]['symbol'])==cls and (x[4].get('order_type') or x[4].get('route'))=='MARKET']
+    nonpref_market_proven=(ev['route_exact_effective_n']>=3 and (ev['route_exact_mean_r'] or 0)>0) or (sum(x[2] for x in sh_market)>=10 and sum(x[1]*x[2] for x in sh_market)>0)
     last_live_ts=ra_sorted[-1][3] if ra_sorted else 0
     calib_pre=_route_calibration(c['v167_route'],[x[4] for x in ra_sorted])
     sh_after=[x for x in sorted(sh.values(),key=lambda x:x[3]) if x[3]>last_live_ts and _shadow_matches_calibration(x[4],calib_pre)]
@@ -324,8 +350,8 @@ def protect(active,stop,peak,price,ts,tick,trends):
     from mexc_adaptive_profit_lock import trigger_r
     # Account for modeled round-trip costs and stressed funding/slippage at lock.
     f=float((active.get('sizing') or {}).get('v168_funding_reserve_rate',active.get('v168_funding_reserve_rate',.0006)));accrued=max(0.,float(active.get('funding_r',0.)))*d
-    if peak<trigger_r(active) and not active.get('v171_locked'):
-        if peak<1.0:return stop
+    if peak+1e-10<trigger_r(active) and not active.get('v171_locked'):
+        if peak+1e-10<1.0:return stop
         be_lock=e
         for _ in range(4):
             cost=cost_r(active,be_lock,partial=False)*d+.0004*max(e,be_lock)+f*e+accrued

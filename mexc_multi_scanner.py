@@ -1089,7 +1089,7 @@ def _advance_single_slot(
                 history=memory.setdefault(hist_key,[])
                 execution_audit={}
                 if active.get("alpha_limit_strict"):
-                    execution_audit={"initial_stop":active.get("initial_stop"),**({"tp":active["tp"],"risk":risk,**{k:active[k] for k in ("v168_tp_band","v168_barrier_count","v168_barrier_class","v1684_policy","v1684_predicted_tp","v1684_raw_tp","setup_timeframe","v1685_features","v1686_zone","v1686_target_zone","v1688_projection","target_kind","v167_expected","v171_runner","v171_asset_class","v171_entry","v171_locked","v1713_policy","v1713_migrated","v1713_runner_state","v1712_post_target_policy","v1712_adaptive_lock") if k in active}} if active.get("alpha_profile")=="V168_PROFIT_5_7" else {}),**{k:(active.get("sizing") or {}).get(k) for k in ("position_usdt","contracts","contract_size","contract_step","portfolio_reserved_risk_usd")}}
+                    execution_audit={"initial_stop":active.get("initial_stop"),**({"tp":active["tp"],"risk":risk,**{k:active[k] for k in ("v168_tp_band","v168_barrier_count","v168_barrier_class","v1684_policy","v1684_predicted_tp","v1684_raw_tp","setup_timeframe","v1685_features","v1686_zone","v1686_target_zone","v1688_projection","target_kind","v167_expected","v171_runner","v171_asset_class","v171_entry","v178_origin","v178_context","v171_locked","v1713_policy","v1713_migrated","v1713_runner_state","v1712_post_target_policy","v1712_adaptive_lock") if k in active}} if active.get("alpha_profile")=="V168_PROFIT_5_7" else {}),**{k:(active.get("sizing") or {}).get(k) for k in ("position_usdt","contracts","contract_size","contract_step","portfolio_reserved_risk_usd")}}
                 history.append({"close_origin":result.get("close_origin","BOT"),**{k:result[k] for k in ("manual_request_id","manual_requested_ts","manual_actor") if k in result},**execution_audit,**{k:active[k] for k in ("alpha_profile","alpha_exit_policy","alpha_limit_strict",*( ("v167_route","v167_expected","placed_ts") if v167 else () )) if k in active},"symbol":active["symbol"],"label":active["label"],"cluster_ua":active["cluster_ua"],
                     "side":side,"side_ua":active["side_ua"],"setup":active["setup"],"setup_ua":active.get("setup_ua"),"family":active.get("family"),"regime":active.get("regime"),
                     "trade_id":active.get("trade_id") or active.get("signal_id"),"signal_event_key":active.get("signal_event_key"),"route":active.get("order_type"),"geometry_policy":active.get("geometry_policy"),"model_schema":active.get("model_schema"),
@@ -1173,7 +1173,7 @@ def _advance_single_slot(
                     }
                 active = {
                     "phase": "PENDING_LIMIT" if pending else "OPEN",
-                    **{k:pick[k] for k in ("alpha_profile","alpha_exit_policy","alpha_limit_strict","v167_route","v167_expected","v168_tp_band","v168_barrier_count","v168_barrier_class","v1684_policy","v1684_predicted_tp","v1684_raw_tp","setup_timeframe","v1685_features","v1686_zone","v1686_target_zone","v1688_projection","target_kind","v171_runner","v171_asset_class","v171_entry","v1713_policy","v177_two_step_limit","v177_limit_stage","v177_distal_entry","v177_prox_entry","v177_prox_risk","v177_repriced_ts","v177_reversal_risk","v177_reversal_risk_ts") if k in pick},
+                    **{k:pick[k] for k in ("alpha_profile","alpha_exit_policy","alpha_limit_strict","v167_route","v167_expected","v168_tp_band","v168_barrier_count","v168_barrier_class","v1684_policy","v1684_predicted_tp","v1684_raw_tp","setup_timeframe","v1685_features","v1686_zone","v1686_target_zone","v1688_projection","target_kind","v171_runner","v171_asset_class","v171_entry","v178_origin","v178_context","v1713_policy","v177_two_step_limit","v177_limit_stage","v177_distal_entry","v177_prox_entry","v177_prox_risk","v177_repriced_ts","v177_reversal_risk","v177_reversal_risk_ts") if k in pick},
                     "placed_ts":now_ms,"processed_until_ts":now_ms,"expires_ts":now_ms+int(pick.get("limit_ttl_min") or 8)*60000,
                     "stop_effective_ts":now_ms,"quality":"OBSERVED_M1",
                     "alignment_tier":pick.get("alignment_tier"),"risk_multiplier":pick.get("risk_multiplier"),
@@ -1639,7 +1639,7 @@ def run_scan(*, fetcher=_http_json, now_ms: int | None=None, deposit=100., risk_
                 from mexc_alpha_selection_v161 import prepare_live_execution
                 prepare_live_execution(res)
             fund_positions=[a for a in (memory.get("oil_active"),memory.get("cm_active"),memory.get("metal_active"),*research_positions) if a and a.get("symbol")==sym and a.get("opened_ts") is not None and a.get("model_schema") in (MODEL_SCHEMA,PREVIOUS_SCHEMA,mexc_h1_trend.SCHEMA)]
-            paper_funds=[a for a in parallel_positions if a.get('symbol')==sym and a.get('opened_ts') is not None]
+            paper_funds=[a for a in parallel_positions if a.get('symbol')==sym and (a.get('opened_ts') is not None or a.get('v178_pair'))]
             paper_funding={}
             if (fund_positions or paper_funds) and not denied:
                 try:
@@ -1650,7 +1650,7 @@ def run_scan(*, fetcher=_http_json, now_ms: int | None=None, deposit=100., risk_
                     if not isinstance(raw,list): raise ValueError("invalid funding history")
                     events=[{"settleTime":int(e["settleTime"]),"fundingRate":float(e["fundingRate"])} for e in raw if e.get("symbol",sym)==sym and math.isfinite(float(e["fundingRate"])) and int(e["settleTime"])<=quote_ts]
                     def fields(positions):
-                        return {"funding_events":events,"funding_history_incomplete":bool(funding.get("totalCount",0)>len(raw) and (not raw or min(int(e["settleTime"]) for e in raw)>min(a["opened_ts"] for a in positions)))}
+                        return {"funding_events":events,"funding_history_incomplete":bool(funding.get("totalCount",0)>len(raw) and (not raw or min(int(e["settleTime"]) for e in raw)>min(a.get("opened_ts") or a["placed_ts"] for a in positions)))}
                     if fund_positions:res.update(fields(fund_positions))
                     if paper_funds:paper_funding=fields(paper_funds)
                 except Exception as exc:
@@ -1684,6 +1684,10 @@ def run_scan(*, fetcher=_http_json, now_ms: int | None=None, deposit=100., risk_
     except Exception:
         pass
     assign_cross_sectional_alpha(results,btc_macro=btc_macro)
+    import mexc_paired_entry_v178 as paired
+    if paired.enabled() and btc_fresh:
+        for row in results:
+            row["v178_relative"]=paired.residual_state(data.get((row["symbol"],"Min15"),[]),btc15,quote_ts)
     if apply_locks: ranked,top=rank_and_lock_clusters(results)
     else: ranked,top=results,None
     timings["scan_s"]=round(time.monotonic()-started,3)
