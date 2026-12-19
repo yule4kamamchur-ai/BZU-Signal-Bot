@@ -1174,7 +1174,7 @@ def _advance_single_slot(
                 active = {
                     "phase": "PENDING_LIMIT" if pending else "OPEN",
                     **{k:pick[k] for k in ("alpha_profile","alpha_exit_policy","alpha_limit_strict","v167_route","v167_expected","v168_tp_band","v168_barrier_count","v168_barrier_class","v1684_policy","v1684_predicted_tp","v1684_raw_tp","setup_timeframe","v1685_features","v1686_zone","v1686_target_zone","v1688_projection","target_kind","v171_runner","v171_asset_class","v171_entry","v178_origin","v178_context","v1713_policy","v177_two_step_limit","v177_limit_stage","v177_distal_entry","v177_prox_entry","v177_prox_risk","v177_repriced_ts","v177_reversal_risk","v177_reversal_risk_ts") if k in pick},
-                    "placed_ts":now_ms,"processed_until_ts":now_ms,"expires_ts":now_ms+int(pick.get("limit_ttl_min") or 8)*60000,
+                    "placed_ts":now_ms,"processed_until_ts":now_ms,"expires_ts":min(now_ms+int(pick.get("limit_ttl_min") or 8)*60000,((pick.get("v167_expected") or {}).get("v180_activation") or {}).get("expires_ts",now_ms+int(pick.get("limit_ttl_min") or 8)*60000)),
                     "stop_effective_ts":now_ms,"quality":"OBSERVED_M1",
                     "alignment_tier":pick.get("alignment_tier"),"risk_multiplier":pick.get("risk_multiplier"),
                     "funding_rate":pick.get("funding_rate",0.0),"funding_pct":pick.get("funding_pct",0.0),
