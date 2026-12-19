@@ -40,6 +40,27 @@ ALL_ROUTES=ROUTES+RESEARCH_ROUTES
 # Keep it recognized for funding/settlement of existing positions, never as exact new evidence.
 OLD_SCHEMAS=tuple('MEXC_V168_'+r+'_1' for r in ORIGINAL_ROUTES)
 TP_BANDS=('BASE','EXT_30','EXT_35','EXT_40')
+
+def _quiet_hours_window():
+    enabled = os.getenv('BZU_QUIET_HOURS_ENABLED', 'true').lower() in ('true', '1', 'yes')
+    try:
+        start_h = int(os.getenv('BZU_QUIET_START_HOUR', '0')) % 24
+        end_h = int(os.getenv('BZU_QUIET_END_HOUR', '7')) % 24
+    except ValueError:
+        start_h, end_h = 0, 7
+    return enabled, start_h, end_h
+
+def is_quiet_hours(now_ms):
+    enabled, start_h, end_h = _quiet_hours_window()
+    if not enabled or start_h == end_h:
+        return False
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    h = datetime.fromtimestamp(int(now_ms) / 1000, tz=ZoneInfo('Europe/Kyiv')).hour
+    if start_h < end_h:
+        return start_h <= h < end_h
+    return h >= start_h or h < end_h
+
 def schema_for(route,band):return 'MEXC_V168_'+route+'_2_'+band
 DYNAMIC_BANDS=('EXT_50','EXT_60','EXT_80','EXT_120','EXT_TAIL')
 SCHEMAS=tuple(schema_for(r,b) for b in TP_BANDS+DYNAMIC_BANDS for r in ALL_ROUTES)+OLD_SCHEMAS
@@ -854,7 +875,15 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True,manual_requests=(),f
     # At most ONE new reservation per cycle. Order type never precedes quality.
     selected=None
     free=bool(risk_slots(book,now,cap)['free_slots'])
-    eligible=[c for c in pool if c.get('symbol') in universe.ACTIVE_SYMBOLS and (free or replaceable is not None)] if allow_new else []
+    _,_q_start,_q_end=_quiet_hours_window()
+    quiet_hours=is_quiet_hours(now)
+    eligible=[c for c in pool if c.get('symbol') in universe.ACTIVE_SYMBOLS and (free or replaceable is not None)] if (allow_new and not quiet_hours) else []
+    if allow_new and quiet_hours:
+        for _c in pool:
+            _sym=_c.get('symbol')
+            if _sym in diag:
+                _rj=diag[_sym].setdefault('rejections',[])
+                if 'QUIET_HOURS_00_07' not in _rj:_rj.append('QUIET_HOURS_00_07')
     # v17.6: signal freshness + order-flow veto, main account only. Shadow probes keep the unfiltered candidates.
     if eligible:
         eligible,gate_report=gate.filter_pool(eligible,flow_snaps,book,now)
@@ -900,7 +929,7 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True,manual_requests=(),f
     active=positions(book);bal,eq=account_equity(book);book['peak']=max(book.get('peak',starting_balance(book)),eq);book['mdd']=max(book.get('mdd',0),book['peak']-eq);used,nom,margin=reservations(book,now);cap=budget(book);cut=now-7*DAY;covered=book.get('archived_last_closed_ts',0)<cut
     slots=risk_slots(book,now,cap)
     for a in active:diag.setdefault(a['symbol'],{}).update(disposition='PENDING_LIMIT' if a['phase']=='PENDING_LIMIT' else 'IN_TRADE',route=a.get('v167_route'),expected=a.get('v167_expected'))
-    summary=dict(mode='PAPER_SEPARATE_ACCOUNT',started_ts=book['started_ts'],asof_ts=now,cycles=book['cycles'],initial_deposit=starting_balance(book),balance_usdt=bal,equity_usdt=eq,realised_usdt=net,policy_realised_usdt=net-float(book.get(CAPITAL_KEY,{}).get('pre_upgrade_realised_usdt',0.)),capital_migration=dict(book.get(CAPITAL_KEY,{})),trades=n,wins=wins,wr_pct=100*wins/n if n else None,pf=gp/gl if gl else None,scan_mdd_usdt=book['mdd'],reserved_usdt=used,risk_budget_usdt=cap['risk_usd'],risk_policy='V168_SINGLE_RISK',max_positions=MAX_POSITIONS,max_unprotected=MAX_UNPROTECTED,position_margin_usdt=POSITION_MARGIN,max_trade_risk_usdt=MAX_RISK,**slots,free_margin_usdt=max(0.,cap['deposit_usdt']-margin),reserved_notional_usdt=nom,margin_used_usdt=margin,notional_cap_usdt=cap['notional_usd'],over_cap=slots['unprotected_count']>MAX_UNPROTECTED or len(active)>MAX_POSITIONS or used>cap['risk_usd']+1e-6 or nom>cap['notional_usd']+1e-6 or margin>cap['deposit_usdt']+1e-6,open_count=len(active),open_positions=[{**{k:a.get(k) for k in ('symbol','side','entry','stop','tp','phase','pnl_usd','v167_route','v167_expected','v168_tp_band','v168_barrier_count','v171_runner','v171_asset_class','v171_entry','v171_locked','v177_two_step_limit','v177_limit_stage','v177_distal_entry','v177_prox_entry','v177_prox_risk','v177_repriced_ts')},'planned_loss_usd':exposure(a,now)[0],'locked_profit_usd':locked_profit(a,now),'net_tp_usd':a['sizing']['v168_net_tp_usd']} for a in active],recent_closed=sorted(hist,key=lambda h:h['closed_ts'],reverse=True)[:3],weekly_closed_usdt=sum(h['net_usd'] for h in hist if h['closed_ts']>=cut) if covered else None,weekly_full=covered and book['started_ts']<=cut,v168=diag,shadow_open=len(book.get('v168_probes',{})),shadow_closed=len(book.get('v168_probe_history',[])),allow_new=allow_new,admissions=book.get('admissions',0),extra_spread_bps=4)
+    summary=dict(mode='PAPER_SEPARATE_ACCOUNT',started_ts=book['started_ts'],asof_ts=now,cycles=book['cycles'],initial_deposit=starting_balance(book),balance_usdt=bal,equity_usdt=eq,realised_usdt=net,policy_realised_usdt=net-float(book.get(CAPITAL_KEY,{}).get('pre_upgrade_realised_usdt',0.)),capital_migration=dict(book.get(CAPITAL_KEY,{})),trades=n,wins=wins,wr_pct=100*wins/n if n else None,pf=gp/gl if gl else None,scan_mdd_usdt=book['mdd'],reserved_usdt=used,risk_budget_usdt=cap['risk_usd'],risk_policy='V168_SINGLE_RISK',max_positions=MAX_POSITIONS,max_unprotected=MAX_UNPROTECTED,position_margin_usdt=POSITION_MARGIN,max_trade_risk_usdt=MAX_RISK,**slots,free_margin_usdt=max(0.,cap['deposit_usdt']-margin),reserved_notional_usdt=nom,margin_used_usdt=margin,notional_cap_usdt=cap['notional_usd'],over_cap=slots['unprotected_count']>MAX_UNPROTECTED or len(active)>MAX_POSITIONS or used>cap['risk_usd']+1e-6 or nom>cap['notional_usd']+1e-6 or margin>cap['deposit_usdt']+1e-6,open_count=len(active),open_positions=[{**{k:a.get(k) for k in ('symbol','side','entry','stop','tp','phase','pnl_usd','v167_route','v167_expected','v168_tp_band','v168_barrier_count','v171_runner','v171_asset_class','v171_entry','v171_locked','v177_two_step_limit','v177_limit_stage','v177_distal_entry','v177_prox_entry','v177_prox_risk','v177_repriced_ts')},'planned_loss_usd':exposure(a,now)[0],'locked_profit_usd':locked_profit(a,now),'net_tp_usd':a['sizing']['v168_net_tp_usd']} for a in active],recent_closed=sorted(hist,key=lambda h:h['closed_ts'],reverse=True)[:3],weekly_closed_usdt=sum(h['net_usd'] for h in hist if h['closed_ts']>=cut) if covered else None,weekly_full=covered and book['started_ts']<=cut,v168=diag,shadow_open=len(book.get('v168_probes',{})),shadow_closed=len(book.get('v168_probe_history',[])),allow_new=allow_new,quiet_hours_active=quiet_hours,quiet_hours_window=f'{_q_start:02d}:00-{_q_end:02d}:00 Europe/Kyiv',admissions=book.get('admissions',0),extra_spread_bps=4)
     summary['potential_calibration']=potential.calibration(hist+book.get('v168_probe_history',[]),now)
     summary['potential_policy']='V1711_ASSET_DNA_PAPER' if dna.enabled() else 'V170_UNIFIED_CONFLUENCE_PAPER' if confluence.enabled() else 'V1688_CONDITIONED_STRUCTURE_PAPER'
     summary['structural_pilot_enabled']=decision.enabled()
