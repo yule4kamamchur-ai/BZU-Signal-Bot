@@ -153,9 +153,27 @@
     M1_NO_M5_CONTEXT:'Ранній сигнал ще не підтверджений', M1_WEAK_REVERSAL:'Слабкий сигнал розвороту',
     LOW_EVIDENCE_SCORE:'Недостатньо ознак для входу', GEOMETRY_OR_EXECUTION:'Непридатні умови входу',
   };
+  function _findReversalRisk(obj) {
+    if (!obj || obj.phase === 'PENDING_LIMIT') return null;
+    if (obj.v177_reversal_risk != null && Number.isFinite(Number(obj.v177_reversal_risk))) return Number(obj.v177_reversal_risk);
+    const sym = obj.symbol;
+    if (!sym || typeof latestData !== 'object' || !latestData) return null;
+    const cands = [
+      latestData.cm_slot?.active,
+      ...(Array.isArray(latestData.cm_slot?.active_positions) ? latestData.cm_slot.active_positions : []),
+      ...(Array.isArray(latestData.parallel_v164?.accounts?.V168_PROFIT_5_7?.open_positions) ? latestData.parallel_v164.accounts.V168_PROFIT_5_7.open_positions : []),
+    ];
+    for (const c of cands) {
+      if (c && c.symbol === sym && c.phase !== 'PENDING_LIMIT' && c.v177_reversal_risk != null && Number.isFinite(Number(c.v177_reversal_risk))) {
+        return Number(c.v177_reversal_risk);
+      }
+    }
+    return null;
+  }
   function reversalRiskHtml(obj) {
-    if (!obj || obj.phase === 'PENDING_LIMIT' || obj.v177_reversal_risk == null || !Number.isFinite(Number(obj.v177_reversal_risk))) return '';
-    const pct = Math.max(0, Math.min(100, Math.round(Number(obj.v177_reversal_risk))));
+    const raw = _findReversalRisk(obj);
+    if (raw == null) return '';
+    const pct = Math.max(0, Math.min(100, Math.round(raw)));
     const col = pct >= 65 ? '#dc2626' : pct >= 35 ? '#d97706' : '#16a34a';
     return `<span style="color:${col};font-weight:600">Ризик розвороту: ${pct}%</span>`;
   }
@@ -776,6 +794,7 @@
       ${openClass && item.grandfathered_5_7 ? '<p class="ms-position-stale">Позиція попереднього розміру. Нові входи обмежені поточною маржею.</p>' : ''}
       ${decision.actionable ? hlBannerHtml : ''}
       ${openClass && item.v171_runner && !item.be_armed && Number(item.profit_lock_trigger_price)>0 ? `<p class="ms-portfolio">Profit Lock: +${Number(item.profit_lock_trigger_r??1.5).toFixed(2)}R при ${fmtPrice(item.profit_lock_trigger_price,item.tick)} · досягнуто ${Number(item.profit_lock_peak_r||0).toFixed(2)}R</p>`:''}
+      ${openClass && item.phase !== 'PENDING_LIMIT' && reversalRiskHtml(item) ? `<p class="ms-portfolio" style="margin-top:2px">${reversalRiskHtml(item)}</p>` : ''}
       ${decision.showLevels && !isSnapshotStale(latestData) ? runnerInfo1713(item) : ''}
       ${decision.showLevels ? `
       <div class="ms-hl-levels">
