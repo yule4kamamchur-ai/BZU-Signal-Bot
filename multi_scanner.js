@@ -153,6 +153,12 @@
     M1_NO_M5_CONTEXT:'Ранній сигнал ще не підтверджений', M1_WEAK_REVERSAL:'Слабкий сигнал розвороту',
     LOW_EVIDENCE_SCORE:'Недостатньо ознак для входу', GEOMETRY_OR_EXECUTION:'Непридатні умови входу',
   };
+  function reversalRiskHtml(obj) {
+    if (!obj || obj.phase === 'PENDING_LIMIT' || obj.v177_reversal_risk == null || !Number.isFinite(Number(obj.v177_reversal_risk))) return '';
+    const pct = Math.max(0, Math.min(100, Math.round(Number(obj.v177_reversal_risk))));
+    const col = pct >= 65 ? '#dc2626' : pct >= 35 ? '#d97706' : '#16a34a';
+    return `<span style="color:${col};font-weight:600">Ризик розвороту: ${pct}%</span>`;
+  }
   function twoStepLimitText(obj) {
     if (!obj || !obj.v177_two_step_limit || obj.phase !== 'PENDING_LIMIT') return '';
     const tick = obj.tick || 0.01;
@@ -258,7 +264,8 @@
     const protection=r.retention_shortfall?'Ціна вже відкотилася; повний захист недоступний':r.retention_target_pct?'Ціль захисту '+r.retention_target_pct+'%':'Початковий захист';
     const protectedHtml=`<div class="ms-sizing-bar ms-runner-grid ms-runner-protected"><div><small>ЗАХИЩЕНО ЗА SL</small><strong>${usd(r.protected_net_usd)} · ${Number(r.retention_actual_pct||0).toFixed(0)}%</strong><small>${escapeHtml(protection)}</small></div></div>`;
     const release=`<p class="ms-portfolio">${escapeHtml(runnerRelease1713[item.v1713_release_status]||'Ризиковий бюджет: перевірка')}</p>`;
-    if(item.v1715_decision)return `<div class="ms-position-meta">${positionDecision1715(item,r)}${protectedHtml}</div>${release}`;
+    const _rr=reversalRiskHtml(item);
+    if(item.v1715_decision)return `<div class="ms-position-meta">${positionDecision1715(item,r)}${_rr?`<div style="margin-top:4px">${_rr}</div>`:""}${protectedHtml}</div>${release}`;
     return `<div class="ms-sizing-bar ms-runner-grid"><div><small>ІМПУЛЬС</small><strong class="${cls}">${escapeHtml(runnerStates1713[r.impulse]||'—')}</strong>${r.exit_pending?'<small>Очікуємо свіжу ціну для виходу</small>':''}</div><div><small>НАСТУПНА ЦІЛЬ</small><strong>${escapeHtml(target)}</strong><small>${escapeHtml(targetNote)}</small>${r.initial_target_reached?'<small>Перший орієнтир досягнуто ✓</small>':''}</div></div>${protectedHtml}${release}`;
   }
   // V17.1.7: display-only market feed. The scanner's closed candles and
@@ -1144,6 +1151,8 @@
       badge.textContent = `${act.tp1_hit ? `TP1 ${Math.round(100*Number(act.partial_pct ?? .5))}% ✓ · ` : 'В УГОДІ · '}${fmtSigned(pnlR)} R (${fmtSigned(pnlUsd)} USDT)`;
       title.textContent = `${act.label} · ${sideTxt} @ ${fmtPrice(entry, tick)} USDT`;
       sub.textContent = `Ціна ${fmtPrice(curP, tick)} · SL ${fmtPrice(stop, tick)}${act.tp1_enabled && act.tp1 && !act.tp1_hit ? ' · TP1 ' + fmtPrice(act.tp1, tick) : ''} · ${act.v171_runner?'Орієнтир':'TP'} ${fmtPrice(tp, tick)}${act.v171_runner ? ' · Runner (без фіксованого TP)' : act.tp1_hit ? ` · Runner ${100-Math.round(100*Number(act.partial_pct ?? .5))}%` : act.stale_tightened ? ' · Тайм-стоп SL' : act.trail_reason ? ' · Структурний SL' : act.be_armed ? ' · Б/У' : ''}`;
+      const rrHtml = reversalRiskHtml(act);
+      if (rrHtml) sub.innerHTML = `${sub.textContent} · ${rrHtml}`;
       _renderSlotActionBanner(alertEl, act);
     } else {
       card.classList.add('ms-slot-free');

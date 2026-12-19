@@ -1266,7 +1266,7 @@ def _advance_single_slot(
             opened_ts=active.get("opened_ts"), opened_kyiv=active.get("opened_kyiv"),
             stop_effective_ts=active.get("stop_effective_ts"),
             signal_id=active.get("signal_id"),signal_event_key=active.get("signal_event_key"), phase=active.get("phase","OPEN"),
-            v177_two_step_limit=bool(active.get("v177_two_step_limit")),v177_limit_stage=active.get("v177_limit_stage"),v177_distal_entry=active.get("v177_distal_entry"),v177_prox_entry=active.get("v177_prox_entry"),v177_prox_risk=active.get("v177_prox_risk"),v177_repriced_ts=active.get("v177_repriced_ts"),
+            v177_two_step_limit=bool(active.get("v177_two_step_limit")),v177_limit_stage=active.get("v177_limit_stage"),v177_distal_entry=active.get("v177_distal_entry"),v177_prox_entry=active.get("v177_prox_entry"),v177_prox_risk=active.get("v177_prox_risk"),v177_repriced_ts=active.get("v177_repriced_ts"),v177_reversal_risk=active.get("v177_reversal_risk"),v177_reversal_risk_ts=active.get("v177_reversal_risk_ts"),
             model_schema=active.get("model_schema"),trigger_tf=active.get("trigger_tf"),trigger_offset=active.get("trigger_offset"),
             reason_ua=(
                 ("Smart Maker лімітка очікує відкату (витрати оцінені)" if active.get("maker_pullback") else "Лімітка очікує виконання")

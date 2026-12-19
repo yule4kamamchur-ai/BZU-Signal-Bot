@@ -50,6 +50,67 @@ def _quiet_hours_window():
         start_h, end_h = 0, 7
     return enabled, start_h, end_h
 
+
+def update_reversal_risk(a, btc_macro, now_ms):
+    if not isinstance(a, dict) or a.get('phase') == 'PENDING_LIMIT':
+        return None
+    m15_ts = (int(now_ms) // 900000) * 900000
+    if a.get('v177_reversal_risk_ts') == m15_ts and a.get('v177_reversal_risk') is not None:
+        return int(a['v177_reversal_risk'])
+    dec = a.get('v1715_decision') or {}
+    run = a.get('v1713_runner_state') or {}
+    d5 = dec.get('m5_direction')
+    d15 = dec.get('m15_direction')
+    dh = dec.get('h1_direction')
+    imp = str(dec.get('impulse') or run.get('impulse') or '')
+    st = str(dec.get('state') or '')
+    rsn = str(dec.get('reason') or '')
+    score = 0
+    if d5 == -1 or imp in ('REVERSAL_RISK', 'EXHAUSTED'):
+        score += 25
+    elif d5 == 0 or imp == 'WEAKENING':
+        score += 12
+    if d15 == -1:
+        score += 25
+    elif d15 == 0 and dh == -1:
+        score += 18
+    elif d15 == 0:
+        score += 10
+    if st == 'EXIT' or rsn in ('STRUCTURE_BREAK', 'LOCAL_REVERSAL_CONFIRMED', 'THESIS_INVALIDATED'):
+        score += 20
+    elif st == 'REVIEW' and rsn == 'STRUCTURE_AT_RISK':
+        score += 12
+    peak = float(a.get('peak_r') or 0.0)
+    cur_r = float(a.get('pnl_r') or 0.0)
+    if peak >= 0.7:
+        lost = (peak - cur_r) / peak
+        if lost >= 0.5:
+            score += 15
+        elif lost >= 0.3:
+            score += 8
+    bm = btc_macro if isinstance(btc_macro, dict) else {}
+    s = int(a.get('side') or 1)
+    r15 = bm.get('btc_ret_15m_pct')
+    r1h = bm.get('btc_ret_1h_pct')
+    if r15 is None and isinstance(bm.get('metrics'), dict):
+        r15 = bm['metrics'].get('btc_ret_15m_pct')
+        r1h = bm['metrics'].get('btc_ret_1h_pct')
+    opp15 = isinstance(r15, (int, float)) and s * float(r15) < 0
+    opp1h = isinstance(r1h, (int, float)) and s * float(r1h) < 0
+    if opp15 and opp1h:
+        score += 15
+    elif opp15:
+        score += 8
+    val = int(max(0, min(100, round(score))))
+    a['v177_reversal_risk'] = val
+    a['v177_reversal_risk_ts'] = m15_ts
+    hist = a.setdefault('v177_risk_history', [])
+    if not hist or hist[-1].get('ts') != m15_ts:
+        hist.append({'ts': m15_ts, 'risk': val})
+        if len(hist) > 12:
+            del hist[:-12]
+    return val
+
 def is_quiet_hours(now_ms):
     enabled, start_h, end_h = _quiet_hours_window()
     if not enabled or start_h == end_h:
@@ -928,8 +989,10 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True,manual_requests=(),f
     hist=rows(book,'_history');vals=[h['net_usd'] for h in hist];arc=book.get('archived',{});net=sum(vals)+arc.get('net',0);n=len(vals)+arc.get('trades',0);wins=sum(v>0 for v in vals)+arc.get('wins',0);gp=sum(v for v in vals if v>0)+arc.get('gross_profit',0);gl=-sum(v for v in vals if v<0)+arc.get('gross_loss',0)
     active=positions(book);bal,eq=account_equity(book);book['peak']=max(book.get('peak',starting_balance(book)),eq);book['mdd']=max(book.get('mdd',0),book['peak']-eq);used,nom,margin=reservations(book,now);cap=budget(book);cut=now-7*DAY;covered=book.get('archived_last_closed_ts',0)<cut
     slots=risk_slots(book,now,cap)
-    for a in active:diag.setdefault(a['symbol'],{}).update(disposition='PENDING_LIMIT' if a['phase']=='PENDING_LIMIT' else 'IN_TRADE',route=a.get('v167_route'),expected=a.get('v167_expected'))
-    summary=dict(mode='PAPER_SEPARATE_ACCOUNT',started_ts=book['started_ts'],asof_ts=now,cycles=book['cycles'],initial_deposit=starting_balance(book),balance_usdt=bal,equity_usdt=eq,realised_usdt=net,policy_realised_usdt=net-float(book.get(CAPITAL_KEY,{}).get('pre_upgrade_realised_usdt',0.)),capital_migration=dict(book.get(CAPITAL_KEY,{})),trades=n,wins=wins,wr_pct=100*wins/n if n else None,pf=gp/gl if gl else None,scan_mdd_usdt=book['mdd'],reserved_usdt=used,risk_budget_usdt=cap['risk_usd'],risk_policy='V168_SINGLE_RISK',max_positions=MAX_POSITIONS,max_unprotected=MAX_UNPROTECTED,position_margin_usdt=POSITION_MARGIN,max_trade_risk_usdt=MAX_RISK,**slots,free_margin_usdt=max(0.,cap['deposit_usdt']-margin),reserved_notional_usdt=nom,margin_used_usdt=margin,notional_cap_usdt=cap['notional_usd'],over_cap=slots['unprotected_count']>MAX_UNPROTECTED or len(active)>MAX_POSITIONS or used>cap['risk_usd']+1e-6 or nom>cap['notional_usd']+1e-6 or margin>cap['deposit_usdt']+1e-6,open_count=len(active),open_positions=[{**{k:a.get(k) for k in ('symbol','side','entry','stop','tp','phase','pnl_usd','v167_route','v167_expected','v168_tp_band','v168_barrier_count','v171_runner','v171_asset_class','v171_entry','v171_locked','v177_two_step_limit','v177_limit_stage','v177_distal_entry','v177_prox_entry','v177_prox_risk','v177_repriced_ts')},'planned_loss_usd':exposure(a,now)[0],'locked_profit_usd':locked_profit(a,now),'net_tp_usd':a['sizing']['v168_net_tp_usd']} for a in active],recent_closed=sorted(hist,key=lambda h:h['closed_ts'],reverse=True)[:3],weekly_closed_usdt=sum(h['net_usd'] for h in hist if h['closed_ts']>=cut) if covered else None,weekly_full=covered and book['started_ts']<=cut,v168=diag,shadow_open=len(book.get('v168_probes',{})),shadow_closed=len(book.get('v168_probe_history',[])),allow_new=allow_new,quiet_hours_active=quiet_hours,quiet_hours_window=f'{_q_start:02d}:00-{_q_end:02d}:00 Europe/Kyiv',admissions=book.get('admissions',0),extra_spread_bps=4)
+    for a in active:
+        if a.get('phase')!='PENDING_LIMIT':update_reversal_risk(a,state.get('btc_macro'),now)
+        diag.setdefault(a['symbol'],{}).update(disposition='PENDING_LIMIT' if a['phase']=='PENDING_LIMIT' else 'IN_TRADE',route=a.get('v167_route'),expected=a.get('v167_expected'))
+    summary=dict(mode='PAPER_SEPARATE_ACCOUNT',started_ts=book['started_ts'],asof_ts=now,cycles=book['cycles'],initial_deposit=starting_balance(book),balance_usdt=bal,equity_usdt=eq,realised_usdt=net,policy_realised_usdt=net-float(book.get(CAPITAL_KEY,{}).get('pre_upgrade_realised_usdt',0.)),capital_migration=dict(book.get(CAPITAL_KEY,{})),trades=n,wins=wins,wr_pct=100*wins/n if n else None,pf=gp/gl if gl else None,scan_mdd_usdt=book['mdd'],reserved_usdt=used,risk_budget_usdt=cap['risk_usd'],risk_policy='V168_SINGLE_RISK',max_positions=MAX_POSITIONS,max_unprotected=MAX_UNPROTECTED,position_margin_usdt=POSITION_MARGIN,max_trade_risk_usdt=MAX_RISK,**slots,free_margin_usdt=max(0.,cap['deposit_usdt']-margin),reserved_notional_usdt=nom,margin_used_usdt=margin,notional_cap_usdt=cap['notional_usd'],over_cap=slots['unprotected_count']>MAX_UNPROTECTED or len(active)>MAX_POSITIONS or used>cap['risk_usd']+1e-6 or nom>cap['notional_usd']+1e-6 or margin>cap['deposit_usdt']+1e-6,open_count=len(active),open_positions=[{**{k:a.get(k) for k in ('symbol','side','entry','stop','tp','phase','pnl_usd','v167_route','v167_expected','v168_tp_band','v168_barrier_count','v171_runner','v171_asset_class','v171_entry','v171_locked','v177_two_step_limit','v177_limit_stage','v177_distal_entry','v177_prox_entry','v177_prox_risk','v177_repriced_ts','v177_reversal_risk','v177_reversal_risk_ts')},'planned_loss_usd':exposure(a,now)[0],'locked_profit_usd':locked_profit(a,now),'net_tp_usd':a['sizing']['v168_net_tp_usd']} for a in active],recent_closed=sorted(hist,key=lambda h:h['closed_ts'],reverse=True)[:3],weekly_closed_usdt=sum(h['net_usd'] for h in hist if h['closed_ts']>=cut) if covered else None,weekly_full=covered and book['started_ts']<=cut,v168=diag,shadow_open=len(book.get('v168_probes',{})),shadow_closed=len(book.get('v168_probe_history',[])),allow_new=allow_new,quiet_hours_active=quiet_hours,quiet_hours_window=f'{_q_start:02d}:00-{_q_end:02d}:00 Europe/Kyiv',admissions=book.get('admissions',0),extra_spread_bps=4)
     summary['potential_calibration']=potential.calibration(hist+book.get('v168_probe_history',[]),now)
     summary['potential_policy']='V1711_ASSET_DNA_PAPER' if dna.enabled() else 'V170_UNIFIED_CONFLUENCE_PAPER' if confluence.enabled() else 'V1688_CONDITIONED_STRUCTURE_PAPER'
     summary['structural_pilot_enabled']=decision.enabled()
