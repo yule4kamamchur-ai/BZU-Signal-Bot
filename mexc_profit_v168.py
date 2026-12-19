@@ -26,6 +26,7 @@ import mexc_signal_gate_v176 as gate
 import mexc_btc_impulse_v175 as v175
 import mexc_paired_entry_v178 as paired
 import mexc_setup_optimizer_v179 as optimizer
+import mexc_rehabilitation_v180 as rehab
 from mexc_microstructure_v164 import fresh as flow_fresh
 from mexc_direction import closed_prefix
 from mexc_equity_v165 import equity
@@ -438,6 +439,8 @@ def size(c,book,cap=None,*,research=False):
     trade_margin=z['notional']/lev+z['qty']*loss_cost
     if trade_margin>allocation+1e-8 or z['notional']+nom>cap['notional_usd']+1e-8 or trade_margin+margin>cap['deposit_usdt']+1e-8:return fail('V168_MARGIN')
     if spec.get('maxVol') is not None and z['contracts']>float(spec['maxVol'])+1e-8:return fail('BUDGET_ROUNDING_ERROR')
+    activation=rehab.marker(c)
+    if not research and activation and not rehab.matching_size({'contracts':z['contracts'],'contract_size':z['contract_size'],'risk_usd':z['risk_usd']},activation):return fail('V180_EXACT_QUANTITY_UNAVAILABLE')
     return dict(**({'v171_risk_target':target_risk,'v171_risk_status':'FULL' if planned>=MAX_RISK*0.9-1e-8 else 'MARGIN_OR_CONTRACT_CAPPED'} if c.get('v171_runner') else {}),deposit_usdt=allocation,risk_pct=100*planned/allocation,max_leverage=float(MAX_LEVERAGE),position_usdt=z['notional'],risk_usd=z['risk_usd'],effective_leverage=z['notional']/allocation,target_profit_usd=z['qty']*s*(tp-e),portfolio_reserved_risk_usd=planned,contracts=z['contracts'],contract_size=z['contract_size'],contract_step=z['contract_step'],portfolio_capped=True,risk_scale=k,sizing_policy='FIXED_100_RISK_CEILING',reference_contracts=ref['contracts'],reference_planned_loss_usd=ref_planned,reference_net_tp_usd=ref_net_tp,v168_net_tp_usd=net_tp,v168_leverage=lev,v168_funding_reserve_rate=f,v168_margin_usd=z['notional']/lev,sl_pct=100*d/e,tp_pct=100*s*(tp-e)/e,side_heat_n=heat_n,side_heat_mult=heat_m)
 
 def stop_floor(c):
@@ -682,7 +685,7 @@ def research_review(history,now):
 
 
 def old_evidence(h):
-    return not (manual.is_manual(h) or any(h.get(k) for k in ('v1713_policy','v1715_policy','v1713_migrated','v1715_migrated','v172_quality','v175_btc_impulse')) or any((h.get('v167_expected') or {}).get(k) for k in ('v175_btc_impulse','v174_geometry_trend','v172_quality')))
+    return not (rehab.marker(h) or manual.is_manual(h) or any(h.get(k) for k in ('v1713_policy','v1715_policy','v1713_migrated','v1715_migrated','v172_quality','v175_btc_impulse')) or any((h.get('v167_expected') or {}).get(k) for k in ('v175_btc_impulse','v174_geometry_trend','v172_quality')))
 
 def cancel_pending(book,a,now,reason,**details):
     key=slot(a['symbol'])
@@ -841,6 +844,7 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True,manual_requests=(),f
             book['v168_probes'].pop(_k,None)
     probe_advance(sc,book,data,now)
     paired.advance(sc,book,data,now)
+    rehab.record_failures(book,rows(book,'_history'),now)
     # Rebuild the dedup index from recent real attempts before administrative pruning.
     # This also protects migrated books whose seen index is missing/incomplete.
     for a in list(book.get('v168_probes',{}).values())+book.get('v168_probe_history',[])+book.get('v168_probe_unfilled',[]):
@@ -942,9 +946,26 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True,manual_requests=(),f
                     if option['money_ok']:c['_v178_pair_sizing']=z
                     option.update(v1711_regime=meta['v1711_regime'],v1711_local_expansion=meta['v1711_local_expansion'])
                     if actual is not None:option.update(net_tp_usd=actual['v168_net_tp_usd'],planned_loss_usd=actual['portfolio_reserved_risk_usd'],risk_status=actual.get('v171_risk_status'))
+                    # Old A-policy health may reject this episode. Only a
+                    # newly confirmed exact B/C arm with independent OOS evidence
+                    # can compete for the primary PAPER slot; all live gates remain.
+                    if option['money_ok'] and meta['status'] in rehab.LEGACY_REASONS and risk_slots(book,now,cap)['free_slots']:
+                        for challenger,activation in rehab.candidates(book,c,rows(book,'_history'),now):
+                            cm=dna.admission(challenger,z,evidence_history,now,htf_ctx,local,evidence_cache=dna_cache,btc_pressure=(state.get('btc_macro') or {}).get('pressure'),rel_alpha=base.get('relative_alpha'),btc_macro=state.get('btc_macro'),validated_challenger=True)
+                            if not cm['eligible']:continue
+                            cm['v180_activation']=activation
+                            challenger['v167_expected']=cm
+                            cz=size(challenger,book,cap)
+                            if cz is None:continue
+                            challenger['sizing']=cz;challenger['rank_score']=cm['v171_rank']
+                            cm.update(net_tp_usd=cz['v168_net_tp_usd'],planned_loss_usd=cz['portfolio_reserved_risk_usd'])
+                            pool.append(challenger)
+                            option['v180_challenger']={'arm':activation['arm'],'status':'ELIGIBLE','holdout_n':activation['holdout_n']}
+                            route_diag[name]='V180_CHALLENGER_ELIGIBLE'
+                            break
                     if actual is None or not meta['eligible']:
                         reason=c.get('alpha_execution_reason') if actual is None else meta['status'];option['reason']=reason;rejections.append(reason)
-                        if route_diag.get(name)!='ELIGIBLE':route_diag[name]=reason
+                        if route_diag.get(name) not in ('ELIGIBLE','V180_CHALLENGER_ELIGIBLE'):route_diag[name]=reason
                         continue
                     c['sizing']=actual;meta.update(net_tp_usd=actual['v168_net_tp_usd'],planned_loss_usd=actual['portfolio_reserved_risk_usd']);c['rank_score']=meta['v171_rank'];option.update(eligible=True,admission=meta['status'],decision_rank=list(quality_rank(c)))
                     pool.append(c);route_diag[name]='ELIGIBLE';d['expected']=meta;continue
@@ -1076,6 +1097,7 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True,manual_requests=(),f
     summary=dict(mode='PAPER_SEPARATE_ACCOUNT',started_ts=book['started_ts'],asof_ts=now,cycles=book['cycles'],initial_deposit=starting_balance(book),balance_usdt=bal,equity_usdt=eq,realised_usdt=net,policy_realised_usdt=net-float(book.get(CAPITAL_KEY,{}).get('pre_upgrade_realised_usdt',0.)),capital_migration=dict(book.get(CAPITAL_KEY,{})),trades=n,wins=wins,wr_pct=100*wins/n if n else None,pf=gp/gl if gl else None,scan_mdd_usdt=book['mdd'],reserved_usdt=used,risk_budget_usdt=cap['risk_usd'],risk_policy='V168_SINGLE_RISK',max_positions=MAX_POSITIONS,max_unprotected=MAX_UNPROTECTED,position_margin_usdt=POSITION_MARGIN,max_trade_risk_usdt=MAX_RISK,**slots,free_margin_usdt=max(0.,cap['deposit_usdt']-margin),reserved_notional_usdt=nom,margin_used_usdt=margin,notional_cap_usdt=cap['notional_usd'],over_cap=slots['unprotected_count']>MAX_UNPROTECTED or len(active)>MAX_POSITIONS or used>cap['risk_usd']+1e-6 or nom>cap['notional_usd']+1e-6 or margin>cap['deposit_usdt']+1e-6,open_count=len(active),open_positions=[{**{k:a.get(k) for k in ('symbol','side','entry','stop','tp','phase','pnl_usd','v167_route','v167_expected','v168_tp_band','v168_barrier_count','v171_runner','v171_asset_class','v171_entry','v171_locked','v177_two_step_limit','v177_limit_stage','v177_distal_entry','v177_prox_entry','v177_prox_risk','v177_repriced_ts','v177_reversal_risk','v177_reversal_risk_ts')},'planned_loss_usd':exposure(a,now)[0],'locked_profit_usd':locked_profit(a,now),'net_tp_usd':a['sizing']['v168_net_tp_usd']} for a in active],recent_closed=sorted(hist,key=lambda h:h['closed_ts'],reverse=True)[:3],weekly_closed_usdt=sum(h['net_usd'] for h in hist if h['closed_ts']>=cut) if covered else None,weekly_full=covered and book['started_ts']<=cut,v168=diag,shadow_open=len(book.get('v168_probes',{})),shadow_closed=len(book.get('v168_probe_history',[])),allow_new=allow_new,quiet_hours_active=quiet_hours,quiet_hours_window=f'{_q_start:02d}:00-{_q_end:02d}:00 Europe/Kyiv',admissions=book.get('admissions',0),extra_spread_bps=4)
     summary['v178_paired_entry']=paired.summary(book)
     summary['v179_setup_optimizer']=optimizer.summary(book,ROUTES,now)
+    summary['v180_rehabilitation']=rehab.summary(book,ROUTES,rows(book,'_history'),now)
     summary['potential_calibration']=potential.calibration(hist+book.get('v168_probe_history',[]),now)
     summary['potential_policy']='V1711_ASSET_DNA_PAPER' if dna.enabled() else 'V170_UNIFIED_CONFLUENCE_PAPER' if confluence.enabled() else 'V1688_CONDITIONED_STRUCTURE_PAPER'
     summary['structural_pilot_enabled']=decision.enabled()

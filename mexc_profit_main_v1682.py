@@ -51,6 +51,13 @@ def publish(sc,state,memory):
     from mexc_profit_v168 import ROUTES as V168_ROUTES, old_evidence as v168_old_evidence
     _q_hist=[h for h in rows(book,'_history') if v168_old_evidence(h)]+[h for h in book.get('v168_probe_history',[]) if v168_old_evidence(h)]
     state['quarantine_monitor']=dna.quarantine_monitor_update(V168_ROUTES,_q_hist,now,memory)
+    _rehab=summary.get('v180_rehabilitation',{}) if valid else {}
+    for r in state['quarantine_monitor']['routes']:
+        if r['route'] in _rehab.get('routes',{}):
+            r['v180_rehabilitation']=_rehab['routes'][r['route']]
+            if r['in_quarantine'] and _rehab.get('enabled'):
+                r['reason_ua']+=' · A/B/C: '+('сценарій готовий до PAPER-випробування' if r['v180_rehabilitation']['state']=='EVIDENCE_READY' else 'навчання окремого сценарію')
+    state['quarantine_monitor']['v180_enabled']=bool(_rehab.get('enabled'))
     cap=budget(book)
     state['main_policy']['initial_balance_usdt']=cap['initial_balance_usdt']
     state['defaults']={'deposit_usdt':cap['deposit_usdt'],'risk_pct':100*MAX_RISK/POSITION_MARGIN,'max_leverage':MAX_LEVERAGE,'min_leverage':MIN_LEVERAGE,'position_margin_usdt':POSITION_MARGIN,'max_positions':MAX_POSITIONS}

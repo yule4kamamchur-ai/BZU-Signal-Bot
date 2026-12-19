@@ -226,7 +226,7 @@ def _shadow_matches_calibration(h, calib):
             return False
     return True
 
-def admission(c,z,history,now,htf=None,local=None,*,evidence_cache=None,btc_pressure=None,rel_alpha=None,btc_macro=None):
+def admission(c,z,history,now,htf=None,local=None,*,evidence_cache=None,btc_pressure=None,rel_alpha=None,btc_macro=None,validated_challenger=False):
     ev=evidence_cache.get(c) if evidence_cache is not None else evidence(c,history,now);cls=asset_class(c['symbol']);preferred=c['v167_route'] in PREF[cls]
     # Adaptive Route Health: aggregate deduplicated outcomes (including Shadow probes) chronologically.
     ra_rows=evidence_cache.by_route.get(c['v167_route'],()) if evidence_cache is not None else [h for h in history if h.get('v167_route')==c['v167_route']]
@@ -268,19 +268,19 @@ def admission(c,z,history,now,htf=None,local=None,*,evidence_cache=None,btc_pres
     # An isolated M1 ignition is not enough: require a directional M5 leg.
     # Range sweeps retain independent entry logic, and new BOS can exit a flat.
     reason=None
-    if (ev['exact_effective_n']>=12 and ev['exact_mean_r']<=-.25) or (ev['route_exact_effective_n']>=3 and ev['route_exact_mean_r']<=-.35) or (ev['route_exact_effective_n']>=2 and ev['route_exact_wins']==0 and ev['route_exact_sum_r']<=-1.6):
+    if not validated_challenger and ((ev['exact_effective_n']>=12 and ev['exact_mean_r']<=-.25) or (ev['route_exact_effective_n']>=3 and ev['route_exact_mean_r']<=-.35) or (ev['route_exact_effective_n']>=2 and ev['route_exact_wins']==0 and ev['route_exact_sum_r']<=-1.6)):
         reason='V171_NEGATIVE_EXACT_POLICY'
-    elif route_quarantined and not (route=='MEMORY_RETEST' and htf.get('side')==side and (regime=='TREND' or expansion)):
+    elif not validated_challenger and route_quarantined and not (route=='MEMORY_RETEST' and htf.get('side')==side and (regime=='TREND' or expansion)):
         reason='V171_SHADOW_QUARANTINE'
-    elif ev['n']>=8 and ev['observed_mean_r']<=-.35 and ev['prior_wr']<=.25 and not (ev['route_exact_effective_n']>=8 and ev['route_exact_mean_r']>0):
+    elif not validated_challenger and ev['n']>=8 and ev['observed_mean_r']<=-.35 and ev['prior_wr']<=.25 and not (ev['route_exact_effective_n']>=8 and ev['route_exact_mean_r']>0):
         reason='V1711_PRIOR_ROUTE_WEAK'
-    elif health=='PROBATION_REHABILITATED' and calib['limit_only'] and c.get('order_type')=='MARKET':
+    elif not validated_challenger and health=='PROBATION_REHABILITATED' and calib['limit_only'] and c.get('order_type')=='MARKET':
         reason='V171_CALIB_LIMIT_ONLY'
-    elif health=='PROBATION_REHABILITATED' and calib['require_htf_trend'] and not (regime=='TREND' and htf.get('side')==side):
+    elif not validated_challenger and health=='PROBATION_REHABILITATED' and calib['require_htf_trend'] and not (regime=='TREND' and htf.get('side')==side):
         reason='V171_CALIB_NEEDS_TREND'
-    elif health=='PROBATION_REHABILITATED' and calib['strict_expansion'] and not (strict_exp or is_sweep):
+    elif not validated_challenger and health=='PROBATION_REHABILITATED' and calib['strict_expansion'] and not (strict_exp or is_sweep):
         reason='V171_CALIB_NEEDS_STRONG_EXPANSION'
-    elif probation and not (expansion or is_sweep):
+    elif not validated_challenger and probation and not (expansion or is_sweep):
         reason='V171_PROBATION_NEEDS_EXPANSION'
     elif route=='MEMORY_RETEST' and not (htf.get('side')==side and (regime=='TREND' or expansion)):
         reason='V171_MEMORY_RETEST_NEEDS_TREND'
@@ -325,7 +325,7 @@ def admission(c,z,history,now,htf=None,local=None,*,evidence_cache=None,btc_pres
     if probation:score-=(.75 if rehabilitated else 1.0)
     if regime=='FLAT' and not is_sweep:score-=.5
     eligible=reason is None
-    return {'eligible':eligible,'status':reason or ('V176_MODERATE_ALPHA_MARKET' if (moderate_market_ok and not preferred and not nonpref_market_proven) else ('V171_REHABILITATED_PROBATION' if rehabilitated else ('V171_PROBATION_STRICT' if probation else 'V1711_ASSET_DNA_PAPER'))),'v171_route_health':health,'v1711_regime':regime,'v1711_local_expansion':expansion,'expected_r':0.,'expected_usd':0.,'p_fill':1.,'p_target':None,'v171_rank':score,'v171_evidence':ev,'v171_preferred':preferred,'net_tp_usd':z['v168_net_tp_usd'],'planned_loss_usd':z['portfolio_reserved_risk_usd'],'validated':False,'n':ev['exact_n'],'effective_n':ev['exact_effective_n']}
+    return {'eligible':eligible,'status':reason or ('V180_OPTIMIZED_PROBATION' if validated_challenger else 'V176_MODERATE_ALPHA_MARKET' if (moderate_market_ok and not preferred and not nonpref_market_proven) else ('V171_REHABILITATED_PROBATION' if rehabilitated else ('V171_PROBATION_STRICT' if probation else 'V1711_ASSET_DNA_PAPER'))),'v171_route_health':health,'v1711_regime':regime,'v1711_local_expansion':expansion,'expected_r':0.,'expected_usd':0.,'p_fill':1.,'p_target':None,'v171_rank':score,'v171_evidence':ev,'v171_preferred':preferred,'net_tp_usd':z['v168_net_tp_usd'],'planned_loss_usd':z['portfolio_reserved_risk_usd'],'validated':False,'n':ev['exact_n'],'effective_n':ev['exact_effective_n']}
 
 def trend_series(item,now):
     from types import SimpleNamespace
