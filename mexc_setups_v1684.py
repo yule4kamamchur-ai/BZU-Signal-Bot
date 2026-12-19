@@ -120,7 +120,7 @@ def select(sc, base, series, spec, now, consumed):
                     'regime': 'TREND' if trend == s else 'TRANSITION',
                     'signal_id': f"{base['symbol']}:{s}:{route}:{tf}:{known}",
                     'signal_event_key': event, 'signal_known_ts': known,
-                    'trigger_tf': 'M5', 'setup_timeframe': tf, 'trigger_ts': rows[-1].ts,
+                    'trigger_tf': tf, 'setup_timeframe': tf, 'trigger_ts': rows[-1].ts,
                     'rr': rr, 'net_rr_estimate': rr, 'net_rr': rr, 'score': 80,
                     'valid': True, 'rejection_codes': [], 'structural_stop': anchor,
                     'reference': q, 'retest_level': e, 'alpha_limit_strict': True,

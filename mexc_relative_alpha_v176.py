@@ -116,7 +116,15 @@ def compute_relative_alpha(bars_15m, btc_bars_15m, relative_strength=None) -> di
     a_map = {_bar_ts(b): _bar_close(b) for b in bars_15m}
     b_map = {_bar_ts(b): _bar_close(b) for b in btc_bars_15m}
     common_ts = sorted(set(a_map) & set(b_map))
-    if len(common_ts) < MIN_MATCHED_RETURNS + 1:
+    if not common_ts or common_ts[-1]!=max(a_map) or common_ts[-1]!=max(b_map):
+        return base
+    # Never stitch returns across missing intervals or stale endpoints.
+    step=900_000 if common_ts[-1]>10**11 or any(y-x==900_000 for x,y in zip(common_ts,common_ts[1:])) else 900
+    i=len(common_ts)-1
+    while i>0 and common_ts[i]-common_ts[i-1]==step and all(math.isfinite(v) and v>0 for v in (a_map[common_ts[i-1]],b_map[common_ts[i-1]])):
+        i-=1
+    common_ts=common_ts[i:]
+    if len(common_ts) < MIN_MATCHED_RETURNS + 1 or not all(math.isfinite(v) and v>0 for v in (a_map[common_ts[-1]],b_map[common_ts[-1]])):
         return base
 
     btc_rets: list[float] = []
@@ -154,8 +162,8 @@ def compute_relative_alpha(bars_15m, btc_bars_15m, relative_strength=None) -> di
 
     alpha_30m = _window_alpha(BARS_30M, BARS_30M)
     alpha_1h = _window_alpha(BARS_1H, BARS_1H)
-    alpha_4h = _window_alpha(BARS_4H, 12)
-    alpha_24h = _window_alpha(BARS_24H, 48)  # informational only
+    alpha_4h = _window_alpha(BARS_4H, BARS_4H)
+    alpha_24h = _window_alpha(BARS_24H, BARS_24H)  # informational only
     btc_ret_15m = round(btc_rets[-1], 3) if n >= 1 else None
     btc_ret_30m = round(sum(btc_rets[-BARS_30M:]), 3) if n >= BARS_30M else None
     btc_ret_1h = round(sum(btc_rets[-BARS_1H:]), 3) if n >= BARS_1H else None

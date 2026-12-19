@@ -162,6 +162,12 @@ def _atr_pct(bars, period=14):
     return sum(trs) / len(trs) if trs else None
 
 
+def _contiguous_tail(bars,step):
+    bars=sorted(bars,key=lambda b:b.ts)
+    i=len(bars)-1
+    while i>0 and bars[i].ts-bars[i-1].ts==step:i-=1
+    return bars[i:] if bars else []
+
 def _bar_ret(bars, lookback, live_price=None):
     if not bars or len(bars) <= lookback:
         return None
@@ -205,16 +211,19 @@ def evaluate_pressure(btc_macro, bars_15m, bars_1h, instruments=None, now=None):
     else:
         b15_closed, b1_closed = b15, b1
 
-    ret_15m = _bar_ret(b15_closed, 1, price)
+    # Fixed horizons end at the same last closed bar, not the current tick.
+    b15_closed=_contiguous_tail(b15_closed,900000)
+    b1_closed=_contiguous_tail(b1_closed,3600000)
+    ret_15m = _bar_ret(b15_closed, 1)
     if ret_15m is None and len(b15_closed) >= 1 and b15_closed[-1].open > 0:
-        cur = price if (finite(price) and price > 0) else b15_closed[-1].close
+        cur = b15_closed[-1].close
         ret_15m = 100.0 * (cur / b15_closed[-1].open - 1.0)
-    ret_1h = _bar_ret(b15_closed, 4, price)
+    ret_1h = _bar_ret(b15_closed, 4)
     if ret_1h is None:
-        ret_1h = _bar_ret(b1_closed, 1, price)
-    ret_4h = _bar_ret(b15_closed, 16, price)
+        ret_1h = _bar_ret(b1_closed, 1)
+    ret_4h = _bar_ret(b15_closed, 16)
     if ret_4h is None:
-        ret_4h = _bar_ret(b1_closed, 4, price)
+        ret_4h = _bar_ret(b1_closed, 4)
 
     atr15 = _atr_pct(b15_closed)
     atr1h = _atr_pct(b1_closed)
@@ -223,13 +232,14 @@ def evaluate_pressure(btc_macro, bars_15m, bars_1h, instruments=None, now=None):
     z_4h = (ret_4h / max(0.10, atr1h * 2.0)) if (ret_4h is not None and atr1h is not None) else None
     vwap_dist = (100.0 * (price / vwap - 1.0)) if (finite(price) and finite(vwap) and vwap > 0) else None
 
-    # Determine dominant pressure direction (-1 drop, +1 rally)
-    anchor_val = ret_15m if (ret_15m is not None and abs(ret_15m) >= cfg['shock_15m_pct']) else (ret_1h if ret_1h is not None else (ret_4h or 0.0))
-    if abs(anchor_val) < 1e-9:
-        pressure_side = int(macro.get('side') or 0)
-    else:
-        pressure_side = 1 if anchor_val > 0 else -1
-    breadth = _alt_breadth(instruments, pressure_side)
+    # Direction belongs to the horizon that actually triggered the shock.
+    shock_15 = ret_15m is not None and abs(ret_15m)>=cfg['shock_15m_pct']
+    shock_z15 = z_15m is not None and abs(z_15m)>=cfg['z15_shock']
+    shock_4h = ret_4h is not None and abs(ret_4h)>=cfg['shock_4h_pct']
+    cause='M15_SHOCK' if shock_15 or shock_z15 else 'H4_SHOCK' if shock_4h else 'H1_PRESSURE'
+    anchor_val=ret_15m if cause=='M15_SHOCK' else ret_4h if cause=='H4_SHOCK' else ret_1h
+    pressure_side=(1 if anchor_val>0 else -1) if anchor_val else int(macro.get('side') or 0)
+    breadth=_alt_breadth(instruments,pressure_side)
 
     if not pressure_enabled() or macro.get('state') == 'UNKNOWN' or (ret_15m is None and ret_1h is None and ret_4h is None):
         return dict(enabled=pressure_enabled(), level=0, pressure_side=0, status='CALM',
@@ -249,7 +259,7 @@ def evaluate_pressure(btc_macro, bars_15m, bars_1h, instruments=None, now=None):
     raw_tier2 = shock_15 or shock_z15 or shock_4h or shock_sync
 
     # Check Exhaustion / Rebound Release (Step 1: release Tier 2 hard veto)
-    shock_side = 1 if ((ret_4h or ret_1h or 0.0) > 0) else (-1 if ((ret_4h or ret_1h or 0.0) < 0) else pressure_side)
+    shock_side=pressure_side
     rebound_trigger = (
         shock_side in (-1, 1) and (
             (ret_15m is not None and shock_side * ret_15m <= -cfg['rebound_15m_pct']) or
@@ -292,6 +302,7 @@ def evaluate_pressure(btc_macro, bars_15m, bars_1h, instruments=None, now=None):
         enabled=True,
         level=level,
         pressure_side=pressure_side,
+        pressure_cause=cause if level else 'NONE',
         status=status,
         label_ua=label_ua,
         alert_title=alert_title,

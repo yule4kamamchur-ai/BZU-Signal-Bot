@@ -19,7 +19,8 @@ def positions(memory):
     books=memory.get(KEY,{}).get("books",{})
     from mexc_position_v1715 import compare_positions,enabled as position_enabled
     comparisons=compare_positions(books.get('V168_PROFIT_5_7',{})) if position_enabled() else []
-    return comparisons+[b[k+'_active'] for b in books.values() for k in b.get("_v167_slots",SLOTS) if b.get(k+'_active')]+[a for b in books.values() for a in b.get("v168_probes",{}).values()]
+    from mexc_paired_entry_v178 import positions as pair_positions
+    return comparisons+pair_positions(books.get('V168_PROFIT_5_7',{}))+[b[k+'_active'] for b in books.values() for k in b.get("_v167_slots",SLOTS) if b.get(k+'_active')]+[a for b in books.values() for a in b.get("v168_probes",{}).values()]
 
 def bars(sc,rows):
     return [sc.Bar(int(b['t'])*1000,float(b['o']),float(b['h']),float(b['l']),float(b['c']),float(b.get('v',0))) for b in rows]
