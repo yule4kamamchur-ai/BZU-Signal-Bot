@@ -1173,7 +1173,7 @@ def _advance_single_slot(
                     }
                 active = {
                     "phase": "PENDING_LIMIT" if pending else "OPEN",
-                    **{k:pick[k] for k in ("alpha_profile","alpha_exit_policy","alpha_limit_strict","v167_route","v167_expected","v168_tp_band","v168_barrier_count","v168_barrier_class","v1684_policy","v1684_predicted_tp","v1684_raw_tp","setup_timeframe","v1685_features","v1686_zone","v1686_target_zone","v1688_projection","target_kind","v171_runner","v171_asset_class","v171_entry","v1713_policy") if k in pick},
+                    **{k:pick[k] for k in ("alpha_profile","alpha_exit_policy","alpha_limit_strict","v167_route","v167_expected","v168_tp_band","v168_barrier_count","v168_barrier_class","v1684_policy","v1684_predicted_tp","v1684_raw_tp","setup_timeframe","v1685_features","v1686_zone","v1686_target_zone","v1688_projection","target_kind","v171_runner","v171_asset_class","v171_entry","v1713_policy","v177_two_step_limit","v177_limit_stage","v177_distal_entry","v177_prox_entry","v177_prox_risk","v177_repriced_ts") if k in pick},
                     "placed_ts":now_ms,"processed_until_ts":now_ms,"expires_ts":now_ms+int(pick.get("limit_ttl_min") or 8)*60000,
                     "stop_effective_ts":now_ms,"quality":"OBSERVED_M1",
                     "alignment_tier":pick.get("alignment_tier"),"risk_multiplier":pick.get("risk_multiplier"),
@@ -1266,6 +1266,7 @@ def _advance_single_slot(
             opened_ts=active.get("opened_ts"), opened_kyiv=active.get("opened_kyiv"),
             stop_effective_ts=active.get("stop_effective_ts"),
             signal_id=active.get("signal_id"),signal_event_key=active.get("signal_event_key"), phase=active.get("phase","OPEN"),
+            v177_two_step_limit=bool(active.get("v177_two_step_limit")),v177_limit_stage=active.get("v177_limit_stage"),v177_distal_entry=active.get("v177_distal_entry"),v177_prox_entry=active.get("v177_prox_entry"),v177_prox_risk=active.get("v177_prox_risk"),v177_repriced_ts=active.get("v177_repriced_ts"),
             model_schema=active.get("model_schema"),trigger_tf=active.get("trigger_tf"),trigger_offset=active.get("trigger_offset"),
             reason_ua=(
                 ("Smart Maker лімітка очікує відкату (витрати оцінені)" if active.get("maker_pullback") else "Лімітка очікує виконання")

@@ -153,6 +153,19 @@
     M1_NO_M5_CONTEXT:'Ранній сигнал ще не підтверджений', M1_WEAK_REVERSAL:'Слабкий сигнал розвороту',
     LOW_EVIDENCE_SCORE:'Недостатньо ознак для входу', GEOMETRY_OR_EXECUTION:'Непридатні умови входу',
   };
+  function twoStepLimitText(obj) {
+    if (!obj || !obj.v177_two_step_limit || obj.phase !== 'PENDING_LIMIT') return '';
+    const tick = obj.tick || 0.01;
+    const dist = posNum(obj.v177_distal_entry);
+    const prox = posNum(obj.v177_prox_entry);
+    if (obj.v177_limit_stage === 'PROX') {
+      return `КРОК 2/2: PROX ${fmtPrice(prox !== null ? prox : obj.entry, tick)}`;
+    }
+    if (dist !== null && prox !== null) {
+      return `КРОК 1/2: DISTAL ${fmtPrice(dist, tick)} → PROX ${fmtPrice(prox, tick)}`;
+    }
+    return `КРОК 1/2: DISTAL ${fmtPrice(obj.entry, tick)}`;
+  }
   function decisionView(item, stale = false) {
     item = item || {};
     const status = item.status, side = Number(item.side || 0), wave = Number(item.observed_wave_side || item.wave_side || 0);
@@ -162,9 +175,11 @@
     const usableLevels = posNum(item.entry) !== null && posNum(item.stop) !== null && posNum(item.tp) !== null;
     if (status === 'IN_TRADE') {
       const pending = item.phase === 'PENDING_LIMIT';
+      const twoStep = pending ? twoStepLimitText(item) : '';
       return {label:pending?'ЛІМІТКА ОЧІКУЄ':'В УГОДІ',cls:pending?'ms-pill-watch':'ms-pill-intrade',
         direction:sideLabel||'—',directionSide:side,actionable:true,showLevels:usableLevels,
-        reason:!fresh?(pending?'Заявка в журналі · дані несвіжі':'Позиція в журналі · дані несвіжі'):pending?'Лімітна заявка ще не виконана':'Позиція відкрита в PAPER',extra:item.grandfathered_5_7?'Позиція попередньої політики — супровід без збільшення ризику':''};
+        reason:!fresh?(pending?'Заявка в журналі · дані несвіжі':'Позиція в журналі · дані несвіжі'):pending?(twoStep || 'Лімітна заявка ще не виконана'):'Позиція відкрита в PAPER',
+        extra:item.grandfathered_5_7?'Позиція попередньої політики — супровід без збільшення ризику':(pending && twoStep ? 'Один ордер: спершу DISTAL, при відскоку від PROX — одна перестановка' : '')};
     }
     if (!fresh) return {label:'ДАНІ НЕСВІЖІ',cls:'ms-pill-wait',direction:'—',directionSide:0,actionable:false,showLevels:false,reason:'Чекаємо актуальний аналіз',extra:''};
     if (status === 'READY' && usableLevels && sideLabel && item.valid !== false && !item.research_variant) {
@@ -1095,8 +1110,9 @@
       const sideTxt = side === 1 ? 'LONG' : 'SHORT';
       const tick = act.tick || 0.01;
       if (act.phase === 'PENDING_LIMIT') {
-        badge.textContent = act.maker_pullback ? 'MAKER ЛІМІТКА (FEE EST.)' : 'ЛІМІТКА ОЧІКУЄ';
-        title.textContent = `${act.label} · ${sideTxt} @ ${fmtPrice(act.entry, tick)} USDT`;
+        const twoStep = twoStepLimitText(act);
+        badge.textContent = twoStep ? (act.v177_limit_stage === 'PROX' ? 'ЛІМІТКА · КРОК 2/2' : 'ЛІМІТКА · КРОК 1/2') : (act.maker_pullback ? 'MAKER ЛІМІТКА (FEE EST.)' : 'ЛІМІТКА ОЧІКУЄ');
+        title.textContent = twoStep ? `${act.label} · ${sideTxt} · ${twoStep}` : `${act.label} · ${sideTxt} @ ${fmtPrice(act.entry, tick)} USDT`;
         sub.textContent = `SL ${fmtPrice(act.stop, tick)}${act.tp1_enabled && act.tp1 ? ' · TP1 ' + fmtPrice(act.tp1, tick) : ''} · TP ${fmtPrice(act.tp, tick)} · до ${act.expires_ts && act.placed_ts ? Math.round((act.expires_ts-act.placed_ts)/60000) : act.maker_pullback ? '15' : '8'} хв`;
         _renderSlotActionBanner(alertEl, act);
         return;
@@ -1254,7 +1270,7 @@
     _renderSlotCard('ms-slot-metal','ms-slot-metal-badge','ms-slot-metal-title','ms-slot-metal-sub','ms-slot-metal-alert',metalSlot,
       'Немає відкритої угоди по металу','Очікуємо сигнал на металі');
     for(const [key,slot] of [['oil',oilSlot],['cm',cmSlot],['metal',metalSlot]]) {
-      if(slot.active_positions?.length>1) {const el=$('ms-slot-'+key+'-sub');if(el) el.textContent=slot.active_positions.map(a=>`${a.short||a.symbol} ${a.side===1?'LONG':'SHORT'} · ${a.phase==='PENDING_LIMIT'?'LIMIT':fmtSigned(a.pnl_usd)+' USDT'}`).join(' · ');}
+      if(slot.active_positions?.length>1) {const el=$('ms-slot-'+key+'-sub');if(el) el.textContent=slot.active_positions.map(a=>`${a.short||a.symbol} ${a.side===1?'LONG':'SHORT'} · ${a.phase==='PENDING_LIMIT'?(a.v177_two_step_limit?(a.v177_limit_stage==='PROX'?'LIMIT 2/2':'LIMIT 1/2'):'LIMIT'):fmtSigned(a.pnl_usd)+' USDT'}`).join(' · ');}
     }
     if (includeResearch) renderResearch();
     const port=$('ms-portfolio'), budget=latestData?.portfolio;
