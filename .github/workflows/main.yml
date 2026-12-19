@@ -15,6 +15,8 @@ jobs:
       PYTHONUNBUFFERED: '1'
       MEXC_SCAN_INTERVAL_SEC: ${{ vars.MEXC_SCAN_INTERVAL_SEC || '120' }}
       MEXC_FUTURES_BASE: 'https://api.mexc.com'
+      # Temporary owner-approved suspension of the 00:00-07:00 Kyiv entry pause.
+      BZU_QUIET_HOURS_ENABLED: 'false'
       BZU_ALLOW_M1_ENTRY: ${{ vars.BZU_ALLOW_M1_ENTRY || 'true' }}
       BZU_PORTFOLIO_RISK_PCT: ${{ vars.BZU_PORTFOLIO_RISK_PCT || vars.BZU_RISK_PCT || '3' }}
       MEXC_TAKER_FEE_RATE: ${{ vars.MEXC_TAKER_FEE_RATE || '0.0002' }}
@@ -67,7 +69,24 @@ jobs:
           TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
         run: |
           python -m py_compile mexc_universe_v1718.py mexc_multi_scanner.py mexc_storage_v1716.py mexc_storage_v17181.py mexc_lifecycle.py mexc_lifecycle_v172_carry.py mexc_asset_dna_v171.py mexc_asset_dna_v171_carry.py mexc_decision_v1688.py mexc_profit_v168.py mexc_position_v1715.py
-          python mexc_multi_scanner.py --notify
+          # Owner-authorized one-off PAPER close for the exact pre-update ORDI trade.
+          # The normal manual lifecycle uses a fresh executable quote and records MANUAL_CLOSE.
+          REQ_FILE="$RUNNER_TEMP/manual_requests.json"
+          python mexc_manual_v17165.py collect-workflow --memory multi_scanner_memory.json --output "$REQ_FILE" --symbol ORDI_USDT --cancel-pending false --actor "$GITHUB_ACTOR" --run-id "$GITHUB_RUN_ID"
+          python - "$REQ_FILE" <<'PYCODE'
+          import json, sys
+          from pathlib import Path
+          p = Path(sys.argv[1])
+          requests = json.loads(p.read_text())
+          requests = [r for r in requests if r.get("kind") == "CLOSE_OPEN" and r.get("symbol") == "ORDI_USDT" and r.get("opened_ts") == 1797655864138 and r.get("trade_id") == "ORDI_USDT:1:SMC_ACCUMULATION:300000:1797653100000:MARKET"]
+          p.write_text(json.dumps(requests), encoding="utf-8")
+          PYCODE
+          if [ "$(cat "$REQ_FILE")" != '[]' ]; then
+            sleep 4
+            python mexc_multi_scanner.py --notify --drain-only --manual-requests "$REQ_FILE"
+          else
+            python mexc_multi_scanner.py --notify
+          fi
           python mexc_dashboard_events_v1717.py
           python - <<'PYCODE'
           import json, os
