@@ -51,12 +51,53 @@ def _quiet_hours_window():
     return enabled, start_h, end_h
 
 
-def update_reversal_risk(a, btc_macro, now_ms):
+def _bval(b, k_short, k_long, idx):
+    if isinstance(b, dict):
+        v = b.get(k_short)
+        return v if v is not None else b.get(k_long)
+    return b[idx]
+
+
+def _bar_dir(bars, side, n=3):
+    if not isinstance(bars, list) or len(bars) < n + 1:
+        return None
+    try:
+        closes = [float(_bval(b, 'c', 'close', 4)) for b in bars[-(n + 1):]]
+    except (TypeError, ValueError, IndexError):
+        return None
+    if not closes or closes[0] <= 0:
+        return None
+    move = (closes[-1] - closes[0]) / closes[0]
+    opp_bars = sum(1 for i in range(1, len(closes)) if side * (closes[i] - closes[i - 1]) < 0)
+    if side * move < -0.0015 and opp_bars >= max(2, n - 1):
+        return -1
+    if side * move < 0 or opp_bars >= max(2, n - 1):
+        return 0
+    return 1
+
+
+def _bar_structure_break(bars, side, lookback=6):
+    if not isinstance(bars, list) or len(bars) < lookback + 2:
+        return 0
+    try:
+        prev = bars[-(lookback + 1):-1]
+        last_c = float(_bval(bars[-1], 'c', 'close', 4))
+        if side == 1:
+            lvl = min(float(_bval(b, 'l', 'low', 3)) for b in prev)
+            return 2 if last_c < lvl else (1 if last_c <= lvl * 1.002 else 0)
+        lvl = max(float(_bval(b, 'h', 'high', 2)) for b in prev)
+        return 2 if last_c > lvl else (1 if last_c >= lvl * 0.998 else 0)
+    except (TypeError, ValueError, IndexError):
+        return 0
+
+
+def update_reversal_risk(a, btc_macro, now_ms, inst=None):
     if not isinstance(a, dict) or a.get('phase') == 'PENDING_LIMIT':
         return None
     m15_ts = (int(now_ms) // 900000) * 900000
-    if a.get('v177_reversal_risk_ts') == m15_ts and a.get('v177_reversal_risk') is not None:
+    if a.get('v177_reversal_risk_ts') == m15_ts and a.get('v177_reversal_risk') is not None and a.get('v177_reversal_risk_v') == 2:
         return int(a['v177_reversal_risk'])
+    s = int(a.get('side') or 1)
     dec = a.get('v1715_decision') or {}
     run = a.get('v1713_runner_state') or {}
     d5 = dec.get('m5_direction')
@@ -65,21 +106,40 @@ def update_reversal_risk(a, btc_macro, now_ms):
     imp = str(dec.get('impulse') or run.get('impulse') or '')
     st = str(dec.get('state') or '')
     rsn = str(dec.get('reason') or '')
+
+    # Fallback directly to closed M5/M15 candles when v1715_decision is absent
+    c5 = (inst or {}).get('candles_5m') if isinstance(inst, dict) else None
+    c15 = (inst or {}).get('candles_15m') if isinstance(inst, dict) else None
+    if d5 is None:
+        d5 = _bar_dir(c5, s, n=4)
+    if d15 is None:
+        d15 = _bar_dir(c15, s, n=3)
+
     score = 0
+    # 1) Short-term momentum (M5, max 25)
     if d5 == -1 or imp in ('REVERSAL_RISK', 'EXHAUSTED'):
         score += 25
     elif d5 == 0 or imp == 'WEAKENING':
         score += 12
+    # 2) Working TF structure (M15/H1, max 25)
     if d15 == -1:
         score += 25
     elif d15 == 0 and dh == -1:
         score += 18
     elif d15 == 0:
         score += 10
+    # 3) Structure break / decision state (max 20)
     if st == 'EXIT' or rsn in ('STRUCTURE_BREAK', 'LOCAL_REVERSAL_CONFIRMED', 'THESIS_INVALIDATED'):
         score += 20
     elif st == 'REVIEW' and rsn == 'STRUCTURE_AT_RISK':
         score += 12
+    else:
+        brk = _bar_structure_break(c15, s, lookback=6)
+        if brk == 2:
+            score += 20
+        elif brk == 1:
+            score += 10
+    # 4) Position drawdown from peak or entry (max 15)
     peak = float(a.get('peak_r') or 0.0)
     cur_r = float(a.get('pnl_r') or 0.0)
     if peak >= 0.7:
@@ -88,10 +148,21 @@ def update_reversal_risk(a, btc_macro, now_ms):
             score += 15
         elif lost >= 0.3:
             score += 8
+    elif cur_r <= -0.5:
+        score += 15
+    elif cur_r <= -0.2 or (peak >= 0.3 and cur_r < 0):
+        score += 10
+    elif cur_r < 0:
+        score += 5
+    # 5) BTC headwind (max 15) — read real btc_macro.pressure keys first
     bm = btc_macro if isinstance(btc_macro, dict) else {}
-    s = int(a.get('side') or 1)
-    r15 = bm.get('btc_ret_15m_pct')
-    r1h = bm.get('btc_ret_1h_pct')
+    bp = bm.get('pressure') if isinstance(bm.get('pressure'), dict) else {}
+    r15 = bp.get('ret_15m')
+    r1h = bp.get('ret_1h')
+    if r15 is None:
+        r15 = bm.get('btc_ret_15m_pct')
+    if r1h is None:
+        r1h = bm.get('btc_ret_1h_pct')
     if r15 is None and isinstance(bm.get('metrics'), dict):
         r15 = bm['metrics'].get('btc_ret_15m_pct')
         r1h = bm['metrics'].get('btc_ret_1h_pct')
@@ -104,6 +175,7 @@ def update_reversal_risk(a, btc_macro, now_ms):
     val = int(max(0, min(100, round(score))))
     a['v177_reversal_risk'] = val
     a['v177_reversal_risk_ts'] = m15_ts
+    a['v177_reversal_risk_v'] = 2
     hist = a.setdefault('v177_risk_history', [])
     if not hist or hist[-1].get('ts') != m15_ts:
         hist.append({'ts': m15_ts, 'risk': val})
@@ -990,7 +1062,7 @@ def update(sc,book,state,inputs,transfers=(),allow_new=True,manual_requests=(),f
     active=positions(book);bal,eq=account_equity(book);book['peak']=max(book.get('peak',starting_balance(book)),eq);book['mdd']=max(book.get('mdd',0),book['peak']-eq);used,nom,margin=reservations(book,now);cap=budget(book);cut=now-7*DAY;covered=book.get('archived_last_closed_ts',0)<cut
     slots=risk_slots(book,now,cap)
     for a in active:
-        if a.get('phase')!='PENDING_LIMIT':update_reversal_risk(a,state.get('btc_macro'),now)
+        if a.get('phase')!='PENDING_LIMIT':update_reversal_risk(a,state.get('btc_macro'),now,inst=next((x for x in (state.get('instruments') or []) if x.get('symbol')==a.get('symbol')),None))
         diag.setdefault(a['symbol'],{}).update(disposition='PENDING_LIMIT' if a['phase']=='PENDING_LIMIT' else 'IN_TRADE',route=a.get('v167_route'),expected=a.get('v167_expected'))
     summary=dict(mode='PAPER_SEPARATE_ACCOUNT',started_ts=book['started_ts'],asof_ts=now,cycles=book['cycles'],initial_deposit=starting_balance(book),balance_usdt=bal,equity_usdt=eq,realised_usdt=net,policy_realised_usdt=net-float(book.get(CAPITAL_KEY,{}).get('pre_upgrade_realised_usdt',0.)),capital_migration=dict(book.get(CAPITAL_KEY,{})),trades=n,wins=wins,wr_pct=100*wins/n if n else None,pf=gp/gl if gl else None,scan_mdd_usdt=book['mdd'],reserved_usdt=used,risk_budget_usdt=cap['risk_usd'],risk_policy='V168_SINGLE_RISK',max_positions=MAX_POSITIONS,max_unprotected=MAX_UNPROTECTED,position_margin_usdt=POSITION_MARGIN,max_trade_risk_usdt=MAX_RISK,**slots,free_margin_usdt=max(0.,cap['deposit_usdt']-margin),reserved_notional_usdt=nom,margin_used_usdt=margin,notional_cap_usdt=cap['notional_usd'],over_cap=slots['unprotected_count']>MAX_UNPROTECTED or len(active)>MAX_POSITIONS or used>cap['risk_usd']+1e-6 or nom>cap['notional_usd']+1e-6 or margin>cap['deposit_usdt']+1e-6,open_count=len(active),open_positions=[{**{k:a.get(k) for k in ('symbol','side','entry','stop','tp','phase','pnl_usd','v167_route','v167_expected','v168_tp_band','v168_barrier_count','v171_runner','v171_asset_class','v171_entry','v171_locked','v177_two_step_limit','v177_limit_stage','v177_distal_entry','v177_prox_entry','v177_prox_risk','v177_repriced_ts','v177_reversal_risk','v177_reversal_risk_ts')},'planned_loss_usd':exposure(a,now)[0],'locked_profit_usd':locked_profit(a,now),'net_tp_usd':a['sizing']['v168_net_tp_usd']} for a in active],recent_closed=sorted(hist,key=lambda h:h['closed_ts'],reverse=True)[:3],weekly_closed_usdt=sum(h['net_usd'] for h in hist if h['closed_ts']>=cut) if covered else None,weekly_full=covered and book['started_ts']<=cut,v168=diag,shadow_open=len(book.get('v168_probes',{})),shadow_closed=len(book.get('v168_probe_history',[])),allow_new=allow_new,quiet_hours_active=quiet_hours,quiet_hours_window=f'{_q_start:02d}:00-{_q_end:02d}:00 Europe/Kyiv',admissions=book.get('admissions',0),extra_spread_bps=4)
     summary['potential_calibration']=potential.calibration(hist+book.get('v168_probe_history',[]),now)
