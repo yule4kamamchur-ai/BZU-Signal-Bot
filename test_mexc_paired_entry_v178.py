@@ -88,7 +88,7 @@ class PairTests(unittest.TestCase):
         book={};c=candidate()
         self.assertTrue(p.register(book,c,T))
         self.assertFalse(p.register(book,c,T))
-        pair=next(iter(book[p.KEY]['active'].values()));a,b=pair['arms'].values()
+        pair=next(iter(book[p.KEY]['active'].values()));a,b=(pair['arms'][k] for k in ('A','B'))
         for key in ('entry','stop','tp','risk','sizing'):
             self.assertEqual(a[key],b[key])
         item=dict(candles_1m=[bar(T,102,102.5,99.5,101.5)],quote_valid=True,bid=101.4,ask=101.5,quote_ts=T+60000)

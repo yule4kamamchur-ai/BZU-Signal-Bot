@@ -8,6 +8,7 @@ import os
 from copy import deepcopy
 from statistics import fmean, median
 from mexc_opportunity import cost_r, funding_accrual
+import mexc_setup_optimizer_v179 as opt
 
 KEY='v178_pairs'
 STEP=60000
@@ -82,7 +83,8 @@ def positions(book):
             if a.get('status') not in ('closed','expired','censored')]
 
 def _comparable(p):
-    return all(a.get('status') in ('closed','expired') for a in p['arms'].values())
+    # Preserve A/B evidence even when a new C challenger is censored.
+    return all(p['arms'].get(k,{}).get('status') in ('closed','expired') for k in ('A','B'))
 
 def learn(rows,key,now):
     matched=[p for p in rows if p['group']==key and p['end_ts']<now and _comparable(p)]
@@ -114,7 +116,15 @@ def register(book,c,now,source='INDEPENDENT',active=None):
     # baseline has taker costs, retained conservatively for B's passive limit.
     alt.update(phase='WAIT_RECLAIM',opened_ts=None,processed_until_ts=now,placed_ts=now,order_type='LIMIT',alpha_limit_strict=True,quality='OBSERVED_M1',v178_wait_cursor=(now+STEP-1)//STEP*STEP)
     key=group(c)
-    b['active'][identity]=dict(symbol=c['symbol'],side=c['side'],route=c['v167_route'],group=key,source=source,placed_ts=now,qty=qty,risk_usd=qty*c['risk'],arms={'A':a,'B':alt},context=deepcopy(c['v178_context']),recommendation=learn(b['results'],key,now))
+    pair=dict(symbol=c['symbol'],side=c['side'],route=c['v167_route'],group=key,source=source,placed_ts=now,qty=qty,risk_usd=qty*c['risk'],arms={'A':a,'B':alt},context=deepcopy(c['v178_context']),recommendation=learn(b['results'],key,now))
+    if opt.enabled():
+        plan=opt.plan(c,now)
+        if plan is not None:
+            pair.update(v179_plan=plan,original_order_type=c['order_type'])
+            pair['arms']['C']=opt.make_arm(a,plan,now)
+            pair['v179_recommendation']=opt.recommend(b['results'],pair,now)
+            _count(b,'v179_registered')
+    b['active'][identity]=pair
     b['seen'][identity]=now;_count(b,'registered')
     return True
 
@@ -122,9 +132,25 @@ def register_candidates(book,selected,candidates,now):
     b=_book(book)
     b['seen']={k:v for k,v in b['seen'].items() if now-v<7*DAY or k in b['active']}
     n=int(bool(selected and register(book,selected,now,'SELECTED',book.get('v168_'+selected['symbol'].lower()+'_active'))))
+    if not opt.enabled():
+        for c in candidates:
+            if n>=MAX_NEW or len(b['active'])>=MAX_ACTIVE:break
+            if c is not selected and register(book,c,now):n+=1
+        return
+    # Balance research capacity by route, preserving the existing within-route
+    # ranking. This affects only shadow registration, never the primary pool.
+    from collections import Counter,deque
+    counts=Counter(p['route'] for p in list(b['active'].values())+b['results'])
+    buckets={}
     for c in candidates:
-        if n>=MAX_NEW or len(b['active'])>=MAX_ACTIVE:break
-        if c is not selected and register(book,c,now):n+=1
+        if c is not selected and c.get('_v178_pair_sizing') and c.get('v178_origin'):
+            buckets.setdefault(c['v167_route'],deque()).append(c)
+    while buckets and n<MAX_NEW and len(b['active'])<MAX_ACTIVE:
+        route=min(buckets,key=lambda r:(counts[r],r))
+        c=buckets[route].popleft()
+        if not buckets[route]:del buckets[route]
+        if register(book,c,now):
+            n+=1;counts[route]+=1
 
 def _done(a,status,ts,reason,net=None):
     a.update(status=status,end_ts=ts,reason=reason,net_r=net)
@@ -177,6 +203,8 @@ def advance(sc,book,data,now):
             if item is None:continue
             if a['phase']=='WAIT_RECLAIM':
                 _wait(a,item,now);continue
+            if a['phase']=='WAIT_ROUTE':
+                opt.advance_wait(a,item,now);continue
             res=sc.advance(a,item,now,round_price=sc.round_price,legacy_cursor=p['placed_ts'])
             if not res:
                 if a.get('opened_ts') is not None:funding_accrual(a,item,now)
@@ -196,7 +224,7 @@ def advance(sc,book,data,now):
             _done(a,'closed',ts,res['reason'],net)
         if all(a.get('status') for a in p['arms'].values()):
             result={k:v for k,v in p.items() if k!='arms'}
-            result.update(identity=identity,end_ts=max(a['end_ts'] for a in p['arms'].values()),arms={name:{k:a.get(k) for k in ('status','net_r','reason','quality','opened_ts','end_ts','v178_confirmed_ts','placed_ts','entry','initial_stop','tp','peak_r')} for name,a in p['arms'].items()})
+            result.update(identity=identity,end_ts=max(a['end_ts'] for a in p['arms'].values()),arms={name:{k:a.get(k) for k in ('status','net_r','reason','quality','opened_ts','end_ts','v178_confirmed_ts','v179_confirmed_ts','placed_ts','entry','initial_stop','tp','peak_r')} for name,a in p['arms'].items()})
             b['results'].append(result);del b['active'][identity]
             _count(b,'comparable' if _comparable(result) else 'censored')
     if len(b['results'])>MAX_RESULTS:
