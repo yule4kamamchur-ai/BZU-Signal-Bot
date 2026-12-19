@@ -3,6 +3,7 @@ Adapted concepts from BZU setup_paths / edge_intelligence / expectancy_model;
 no transfer of oil-only thresholds or old OKX outcomes. No fitted edge claimed.
 """
 from __future__ import annotations
+import os
 import math
 from collections import defaultdict
 from statistics import mean
@@ -35,6 +36,10 @@ def trend_efficiency(rows, n=12):
     return side, efficiency
 
 
+
+def strict_v177_enabled():
+    return os.getenv('BZU_HYBRID_STRICT_V177', 'true').lower() in ('true', '1', 'yes')
+
 def detect(rows, *, side, atr, tick, min_rvol, trend, zone, timeframe, retest_window=4):
     """All six families independently. Confirmation is a closed M1 or M5 bar.
     Return structural invalidation, event identity, and evidence; no look-ahead.
@@ -56,9 +61,11 @@ def detect(rows, *, side, atr, tick, min_rvol, trend, zone, timeframe, retest_wi
         out.append({'setup':name,'family':FAMILIES[name], 'setup_ua':label,
                     'base_score':strength, 'structural_stop':anchor, 'reference':c.close,
                     'trigger_ts':c.ts, 'trigger_tf':timeframe, 'rvol':rv, 'retest_level':retest})
-    swept = (c.low < lo-tick and c.close > lo+tick) if side==1 else (c.high > hi+tick and c.close < hi-tick)
-    reject = wick/width >= .32 and body > 0 and close_strength >= .10
-    if swept and body>=.35*atr and rv>=min_rvol and close_strength>=.10:
+    _strict = strict_v177_enabled()
+    _sw_buf = max(tick, 0.10 * atr) if _strict else tick
+    swept = (c.low <= lo - _sw_buf and c.close > lo + tick) if side==1 else (c.high >= hi + _sw_buf and c.close < hi - tick)
+    reject = wick/width >= (0.35 if _strict else 0.32) and body > 0 and close_strength >= .10
+    if swept and body>=.35*atr and rv>=min_rvol and close_strength>=.10 and (reject if _strict else True):
         add('M5_LIQUIDITY_SWEEP_RECLAIM',f'{timeframe} свіп + реклайм',76,stop,retest=lo if side==1 else hi)
     if trend and zone is not None and (c.low <= zone+.4*atr and c.high>=zone-.4*atr) and side*(c.close-zone)>=0 and (reject or body>=.45*atr) and rv>=.85:
         anchor=min(c.low,p.low,zone)-tick if side==1 else max(c.high,p.high,zone)+tick
@@ -69,9 +76,16 @@ def detect(rows, *, side, atr, tick, min_rvol, trend, zone, timeframe, retest_wi
         level=max(x.high for x in pre) if side==1 else min(x.low for x in pre)
         if side*(br.close-level)<.12*atr or side*(br.close-br.open)<.4*atr:
             continue
+        if _strict:
+            _vsrc = rows[max(0, i-20):i]
+            _br_bvol = mean(x.volume for x in _vsrc) if _vsrc else 0.0
+            _br_rv = (br.volume / _br_bvol) if _br_bvol > 0 else 0.0
+            if _br_rv < max(1.2, float(min_rvol or 0.0)):
+                continue
         between=rows[i+1:]
         touch = c.low<=level+.25*atr if side==1 else c.high>=level-.25*atr
-        if touch and side*(c.close-level)>=.05*atr and body>0 and all(side*(x.close-level)>=-.35*atr for x in between):
+        _reentry_lim = 0.0 if _strict else -0.35 * atr
+        if touch and side*(c.close-level)>=.05*atr and body>0 and all(side*(x.close-level)>=_reentry_lim for x in between):
             anchor=min(x.low for x in between)-tick if side==1 else max(x.high for x in between)+tick
             add('BREAKOUT_RETEST',f'{timeframe} пробій + ретест',76,anchor,retest=level)
             break
