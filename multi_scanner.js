@@ -616,7 +616,7 @@
         if(runnerState?.initial_target_known_ts)add(runnerState.initial_target_known_ts-1,isLong?'aboveBar':'belowBar','#22c55e','circle','Орієнтир ✓');
         if(!item.v1715_decision&&runnerState?.impulse==='EXHAUSTED')add((runnerState.impulse_signal_ts||runnerState.asof_ts)-1,isLong?'aboveBar':'belowBar','#ef4444','circle','Імпульс завершено');
       }
-      const closed=(latestData?.closed_history||[]).filter(h=>h.symbol===item.symbol&&h.v1713_policy).sort((a,b)=>b.closed_ts-a.closed_ts).slice(0,3);
+      const closed=(latestData?.closed_history||[]).filter(h=>h.symbol===item.symbol&&h.v1713_policy&&Number(h.opened_ts)>=assistantHistoryStart&&Number(h.closed_ts)>=Number(h.opened_ts)).sort((a,b)=>b.closed_ts-a.closed_ts).slice(0,3);
       for(const h of closed){add(h.v1714_exit_evidence?.bar_start_ts??h.closed_ts,Number(h.side)===1?'aboveBar':'belowBar',Number(h.net_usd)>=0?'#22c55e':'#ef4444','square','');}
       markers.sort((a,b)=>a.time-b.time);
       if(chartMarkers?.setMarkers)chartMarkers.setMarkers(markers);
@@ -1306,7 +1306,7 @@
       port.textContent=budget ? `Ризик портфеля: ${budget.used_risk_usd==null?'—':Number(budget.used_risk_usd).toFixed(2)} / ${Number(budget.risk_usd).toFixed(2)} USDT · Номінал: ${budget.used_notional_usd==null?'—':Number(budget.used_notional_usd).toFixed(2)} / ${Number(budget.notional_usd).toFixed(2)} USDT${budget.status==='OK'?'':' · Бюджет перевищено, нові позиції обмежено'}` : 'Очікуємо актуальний портфель 5/7';
       if(latestData?.main_profile==='V168_PROFIT_5_7') {
         const z=latestData.main_summary||{};
-        port.textContent=latestData.main_status==='OK'?`V168_PROFIT_5_7 · капітал ${fmtPrice(z.equity_usdt,.01)} USDT · закритий PnL ${fmtSigned(z.realised_usdt)} USDT · ризик ${Number(budget.used_risk_usd).toFixed(2)}/${Number(budget.risk_usd).toFixed(2)} USDT · номінал ${Number(budget.used_notional_usd).toFixed(2)}/${Number(budget.notional_usd).toFixed(2)} USDT · маржа + резерв ${Number(budget.margin_used_usdt).toFixed(2)} USDT${budget.status==='OVER_CAP'?' · новий ризик недоступний':''}`:'V168_PROFIT_5_7 · очікуємо актуальний цикл; нових сигналів немає';
+        port.textContent=latestData.main_status==='OK'?`V168_PROFIT_5_7 · капітал ${fmtPrice(z.equity_usdt,.01)} USDT · PnL усього фінансового обліку ${fmtSigned(z.realised_usdt)} USDT · ризик ${Number(budget.used_risk_usd).toFixed(2)}/${Number(budget.risk_usd).toFixed(2)} USDT · номінал ${Number(budget.used_notional_usd).toFixed(2)}/${Number(budget.notional_usd).toFixed(2)} USDT · маржа + резерв ${Number(budget.margin_used_usdt).toFixed(2)} USDT${budget.status==='OVER_CAP'?' · новий ризик недоступний':''}`:'V168_PROFIT_5_7 · очікуємо актуальний цикл; нових сигналів немає';
       }
       if(budget?.risk_policy==='EQUITY_CAPPED') port.textContent+=` · база ризику ${Number(budget.deposit_usdt).toFixed(2)} USDT (поточний капітал, без збільшення початкового ліміту)`;
       port.classList.toggle('ms-dn',['LEGACY_EXCEEDS_BUDGET','OVER_CAP','ERROR'].includes(budget?.status));
@@ -1570,7 +1570,7 @@
   function syncNotificationJournal(data){
     const j=data?.notification_center;
     if(j?.schema!==1||!Array.isArray(j.events))return false;
-    const valid=j.events.slice(-NOTICE_LIMIT).filter(e=>e&&typeof e.id==='string'&&typeof e.symbol==='string'&&typeof e.title==='string'&&typeof e.detail==='string'&&Number.isFinite(e.when)&&e.when>0&&e.when<8640000000000000&&['entry','action','win','loss','neutral'].includes(e.kind));
+    const valid=j.events.slice(-NOTICE_LIMIT).filter(e=>e&&typeof e.id==='string'&&typeof e.symbol==='string'&&typeof e.title==='string'&&typeof e.detail==='string'&&Number.isFinite(e.when)&&e.when>=assistantHistoryStart&&e.when<8640000000000000&&['entry','action','win','loss','neutral'].includes(e.kind));
     const unique=[...new Map(valid.map(e=>[e.id,e])).values()];
     const signature=unique.map(e=>e.id).join(',');
     if(hasServerJournal&&signature===lastJournalSignature)return true;
@@ -1594,7 +1594,7 @@
     // Compatibility with an old snapshot during the first deployment cycle.
     const snapshot=eventSnapshot(data);
     if(!snapshot||previousEventSnapshot&&snapshot.ts<=previousEventSnapshot.ts)return;
-    const events=collectTradeEvents(previousEventSnapshot,snapshot);
+    const events=collectTradeEvents(previousEventSnapshot,snapshot).filter(e=>Number(e.when)>=assistantHistoryStart);
     if(previousEventSnapshot){
       const closedTrades=new Set(Array.from(snapshot.closed.values(),h=>h.trade));
       for(const [key,a] of previousEventSnapshot.active){
@@ -1685,8 +1685,8 @@
   const historyDayMs = 86400000;
   const historyPeriods = {TODAY:'Сьогодні', TWO_DAYS:'За 2 дні', WEEK:'Поточний тиждень', ALL:'Архів · уся історія'};
   // Display-only observation period. Never reset PAPER money, positions or learning.
-  const assistantHistoryStart = Date.parse('2026-12-18T08:00:00+02:00');
-  const assistantHistoryLabel = '18.12.2026 08:00:00';
+  const assistantHistoryStart = Date.parse('2026-12-20T06:28:40.411+02:00');
+  const assistantHistoryLabel = '20.12.2026 06:28:40';
   function historyDay(ts) {
     const value=Number(ts);
     if (!Number.isFinite(value) || value<=0 || value>=8640000000000000) return null;
@@ -1808,14 +1808,14 @@
     const total = rows.length;
     const wins = rows.filter((r) => Number(r.net_usd || 0) > 0).length;
     const losses = rows.filter((r) => Number(r.net_usd || 0) < 0).length;
-    const wr = total > 0 ? Math.round((wins / total) * 100) : 0;
+    const wr = total > 0 ? Math.round((wins / total) * 100)+'%' : '—';
     const sumR = rows.reduce((acc, r) => acc + Number(r.net_r || 0), 0);
     const sumU = rows.reduce((acc, r) => acc + Number(r.net_usd || 0), 0);
     const uCls = sumU > 0 ? 'ms-up' : sumU < 0 ? 'ms-dn' : '';
 
     kpis.innerHTML = `
       <div class="ms-hkpi"><small>ЗАКРИТО УГОД</small><strong>${total} (${wins}W / ${losses}L)</strong></div>
-      <div class="ms-hkpi"><small>ВІНРЕЙТ (ПО USDT)</small><strong>${wr}%</strong></div>
+      <div class="ms-hkpi"><small>ВІНРЕЙТ (ПО USDT)</small><strong>${wr}</strong></div>
       <div class="ms-hkpi"><small>ЧИСТИЙ R</small><strong>${fmtSigned(sumR)} R</strong></div>
       <div class="ms-hkpi"><small>РЕАЛЬНИЙ ПІДСУМОК (USDT)</small><strong class="${uCls}">${fmtSigned(sumU)} USDT</strong></div>
     `;
