@@ -28,3 +28,8 @@ FUNDING_PAGE, API_BARS = 100, 2000
 USE_SPOT, USE_TAPE = True, True
 CHART_LENGTH = 80
 SPOT_WINDOW = 3
+
+# Safety bounds for edits to the calibration values above.
+if not (0 < RISK_MIN <= RISK_TARGET <= RISK_MAX <= RISK_CAP <= 5
+        and 0 < SLOTS <= 2 and 0 < LEVERAGE <= 5 and 0 < MAX_COST_R <= .20):
+    raise ValueError("unsafe PAPER configuration")

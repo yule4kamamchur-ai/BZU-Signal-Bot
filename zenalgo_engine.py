@@ -139,7 +139,7 @@ def size(plan, q, free):
     stop_fill = exit_at(stop)
     loss = (entry-stop_fill)*s+fee*(entry+stop_fill)
     cost = loss-(mid-stop)*s
-    leverage = min(C.LEVERAGE, q["max_lev"],5)
+    leverage = min(C.LEVERAGE, q["max_lev"])
     if (not q.get("enabled",True) or free<=0 or leverage<=0 or loss<=0 or (mid-stop)*s<=0 or
             cost/loss>C.MAX_COST_R or s*(exit_at(target)-entry)<=fee*(entry+exit_at(target))):
         return None
@@ -148,7 +148,7 @@ def size(plan, q, free):
     contracts = grid(min(units/q["contract"],q["max_qty"]),q["step"])
     qty = contracts*q["contract"]
     risk = qty*loss
-    if contracts<q["min_qty"] or not C.RISK_MIN<=risk<=min(5,C.RISK_CAP):
+    if contracts<q["min_qty"] or not C.RISK_MIN<=risk<=C.RISK_CAP:
         return None
     return dict(side=s,contracts=contracts,qty=qty,entry=entry,sl=stop,initial_sl=stop,
                 tp=target,risk=risk,margin=qty*entry/leverage,leverage=leverage,

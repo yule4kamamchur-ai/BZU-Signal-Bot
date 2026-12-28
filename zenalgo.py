@@ -115,7 +115,7 @@ def cycle(state, feed, manual=None):
                 d.update(status="WAIT_CONFIRM",reason="USED")
             elif feed.now-d["bar"]-C.BAR_SECONDS>C.SIGNAL_AGE:
                 d.update(status="WAIT_CONFIRM",reason="STALE_SIGNAL")
-            elif len(positions)>=min(2,C.SLOTS):
+            elif len(positions)>=C.SLOTS:
                 d.update(status="WAIT_CONFIRM",reason="SLOTS")
             else:
                 p = size(d,quotes[k],stats(state)["free"])
@@ -127,7 +127,7 @@ def cycle(state, feed, manual=None):
                     d["status"] = "IN_TRADE"
                 else:
                     d.update(status="WAIT_CONFIRM",reason="SIZE_OR_COST")
-    state.update(interval=C.CYCLE_SECONDS,updated=feed.now,rows=rows,stats=stats(state),
+    state.update(slots=C.SLOTS,interval=C.CYCLE_SECONDS,updated=feed.now,rows=rows,stats=stats(state),
                  health=dict(requests=feed.calls,http429=feed.limited,fallback=feed.fallback))
     return state
 

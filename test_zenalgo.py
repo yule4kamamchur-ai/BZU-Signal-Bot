@@ -266,3 +266,23 @@ class Replay(unittest.TestCase):
         cycle(state,feed)
         self.assertEqual(feed.calls,13)
         self.assertEqual(len(state["prior"]),7)
+
+    def test_same_bar_all_spot_cached(self):
+        first = Fixture()
+        with patch.object(first,"optional",return_value=(42,[])):
+            state = cycle(fresh(),first)
+        later = Fixture(first.now+1)
+        cycle(state,later)
+        self.assertEqual(later.calls,11)
+        self.assertEqual(state["rows"]["SOL_USDT"]["flow"]["spot_volume"],42)
+
+    def test_portable_preview_and_isolation(self):
+        from preview import preview
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            run(path,True)
+            html = preview(path/"zenalgo_state.json")
+            self.assertNotIn("fetch(",html)
+            self.assertIn("ЗНІМОК",html)
+            self.assertIn("SOL_USDT",html)
+            self.assertNotIn("script defer",html)

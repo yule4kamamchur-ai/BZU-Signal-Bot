@@ -80,7 +80,7 @@ function render(s) {
     (p?'<p>Вхід '+fmt(p.entry)+' · SL '+fmt(p.sl)+' · TP '+fmt(p.tp)+'</p>':'')+fields(indicators(d));
   $('chartTitle').textContent=coin(selected)+' / USDT · H1';
   $('chart').innerHTML=chart(d.chart,p);
-  $('slots').textContent=Object.keys(positions).length+' / 2';
+  $('slots').textContent=Object.keys(positions).length+' / '+s.slots;
   $('open').innerHTML=Object.values(positions).map(trade).join('')||'<small>Відкритих позицій немає</small>';
   $('closed').innerHTML=s.closed.slice().reverse().map(trade).join('')||'<small>Немає закритих угод</small>';
   const stale=Date.now()/1000-s.updated>2*(s.interval||300);
