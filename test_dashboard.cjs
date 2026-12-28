@@ -1,0 +1,21 @@
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
+const data=JSON.parse(fs.readFileSync(process.argv[2]));
+const html=fs.readFileSync('index.html','utf8');
+const nodes=Object.fromEntries([...html.matchAll(/ id="([\w-]+)"/g)].map(m=>[m[1],{}]));
+const ctx={document:{getElementById:id=>nodes[id]},setInterval(){},fetch:async()=>({ok:true,json:async()=>data})};
+vm.runInNewContext(fs.readFileSync('multi_scanner.js','utf8'),ctx);
+setImmediate(()=>{
+  assert.equal(nodes.rows.innerHTML.match(/data-coin=/g).length,7);
+  assert.match(nodes.detail.innerHTML,/Golden Vein/);
+  assert.match(nodes.stats.innerHTML,/100\.00/);
+  nodes.rows.onclick({target:{closest:()=>({dataset:{coin:'LINK_USDT'}})}});
+  assert.match(nodes.chartTitle.textContent,/LINK/);
+  assert.match(nodes.chart.innerHTML,/<rect/);
+  const p={symbol:'SOL_USDT',side:1,opened:1,entry:100,tp:101,sl:99,signal:data.rows.SOL_USDT};
+  data.positions.SOL_USDT=p;
+  data.closed.push({...p,reason:'BE_STOP'});
+  ctx.render(data);
+  assert.match(nodes.closed.innerHTML,/BE_STOP/);
+  assert.match(nodes.open.innerHTML,/PVSRA/);
+  console.log('Dashboard snapshot OK');
+});
