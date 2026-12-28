@@ -64,6 +64,11 @@ jobs:
           mkdir site
           cp index.html live_terminal.css multi_scanner.js runtime/zenalgo_state.json site/
       - run: python3 chart_history.py
+      - name: Package local Lightweight Charts fallback
+        run: |
+          archive=$(npm pack --silent --ignore-scripts lightweight-charts@5.0.9)
+          tar -xOf "$archive" package/dist/lightweight-charts.standalone.production.js > site/lightweight-charts.js
+          tar -xOf "$archive" package/LICENSE > site/lightweight-charts-LICENSE.txt
       - uses: actions/upload-pages-artifact@v4
         with:
           path: site

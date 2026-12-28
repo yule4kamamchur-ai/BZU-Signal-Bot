@@ -47,51 +47,126 @@ function verdict(d) {
   if(d.status==='IN_TRADE') return ['У позиції','Бот супроводжує угоду'];
   if(d.status==='READY') return ['Готово до входу','Сигнал підтверджено'];
   if(d.reason) return ['Не входимо',reasons[d.reason]||'Умови входу не виконані'];
-  if(d.status==='WAIT_AREA') return ['Чекаємо зону','Ціна ще далеко від рівня'];
-  if(d.status==='WAIT_CONFIRM') return ['Чекаємо реакцію','Потрібне підтвердження від рівня'];
+  const zone=reaction(d);if(zone)return [zone.text,''];
+  if(d.status==='WAIT_CONFIRM') return ['Чекаємо підтвердження дельти й обсягу',''];
   return ['Не входимо',d.oi.oi_pct==null?'Чекаємо другий зріз відкритого інтересу':d.oi.tag==='NEUTRAL'?'Відкритий інтерес не підтверджує напрямок':'Тренд і напрямок сигналу не узгоджені'];
 }
 
-let tf='M15', bars=[], liveKey='', socket, epoch=0, lastTick=0, offset=0, width=80, drag, cursor;
+let tf='M15', bars=[], liveKey='', socket, epoch=0, lastTick=0, lastMessage=0;
 const times={M1:['Min1',60],M5:['Min5',300],M15:['Min15',900],H4:['Hour4',14400]};
+const zoneNames={'D VWAP':'денного VWAP','W VWAP':'тижневого VWAP','M VWAP':'місячного VWAP',
+  'Daily Open':'відкриття дня','Monday Range':'межі понеділка',VAH:'верху каналу',VAL:'низу каналу',
+  LOC:'центру каналу',Ditch:'зони малого обсягу'};
+function reaction(d){
+  if(d.reason||!['WAIT_AREA','WAIT_CONFIRM'].includes(d.status))return null;
+  let z=d.zone;
+  if(!z){
+    // Compatibility with snapshots written before WAIT_AREA included its nearest zone.
+    const candidates=[d.near.vwap,d.near.npoc,{name:'Golden Vein',price:d.near.vein},
+      {name:'Daily Open',price:d.daily.open},...['LOC','VAH','VAL'].map(name=>({name,price:d.channel?.[name]}))];
+    const best=candidates.filter(x=>Number.isFinite(x?.price)).sort((a,b)=>Math.abs(a.price-d.price)-Math.abs(b.price-d.price))[0];
+    if(!best)return null;
+    z={lo:best.price,hi:best.price,name:best.name};
+  }
+  const name=zoneNames[z.name]||z.name;
+  const price=d.price>z.hi?z.hi:d.price<z.lo?z.lo:d.side>0?z.hi:z.lo;
+  const label=name+' '+fmt(price);
+  let text;
+  if(d.status==='WAIT_AREA')text='Чекаємо повернення до '+label;
+  else if(z.fresh)text='Чекаємо реакції з дельтою й обсягом біля '+label;
+  else if(d.channel?.breakout==='POTENTIAL'&&d.channel.side===d.side){
+    return {price:d.chart.at(-1)[4],text:'Чекаємо закриття H1 '+(d.side>0?'вище ':'нижче ')+fmt(d.chart.at(-1)[4])};
+  }else text='Чекаємо '+(d.side>0?'відскоку':'відбою')+' від '+label;
+  return {price,text};
+}
 function levels(d,p){
-  const lines=[[d.vwap.anchors.D,'VWAP','#c6afff'],[d.daily.open,'Відкриття дня','#ffc094'],
-    [d.channel?.VAH,'Верх каналу','#80ddda'],[d.channel?.VAL,'Низ каналу','#80ddda']];
-  if(p) lines.unshift([p.entry,'Вхід','#ff9e55'],[p.sl,'SL','#ff5874'],[p.tp,'TP','#30e39a']);
+  const lines=[[d.vwap.anchors.D,'VWAP','#ca9dff'],[d.daily.open,'Відкриття дня','#ffa650'],
+    [d.channel?.VAH,'Верх каналу','#54c9ff'],[d.channel?.VAL,'Низ каналу','#48d5b8']];
+  if(p){
+    const lock={BE_STOP:'BE',PROFIT_LOCK_STOP:'Profit Lock'}[p.stop_reason];
+    lines.push([p.entry,'ВХІД','#ffcf61'],[p.sl,lock?'SL · '+lock:'SL','#ff5977'],[p.tp,'TP','#39e68b']);
+  }else{
+    const zone=reaction(d);
+    if(zone){
+      const same=lines.find(l=>l[0]===zone.price);
+      if(same){same[1]+=' · Реакція';same[2]='#ffdb48';}
+      else lines.push([zone.price,'Зона реакції','#ffdb48']);
+    }
+  }
   return lines.filter(l=>Number.isFinite(l[0]));
 }
-function paint(){
-  if(!state||!bars.length)return;
-  const d=state.rows[selected], lines=levels(d,state.positions[selected]||(d.status==='READY'?{...d,entry:d.price}:null));
-  const W=$('chart').clientWidth||1000,H=$('chart').clientHeight||360,R=W-70;
-  offset=Math.min(Math.max(0,offset),Math.max(0,bars.length-width));
-  const visible=bars.slice(Math.max(0,bars.length-width-offset),bars.length-offset);
-  const high=Math.max(...visible.map(x=>x[2]),...lines.map(l=>l[0]));
-  const low=Math.min(...visible.map(x=>x[3]),...lines.map(l=>l[0]));
-  const range=high-low||high*.001, w=R/visible.length;
-  const y=v=>20+(high-v)*(H-54)/range;
-  let svg='<svg viewBox="0 0 '+W+' '+H+'" font-size="11" fill="#a3aabd">';
-  const line=(x,a,z,b,color)=>'<path d="M'+x+' '+a+'L'+z+' '+b+'" stroke="'+color+'"/>';
-  const label=(x,a,v)=>'<text x="'+x+'" y="'+a+'">'+esc(v)+'</text>';
-  for(let i=0;i<=4;i++){
-    const v=high-i*range/4;
-    svg+=line(0,y(v),R,y(v),'#292d41')+label(R+5,y(v)+4,fmt(v));
-  }
-  visible.forEach(([t,o,h,l,c],i)=>{
-    const x=(i+.5)*w,color=c>=o?'#21c698':'#fa5273';
-    svg+=line(x,y(h),x,y(l),color)+'<rect x="'+(x-w*.34)+'" y="'+y(Math.max(o,c))+'" width="'+w*.68+'" height="'+Math.max(1,Math.abs(y(o)-y(c)))+'" fill="'+color+'"/>';
-    if(i%Math.ceil(visible.length*110/R)===0)svg+=label(x,H-6,new Date(t*1000).toISOString().slice(5,16).replace('T',' '));
+const kyiv=new Intl.DateTimeFormat('uk-UA',{timeZone:'Europe/Kyiv',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+const kyivDay=new Intl.DateTimeFormat('uk-UA',{timeZone:'Europe/Kyiv',day:'2-digit',month:'2-digit'});
+let chart,series,drawnKey,drawnState,priceLines=[],rangeLevels=[],lastBar,hover,hasHistory=false;
+const candle=([time,open,high,low,close])=>({time,open,high,low,close});
+function info(b){
+  if(b)$('ohlc').textContent=date(b.time)+' Київ · O '+b.open+' H '+b.high+' L '+b.low+' C '+b.close;
+}
+function home(){
+  if(!chart)return;
+  chart.priceScale('right').applyOptions({autoScale:true});
+  chart.timeScale().applyOptions({barSpacing:Math.max(5,Math.min(15,$('chart').clientWidth/95)),rightOffset:12});
+  chart.timeScale().scrollToPosition(12,false);
+}
+function mount(){
+  const L=LightweightCharts;
+  $('chart').textContent='';
+  chart=L.createChart($('chart'),{
+    autoSize:true,layout:{background:{type:L.ColorType.Solid,color:'#11131e'},textColor:'#abb5ce',fontSize:12},
+    grid:{vertLines:{color:'#1b2030'},horzLines:{color:'#232839'}},
+    rightPriceScale:{minimumWidth:85,alignLabels:true,scaleMargins:{top:.15,bottom:.14},borderColor:'#343b52'},
+    timeScale:{timeVisible:true,secondsVisible:false,rightOffset:12,barSpacing:11,borderColor:'#343b52',
+      tickMarkFormatter:(t,type)=>type<=2?kyivDay.format(t*1000):kyiv.format(t*1000)},
+    localization:{locale:'uk-UA',timeFormatter:t=>date(t)+' Київ'},
+    crosshair:{mode:L.CrosshairMode.Normal},
+    handleScale:{axisPressedMouseMove:{time:true,price:true},axisDoubleClickReset:true,mouseWheel:true,pinch:true},
+    handleScroll:{mouseWheel:true,pressedMouseMove:true,horzTouchDrag:true,vertTouchDrag:true}
   });
-  for(const [price,name,color] of lines){
-    const a=Math.max(5,Math.min(H-23,y(price)));
-    svg+='<g stroke-dasharray="5 4">'+line(0,a,R,a,color)+'</g>';
+  series=chart.addSeries(L.CandlestickSeries,{
+    upColor:'#20ce9e',downColor:'#f05778',wickUpColor:'#20ce9e',wickDownColor:'#f05778',borderVisible:false,
+    lastValueVisible:true,priceLineVisible:true,priceLineWidth:2,priceLineColor:'#00ecff',
+    priceLineStyle:L.LineStyle.Solid,priceLineSource:L.PriceLineSource.LastBar,
+    autoscaleInfoProvider:base=>{
+      const original=base();
+      if(!original?.priceRange)return original;
+      const r=original.priceRange;
+      return {...original,priceRange:{minValue:Math.min(r.minValue,...rangeLevels),maxValue:Math.max(r.maxValue,...rangeLevels)}};
+    }
+  });
+  chart.subscribeCrosshairMove(e=>{
+    hover=e.seriesData.get(series);
+    info(hover||lastBar);
+  });
+}
+function paint(history=false){
+  if(!state||!bars.length)return;
+  if(typeof LightweightCharts==='undefined'){
+    $('chart').textContent='Не вдалося завантажити TradingView Lightweight Charts';
+    return;
   }
-  const i=cursor==null?visible.length-1:Math.min(visible.length-1,Math.max(0,Math.floor(cursor/w)));
-  const [t,o,h,l,c]=visible[i];
-  if(cursor!=null)svg+=line((i+.5)*w,0,(i+.5)*w,H-20,'#abb6cf')+line(0,y(c),R,y(c),'#abb6cf');
-  $('ohlc').textContent=date(t)+' Київ · O '+o+'   H '+h+'   L '+l+'   C '+c;
-  $('legend').innerHTML=lines.map(([p,n,col])=>'<span style="color:'+col+'">'+n+' '+fmt(p)+(p>high?' ↑':p<low?' ↓':'')+'</span>').join('');
-  $('chart').innerHTML=svg+'</svg>';
+  if(!chart)mount();
+  const d=state.rows[selected],key=selected+tf;
+  const changed=key!==drawnKey;
+  if(changed||state!==drawnState){
+    const tick=d.quote?.tick||.0001;
+    series.applyOptions({priceFormat:{type:'price',minMove:tick,precision:Math.max(0,Math.ceil(-Math.log10(tick)))}});
+    const p=state.positions[selected]||(d.status==='READY'?{...d,entry:d.price}:null);
+    const list=levels(d,p);
+    rangeLevels=list.map(l=>l[0]);
+    priceLines.forEach(l=>series.removePriceLine(l));
+    priceLines=list.map(([price,title,color])=>series.createPriceLine({
+      price,title,color,axisLabelVisible:true,axisLabelColor:color,axisLabelTextColor:'#101321',
+      lineWidth:title.includes('еакці')?3:1,lineStyle:LightweightCharts.LineStyle.Dashed
+    }));
+    drawnState=state;drawnKey=key;
+  }
+  if(changed){hover=null;hasHistory=false;}
+  lastBar=candle(bars.at(-1));
+  if(changed||history===true)series.setData(bars.map(candle));
+  else series.update(lastBar);
+  if(changed||(!hasHistory&&bars.length>1))home();
+  hasHistory=bars.length>1;
+  info(hover||lastBar);
 }
 function render(s){
   if(s.schema!=='zenalgo-paper-1'||!Object.keys(s.rows).length)throw Error('Невідомий формат');
@@ -128,7 +203,7 @@ function mergeBars(data){
   const byTime=new Map(data.map(b=>[b[0],b]));
   for(const b of bars)if(!byTime.has(b[0]))byTime.set(b[0],b);
   bars=[...byTime.values()].sort((a,b)=>a[0]-b[0]).slice(-400);
-  if(bars.length){quote(bars.at(-1)[4]);paint();}
+  if(bars.length){quote(bars.at(-1)[4]);paint(true);}
 }
 function connect(force=false){
   const key=selected+tf;
@@ -136,11 +211,11 @@ function connect(force=false){
   const id=++epoch,symbol=selected,[interval,step]=times[tf];
   if(socket)socket.close();
   if(liveKey!==key){
-    offset=0;bars=[];lastTick=0;
-    $('chart').textContent='Завантажуємо свічки…';$('legend').textContent='';$('ohlc').textContent='';
+    lastMessage=0;bars=[];lastTick=0;
+    if(series)series.setData([]);$('ohlc').textContent='Завантажуємо свічки…';
   }
   liveKey=key;
-  $('chartTitle').textContent=coin(symbol)+' / USDT · '+tf+' · UTC';
+  $('chartTitle').textContent=coin(symbol)+' / USDT · '+tf+' · Київ';
   async function history(){
     if(id!==epoch)return;
     const end=Math.floor(Date.now()/1000),before=lastTick;
@@ -151,8 +226,8 @@ function connect(force=false){
       const batch=d.time.map((t,i)=>[t,d.open[i],d.high[i],d.low[i],d.close[i]].map(Number)).filter(b=>b.every(Number.isFinite));
       if(lastTick!==before&&bars.length)batch.push(bars.at(-1));
       mergeBars(batch);
-      if(end-bars.at(-1)[0]<step)lastTick=Date.now();
-    }catch{if(id===epoch&&!bars.length)$('chart').textContent='Очікуємо дані MEXC…';}
+      
+    }catch{if(id===epoch&&!bars.length)$('ohlc').textContent='Очікуємо дані MEXC…';}
     setTimeout(()=>{if(id===epoch&&(bars.length<2||Date.now()-lastTick>15000))history();},20000);
   }
   fetch('./'+symbol+'.json',{cache:'no-store'}).then(r=>r.json()).then(data=>{
@@ -170,6 +245,8 @@ function connect(force=false){
     if(m.channel!=='push.kline'||(m.symbol||d.symbol)!==symbol||d.interval!==interval)return;
     const bar=[d.t,d.o,d.h,d.l,d.c].map(Number);
     if(!bar.every(Number.isFinite)||bar[0]<(bars.at(-1)?.[0]||0))return;
+    if(m.ts && +m.ts<lastMessage)return;
+    lastMessage=+m.ts||lastMessage;
     if(!bars.length||bar[0]>bars.at(-1)[0])bars.push(bar);else bars[bars.length-1]=bar;
     if(bars.length>400)bars.shift();
     lastTick=Date.now();quote(bar[4]);requestAnimationFrame(paint);
@@ -233,18 +310,7 @@ if(typeof window!=='undefined'){
     $('full').textContent=panel.classList.contains('expanded')||document.fullscreenElement?'Згорнути':'⛶ На весь екран';
     requestAnimationFrame(paint);
   };
-  $('home').onclick=()=>{offset=0;width=80;paint();};
-  const el=$('chart');
-  el.onwheel=e=>{e.preventDefault();width=Math.min(300,Math.max(15,width+Math.sign(e.deltaY)*10));paint();};
-  el.onpointerdown=e=>{drag=[e.clientX,offset];el.setPointerCapture(e.pointerId);};
-  el.onpointermove=e=>{
-    cursor=e.clientX-el.getBoundingClientRect().left;
-    if(drag)offset=drag[1]+Math.round((e.clientX-drag[0])*width/el.clientWidth);
-    requestAnimationFrame(paint);
-  };
-  el.onpointerup=el.onpointercancel=()=>{drag=null;};
-  el.onpointerleave=()=>{cursor=null;paint();};
-  window.addEventListener('resize',paint);
+  $('home').onclick=home;
   setInterval(()=>{if(socket?.readyState===1)socket.send('{"method":"ping"}');},12000);
   setInterval(clock,1000);
 }
