@@ -42,7 +42,15 @@ const exits={STOP:'Стоп',TAKE_PROFIT:'Ціль',BE_STOP:'Беззбиток'
 const regimes={FULL_BEAR:'Сильний ведмежий',FULL_BULL:'Сильний бичачий',BULLISH:'Бичачий',BEARISH:'Ведмежий',NEUTRAL:'Боковик'};
 const macroLabels={BTC_UP_ALT_UP:'BTC + альти ↑',BTC_DOWN_ALT_DOWN:'BTC + альти ↓',ALT_STRONG:'Альти сильніші',MIXED:'Ринок різноспрямований'};
 const oiText=o=>o.oi_pct==null?'Перший зріз':(o.oi_pct>0?'+':'')+fmt(o.oi_pct,4)+'%';
-function verdict(d) {
+const direction=side=>side===1?'LONG':side===-1?'SHORT':'НЕМАЄ НАПРЯМКУ';
+function verdict(d,p){
+  const side=p?.side??d.side;
+  if(!side)return ['НЕМАЄ НАПРЯМКУ · очікуємо структуру / OI',explain(d)[1]];
+  const [action,reason]=explain(d);
+  const target=p?' · вхід '+fmt(p.entry):d.reason&&d.zone?' · '+fmt(d.zone.lo):'';
+  return [direction(side)+' · '+action+target,reason];
+}
+function explain(d) {
   const reasons={SLOTS:'Обидві позиції зайняті',USED:'Цей сигнал уже використано',STALE_SIGNAL:'Сигнал застарів',SIZE_OR_COST:'Ризик або витрати завеликі',NO_STRUCTURE:'Немає надійної цілі чи стопа'};
   if(d.status==='IN_TRADE') return ['У позиції','Бот супроводжує угоду'];
   if(d.status==='READY') return ['Готово до входу','Сигнал підтверджено'];
@@ -79,21 +87,99 @@ function reaction(d){
   }else text='Чекаємо '+(d.side>0?'відскоку':'відбою')+' від '+label;
   return {price,text};
 }
-function levels(d,p){
-  const lines=[[d.vwap.anchors.D,'VWAP','#ca9dff'],[d.daily.open,'Відкриття дня','#ffa650'],
-    [d.channel?.VAH,'Верх каналу','#54c9ff'],[d.channel?.VAL,'Низ каналу','#48d5b8']];
-  if(p){
-    const lock={BE_STOP:'BE',PROFIT_LOCK_STOP:'Profit Lock'}[p.stop_reason];
-    lines.push([p.entry,'ВХІД','#ffcf61'],[p.sl,lock?'SL · '+lock:'SL','#ff5977'],[p.tp,'TP','#39e68b']);
-  }else{
-    const zone=reaction(d);
-    if(zone){
-      const same=lines.find(l=>l[0]===zone.price);
-      if(same){same[1]+=' · Реакція';same[2]='#ffdb48';}
-      else lines.push([zone.price,'Зона реакції','#ffdb48']);
+const layers=new Set(['base','channel','trade']);
+let period='D', profileIndex=0, vwapIndex=-1, zones=[];
+function levelSet(d,p){
+  const lines=[],areas=[];
+  function line(price,title,color){
+    if(!Number.isFinite(price))return;
+    const same=lines.find(l=>l[0]===price);
+    if(same){same[1]+=' · '+title;same[2]=color;}
+    else lines.push([price,title,color]);
+  }
+  function area(pair,title,color){
+    if(!pair)return;
+    const [lo,hi]=pair;
+    areas.push({lo,hi,color});
+    line(lo,title+' ↓',color);line(hi,title+' ↑',color);
+  }
+  const v=d.vwap,ch=d.channel;
+  if(layers.has('base')){
+    line(v.anchors.D,'VWAP','#ca9dff');
+    line(d.daily.open,'Відкриття дня','#ffa650');
+    d.daily.monday.forEach((x,i)=>line(x,i?'Верх Пн':'Низ Пн','#ffcb91'));
+    line(v.history[vwapIndex]?.price,'Мин. VWAP','#eda9ff');
+  }
+  if(layers.has('vein')){
+    for(const [k,x] of Object.entries(v.anchors))if(k!=='D'||!layers.has('base'))line(x,k+' VWAP','#c6a9ff');
+    line(v.vein,'Golden Vein','#ffce52');
+    v.bands.forEach((x,i)=>line(x,(i%2?'+':'−')+(1+Math.floor(i/2))+'σ','#eeb751'));
+  }
+  if(layers.has('profile')){
+    const pr=d.profile[period],dev=pr.developing;
+    for(const name of ['POC','VAH','VAL']){
+      line(dev[name],period+' d'+name,'#84aaff');
+      line(pr.prev?.[name],period+' prev '+name,'#b6cbfb');
+    }
+    for(const k of ['+DPOC','-DPOC'])line(dev[k],period+' '+k,k==='+DPOC'?'#53e9ab':'#ff90a0');
+    area(dev.Ditch,period+' Ditch','#dba2ff');
+    for(const x of d.profile.naked.filter(x=>x.unit===period).slice().reverse().slice(profileIndex*3,profileIndex*3+3)){
+      line(x.price,period+' '+x.name,'#79c1ff');
     }
   }
-  return lines.filter(l=>Number.isFinite(l[0]));
+  if(layers.has('range'))for(const [k,x] of Object.entries(d.profile.daily_range))line(x,k+'R','#85b8e4');
+  if(layers.has('avg'))line(d.trend.avg,'AVG 100','#b5d5a2');
+  if(layers.has('channel')&&ch){
+    line(ch.VAH,'Верх каналу · VAH','#54c9ff');
+    line(ch.LOC,'LOC','#6ed8ea');
+    line(ch.VAL,'Низ каналу · VAL','#48d5b8');
+    area(ch.Ditch,'Канал Ditch','#5fd5bd');
+  }
+  if(layers.has('fvg'))d.fvg.forEach(([lo,hi,s],i)=>area([lo,hi],'FVG '+(i+1)+(s>0?' LONG':' SHORT'),s>0?'#43d4a6':'#ff7895'));
+  if(layers.has('trade')){
+    if(p){
+      const lock={BE_STOP:'BE',PROFIT_LOCK_STOP:'Profit Lock'}[p.stop_reason];
+      line(p.entry,'ВХІД'+(p.side?' '+direction(p.side):''),'#ffcf61');
+      line(p.sl,lock?'SL · '+lock:'SL','#ff5977');line(p.tp,'TP','#39e68b');
+    }else{
+      const zone=reaction(d);
+      if(zone&&d.side)line(zone.price,direction(d.side)+' · Реакція','#ffdb48');
+    }
+  }
+  return {lines,areas};
+}
+function levels(d,p){return levelSet(d,p).lines;}
+function fillZones(){
+  const view={zOrder:()=>'bottom',renderer:()=>({
+    draw(target){
+      target.useMediaCoordinateSpace(({context:ctx,mediaSize:size})=>{
+        ctx.save();
+        for(const {lo,hi,color} of zones){
+          const a=series.priceToCoordinate(lo),b=series.priceToCoordinate(hi);
+          if(a==null||b==null)continue;
+          ctx.fillStyle=color+'24';
+          ctx.fillRect(0,Math.min(a,b),size.width,Math.max(1,Math.abs(a-b)));
+        }
+        ctx.restore();
+      });
+    }
+  })};
+  return {paneViews:()=>[view]};
+}
+function selectors(d){
+  const profile=d.profile.naked.filter(x=>x.unit===period&&x.name==='nPOC').reverse();
+  $('period').hidden=!layers.has('profile');
+  $('historical').hidden=!layers.has('profile')||!profile.length;
+  $('historical').innerHTML=profile.map((x,i)=>'<option value="'+i+'">nPOC/VA · '+date(x.start).split(',')[0]+'</option>').join('');
+  profileIndex=Math.min(profileIndex,Math.max(0,profile.length-1));
+  $('historical').value=String(profileIndex);
+  $('pastVwap').hidden=!layers.has('base');
+  $('pastVwap').innerHTML='<option value="-1">Історія VWAP</option>'+d.vwap.history.map((x,i)=>'<option value="'+i+'">VWAP '+fmt(x.price)+'</option>').reverse().join('');
+  $('pastVwap').value=String(vwapIndex);
+}
+function redrawLayers(){
+  drawnState=null;
+  if(state){selectors(state.rows[selected]);paint();if(chart)chart.priceScale('right').applyOptions({autoScale:true});}
 }
 const kyiv=new Intl.DateTimeFormat('uk-UA',{timeZone:'Europe/Kyiv',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
 const kyivDay=new Intl.DateTimeFormat('uk-UA',{timeZone:'Europe/Kyiv',day:'2-digit',month:'2-digit'});
@@ -133,6 +219,7 @@ function mount(){
       return {...original,priceRange:{minValue:Math.min(r.minValue,...rangeLevels),maxValue:Math.max(r.maxValue,...rangeLevels)}};
     }
   });
+  series.attachPrimitive(fillZones());
   chart.subscribeCrosshairMove(e=>{
     hover=e.seriesData.get(series);
     info(hover||lastBar);
@@ -151,7 +238,8 @@ function paint(history=false){
     const tick=d.quote?.tick||.0001;
     series.applyOptions({priceFormat:{type:'price',minMove:tick,precision:Math.max(0,Math.ceil(-Math.log10(tick)))}});
     const p=state.positions[selected]||(d.status==='READY'?{...d,entry:d.price}:null);
-    const list=levels(d,p);
+    const {lines:list,areas}=levelSet(d,p);
+    zones=areas;
     rangeLevels=list.map(l=>l[0]);
     priceLines.forEach(l=>series.removePriceLine(l));
     priceLines=list.map(([price,title,color])=>series.createPriceLine({
@@ -183,15 +271,16 @@ function render(s){
   $('rows').innerHTML=Object.entries(rows).map(([k,x])=>'<tr data-coin="'+esc(k)+'" class="'+(selected===k?'selected':'')+
     '"><td><button aria-pressed="'+(selected===k)+'">'+esc(coin(k))+'</button></td><td id="price-'+k+'">'+fmt(x.price)+'</td><td>'+
     regimes[x.trend.regime]+'</td><td class="'+tone(x.oi.oi_pct)+'">'+oiText(x.oi)+'</td><td class="'+(x.status==='IN_TRADE'?'up':'warn')+'">'+
-    verdict(x)[0]+'</td></tr>').join('');
-  const [action,reason]=verdict(d),plan=p||(d.status==='READY'?{...d,entry:d.price}:null);
+    esc(verdict(x,positions[k])[0])+'</td></tr>').join('');
+  const [action,reason]=verdict(d,p),plan=p||(d.status==='READY'?{...d,entry:d.price}:null);
   $('detail').innerHTML='<div class="bar"><h2>'+coin(selected)+' / USDT</h2><small>'+regimes[d.trend.regime]+'</small></div>'+
-    '<b id="price">'+fmt(d.price)+'</b><h3 id="decision" class="'+(p?'up':'warn')+'">'+action+(p?(p.side>0?' · Лонг':' · Шорт'):'')+'</h3><p>'+reason+'</p>'+
+    '<b id="price">'+fmt(d.price)+'</b><h3 id="decision" class="'+(p?'up':'warn')+'">'+esc(action)+'</h3><p>'+reason+'</p>'+
     (plan?fields([['Вхід',fmt(plan.entry)],['SL',fmt(plan.sl)],['TP',fmt(plan.tp)]]):'')+
     '<details id="details" '+(keep?'open':'')+'><summary>Деталі ZenAlgo</summary>'+fields(indicators(d))+'</details>';
   $('slots').textContent=Object.keys(positions).length+' / '+s.slots;
   $('open').innerHTML=Object.values(positions).map(trade).join('')||'<small>Відкритих позицій немає</small>';
   $('closed').innerHTML=s.closed.slice().reverse().map(trade).join('')||'<small>Немає закритих угод</small>';
+  selectors(d);
   if(typeof window==='undefined'||location.protocol==='file:'){
     bars=d.chart; $('chartTitle').textContent=coin(selected)+' · H1 · знімок';paint();
   } else connect();
@@ -205,61 +294,117 @@ function mergeBars(data){
   bars=[...byTime.values()].sort((a,b)=>a[0]-b[0]).slice(-400);
   if(bars.length){quote(bars.at(-1)[4]);paint(true);}
 }
+const POLL=2000, restCache=new Map();
+let pollTimer,restController,cooldown=0,source='',lastWs=0,received=[],lastKline=0;
+function feedStatus(){
+  const now=Date.now(),live=!!lastTick&&now-lastTick<=POLL;
+  $('feed').className=live?'badge up':'badge warn';
+  $('feed').textContent=live?'LIVE · 2с':'ОФЛАЙН';
+  $('freshness').textContent=lastTick?source+' · '+((now-lastTick)/1000).toFixed(1)+' с тому':'Підключення…';
+  const gaps=received.slice(1).map((x,i)=>x-received[i]);
+  $('freshness').title='Оновлень: '+received.length+' · найбільша пауза: '+Math.max(0,...gaps)+' мс';
+}
 function connect(force=false){
   const key=selected+tf;
   if(!force&&key===liveKey){if(bars.length)quote(bars.at(-1)[4]);paint();return;}
   const id=++epoch,symbol=selected,[interval,step]=times[tf];
   if(socket)socket.close();
+  if(pollTimer)clearTimeout(pollTimer);
+  restController?.abort();
   if(liveKey!==key){
-    lastMessage=0;bars=[];lastTick=0;
+    lastMessage=0;bars=[];lastTick=lastWs=lastKline=0;received=[];
     if(series)series.setData([]);$('ohlc').textContent='Завантажуємо свічки…';
   }
   liveKey=key;
   $('chartTitle').textContent=coin(symbol)+' / USDT · '+tf+' · Київ';
-  async function history(){
-    if(id!==epoch)return;
-    const end=Math.floor(Date.now()/1000),before=lastTick;
-    try{
-      const r=await fetch('https://api.mexc.com/api/v1/contract/kline/'+symbol+'?interval='+interval+'&start='+(end-step*300)+'&end='+end);
-      const d=(await r.json()).data;
-      if(id!==epoch)return;
-      const batch=d.time.map((t,i)=>[t,d.open[i],d.high[i],d.low[i],d.close[i]].map(Number)).filter(b=>b.every(Number.isFinite));
-      if(lastTick!==before&&bars.length)batch.push(bars.at(-1));
-      mergeBars(batch);
-      
-    }catch{if(id===epoch&&!bars.length)$('ohlc').textContent='Очікуємо дані MEXC…';}
-    setTimeout(()=>{if(id===epoch&&(bars.length<2||Date.now()-lastTick>15000))history();},20000);
-  }
-  fetch('./'+symbol+'.json',{cache:'no-store'}).then(r=>r.json()).then(data=>{
-    if(id!==epoch)return;
-    const saved=data[tf].map(row=>row.map(Number));
-    mergeBars([...saved,...bars]);
-  }).catch(()=>{});
-  history();
-  const ws=socket=new WebSocket('wss://contract.mexc.com/edge');
-  ws.onopen=()=>ws.send(JSON.stringify({method:'sub.kline',param:{symbol,interval},gzip:false}));
-  ws.onmessage=e=>{
-    if(id!==epoch)return;
-    let m;try{m=JSON.parse(e.data);}catch{return;}
-    const d=m.data;
-    if(m.channel!=='push.kline'||(m.symbol||d.symbol)!==symbol||d.interval!==interval)return;
-    const bar=[d.t,d.o,d.h,d.l,d.c].map(Number);
-    if(!bar.every(Number.isFinite)||bar[0]<(bars.at(-1)?.[0]||0))return;
-    if(m.ts && +m.ts<lastMessage)return;
-    lastMessage=+m.ts||lastMessage;
+  feedStatus();
+  const active=()=>id===epoch;
+  const current=t=>t<=Date.now()/1000+2&&t+step>Date.now()/1000;
+  function accept(bar,via,stamp){
+    if(!active()||!bar.every(Number.isFinite)||!current(bar[0])||bar[0]<(bars.at(-1)?.[0]||0))return;
+    const now=Date.now();
+    if(stamp&&(stamp<lastMessage||now-stamp>POLL||stamp>now+POLL))return;
+    if(stamp)lastMessage=stamp;
     if(!bars.length||bar[0]>bars.at(-1)[0])bars.push(bar);else bars[bars.length-1]=bar;
     if(bars.length>400)bars.shift();
-    lastTick=Date.now();quote(bar[4]);requestAnimationFrame(paint);
-  };
-  ws.onclose=()=>setTimeout(()=>{if(id===epoch)connect(true);},6000);
+    if(via==='WS')lastWs=now;
+    lastTick=now;source=via;
+    received.push(now);if(received.length>60)received.shift();
+    quote(bar[4]);feedStatus();requestAnimationFrame(paint);
+  }
+  function schedule(delay){
+    if(!active())return;
+    if(pollTimer)clearTimeout(pollTimer);
+    pollTimer=setTimeout(poll,Math.max(1,delay));
+  }
+  async function poll(){
+    if(!active())return;
+    const start=Date.now(),old=restCache.get(key);
+    const wait=Math.max(lastWs+1500,cooldown,(old?.start||0)+POLL)-start;
+    if(wait>0){schedule(wait);return;}
+    const end=Math.floor(start/1000);
+    const url='https://api.mexc.com/api/v1/contract/kline/'+symbol+'?interval='+interval+'&start='+(end-step)+'&end='+end;
+    const controller=restController=new AbortController();
+    const timeout=setTimeout(()=>controller.abort(),1800);
+    restCache.set(key,{start});
+    try{
+      const r=await fetch(url,{signal:controller.signal,cache:'no-store'});
+      if(r.status===429){cooldown=Date.now()+Math.max(60,Number(r.headers.get('Retry-After'))||0)*1000;return;}
+      if(!r.ok)return;
+      const payload=await r.json();
+      if(Number(payload.code)===429){cooldown=Date.now()+60000;return;}
+      if(!active()||lastWs>=start)return;
+      const d=payload.data;
+      const bar=['time','open','high','low','close'].map(k=>Number(d[k].at(-1)));
+      if(!current(bar[0]))return;
+      restCache.set(key,{start,bar});
+      accept(bar,'REST',start);
+    }catch{}finally{
+      clearTimeout(timeout);
+      schedule(start+POLL-Date.now());
+    }
+  }
+  const cached=restCache.get(key);
+  if(cached?.bar&&Date.now()-cached.start<POLL)accept(cached.bar,'REST',cached.start);
+  if(!bars.length||bars.length<2)fetch('./'+symbol+'.json',{cache:'no-store'}).then(r=>r.json()).then(data=>{
+    if(!active())return;
+    mergeBars([...data[tf].map(row=>row.map(Number)),...bars]);
+  }).catch(()=>{});
+  schedule(1500);
+  function open(){
+    if(!active())return;
+    let ws;
+    try{ws=socket=new WebSocket('wss://contract.mexc.com/edge');}
+    catch{schedule(1);setTimeout(open,6000);return;}
+    ws.onopen=()=>{
+      if(!active())return ws.close();
+      ws.send(JSON.stringify({method:'sub.kline',param:{symbol,interval},gzip:false}));
+      ws.send(JSON.stringify({method:'sub.ticker',param:{symbol},gzip:false}));
+    };
+    ws.onmessage=e=>{
+      if(!active()||socket!==ws)return;
+      let m;try{m=JSON.parse(e.data);}catch{return;}
+      const d=m.data;
+      if(!d||(m.symbol||d.symbol)!==symbol)return;
+      const ts=Number(m.ts||d.timestamp||0),stamp=ts&&ts<1e12?ts*1000:ts;
+      if(m.channel==='push.kline'&&d.interval===interval){
+        const bar=[d.t,d.o,d.h,d.l,d.c].map(Number);
+        accept(bar,'WS',stamp);
+        if(current(bar[0])&&lastWs===lastTick)lastKline=lastWs;
+      }else if(m.channel==='push.ticker'&&Date.now()-lastKline<1500){
+        const b=bars.at(-1),x=Number(d.lastPrice);
+        if(b&&x>0)accept([b[0],b[1],Math.max(x,b[2]),Math.min(x,b[3]),x],'WS',stamp);
+      }
+    };
+    ws.onclose=()=>{if(active()&&socket===ws){lastWs=0;schedule(1);setTimeout(open,4000);}};
+    ws.onerror=()=>{if(active()&&socket===ws)ws.close();};
+  }
+  open();
 }
 function clock(){
   if(!state)return;
   const age=Math.max(0,Math.floor(Date.now()/1000)-state.updated);
   $('timer').textContent='Вік зрізу '+Math.floor(age/60)+' хв '+age%60+' с · цикл 2 хв · '+(age>=120?'очікуємо зріз':'через '+(120-age)+' с');
-  const live=Date.now()-lastTick<20000;
-  $('feed').className=live?'badge up':'badge warn';
-  $('feed').textContent=live?'Живі свічки':'Очікуємо свічки';
   if(age>150){$('notice').hidden=false;$('notice').textContent='Аналіз затримується. Час останнього зрізу вказано вгорі.';}
 }
 let nextCheck=0;
@@ -293,6 +438,17 @@ async function refresh(){
 $('refresh').onclick=refresh;
 $('rows').onclick=e=>{const row=e.target.closest('tr[data-coin]');if(row){selected=row.dataset.coin;render(state);}};
 if(typeof window!=='undefined'){
+  $('layers').onclick=e=>{
+    const k=e.target.dataset.layer;
+    if(!k)return;
+    if(layers.has(k))layers.delete(k);else layers.add(k);
+    e.target.setAttribute('aria-pressed',layers.has(k));
+    redrawLayers();
+  };
+  $('period').onchange=e=>{period=e.target.value;profileIndex=0;redrawLayers();};
+  $('historical').onchange=e=>{profileIndex=Number(e.target.value);redrawLayers();};
+  $('pastVwap').onchange=e=>{vwapIndex=Number(e.target.value);redrawLayers();};
+  setInterval(feedStatus,200);
   $('tools').onclick=e=>{
     if(!e.target.dataset.tf)return;
     tf=e.target.dataset.tf;

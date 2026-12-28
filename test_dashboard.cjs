@@ -5,7 +5,7 @@ const nodes=Object.fromEntries([...html.matchAll(/ id="([\w-]+)"/g)].map(m=>[m[1
 const ctx={document:{getElementById:id=>nodes[id]},setInterval(){},fetch:async()=>({ok:true,json:async()=>data})};
 const lines=new Set();
 let options,latest;
-const series={setData:rows=>latest=rows.at(-1),update:b=>latest=b,applyOptions(){},
+const series={attachPrimitive(){},setData:rows=>latest=rows.at(-1),update:b=>latest=b,applyOptions(){},
   createPriceLine:l=>{lines.add(l);return l;},removePriceLine:l=>lines.delete(l)};
 ctx.LightweightCharts={ColorType:{},LineStyle:{},PriceLineSource:{},CrosshairMode:{},
   createChart:(el,opts)=>{options=opts;return {addSeries:()=>series,subscribeCrosshairMove(){},
@@ -36,12 +36,12 @@ setImmediate(()=>{
   assert.match(nodes.detail.innerHTML,/Деталі ZenAlgo/);
   let ws;
   ctx.WebSocket=class {constructor(){ws=this;}close(){}};
-  ctx.setTimeout=()=>{};
+  ctx.clearTimeout=()=>{};ctx.setTimeout=()=>{};
   ctx.requestAnimationFrame=f=>f();
   for(const [tf,interval] of [['M1','Min1'],['M5','Min5'],['M15','Min15'],['H4','Hour4']]){
     vm.runInContext("tf='"+tf+"';connect(true)",ctx);
     for(const c of [100,101]){
-      ws.onmessage({data:JSON.stringify({channel:'push.kline',symbol:'LINK_USDT',data:{interval,t:1800000000,o:100,h:101,l:99,c}})});
+      ws.onmessage({data:JSON.stringify({channel:'push.kline',symbol:'LINK_USDT',data:{interval,t:Math.floor(Date.now()/1000)-1,o:100,h:101,l:99,c}})});
       assert.ok(nodes.ohlc.textContent.endsWith('C '+c));
     }
     assert.ok([...lines].some(l=>l.title.includes('VWAP')));
@@ -49,4 +49,64 @@ setImmediate(()=>{
     assert.equal(vm.runInContext('bars.length',ctx),1);
   }
   console.log('Four live candle intervals OK');
+});
+
+setImmediate(async()=>{
+  const d=data.rows.LTC_USDT;
+  for(const [side,name] of [[1,'LONG'],[-1,'SHORT']]){
+    const row={...d,status:'WAIT_AREA',side,zone:{lo:2.135,hi:2.135,name:'D VWAP'}};
+    assert.ok(ctx.verdict(row)[0].startsWith(name+' · '));
+    assert.ok(ctx.levels(row).some(l=>l[1].includes(name)));
+  }
+  assert.match(ctx.verdict({...d,side:null,status:'CHOP_NEUTRAL'})[0],/^НЕМАЄ НАПРЯМКУ/);
+  assert.match(ctx.verdict({...d,side:1,status:'IN_TRADE'},{side:-1,entry:3})[0],/^SHORT/);
+  const model={...d,fvg:[[12,13,1]],status:'CHOP_NEUTRAL'};
+  for(const [layer,tag] of [['base','VWAP'],['vein','Golden Vein'],['profile','dPOC'],['channel','LOC'],['fvg','FVG'],['trade','ВХІД'],['avg','AVG'],['range','R']]){
+    vm.runInContext("layers.clear();layers.add('"+layer+"')",ctx);
+    const {lines,areas}=ctx.levelSet(model,{entry:9,sl:8,tp:10});
+    assert.ok(lines.some(l=>l[1].includes(tag)),tag);
+    assert.ok(lines.every(l=>l[1]&&Number.isFinite(l[0])));
+    if(layer==='fvg')assert.equal(areas.length,1);
+    vm.runInContext('layers.clear()',ctx);
+    assert.equal(ctx.levels(model,{entry:9,sl:8,tp:10}).length,0);
+  }
+  console.log('Direction, layers and FVG checks OK');
+  let now=Date.now(),ws,timerId=0;
+  const timers=new Map(),calls=[];
+  const c={...ctx,AbortController,Date:class extends Date{static now(){return now;}},
+    WebSocket:class{constructor(){ws=this;}close(){}},
+    setTimeout:(f,ms)=>{timers.set(++timerId,[now+ms,f]);return timerId;},
+    clearTimeout:id=>timers.delete(id),
+    fetch:async url=>{
+      if(!url.startsWith('https:'))return {ok:true,json:async()=>data};
+      calls.push([now,url]);
+      return {ok:true,json:async()=>({data:{time:[Math.floor(now/60000)*60],open:[10],high:[12],low:[9],close:[11]}})};
+    }};
+  const sandbox={document:c.document,setInterval(){},LightweightCharts:c.LightweightCharts,
+    Date:c.Date,WebSocket:c.WebSocket,fetch:c.fetch,setTimeout:c.setTimeout,clearTimeout:c.clearTimeout,
+    AbortController,requestAnimationFrame:f=>f()};
+  vm.runInNewContext(fs.readFileSync('multi_scanner.js','utf8'),sandbox);
+  await new Promise(ok=>setImmediate(ok));
+  vm.runInContext("selected='SUI_USDT';tf='M1';connect(true)",sandbox);
+  ws.onclose();
+  async function elapse(ms){
+    const end=now+ms;
+    while(true){
+      const item=[...timers.entries()].sort((a,b)=>a[1][0]-b[1][0])[0];
+      if(!item||item[1][0]>end)break;
+      timers.delete(item[0]);now=item[1][0];await item[1][1]();
+    }
+    now=end;
+  }
+  await elapse(4100);
+  assert.equal(calls.length,3);
+  assert.ok(calls.every(([time,url],i)=>time===calls[0][0]+2000*i&&url.includes('SUI_USDT?interval=Min1')));
+  assert.equal(nodes.feed.textContent,'LIVE · 2с');
+  assert.match(nodes.freshness.textContent,/REST/);
+  await elapse(1000);
+  ws.onmessage({data:JSON.stringify({channel:'push.kline',symbol:'SUI_USDT',data:{interval:'Min1',t:Math.floor(now/60000)*60,o:10,h:12,l:9,c:10.5}})});
+  await elapse(1000);
+  assert.equal(calls.length,3);
+  assert.match(nodes.freshness.textContent,/WS/);
+  console.log('REST 2s failover, selected pair and WS recovery OK');
 });

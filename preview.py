@@ -14,13 +14,14 @@ def preview(path):
     js += """
 $('refresh').hidden=true;
 $("tools").hidden=true; $("feed").textContent="Знімок";
+$("layers").hidden=true;
 $('rows').onclick=e=>{
   const row=e.target.closest('tr[data-coin]');
   if(row){selected=row.dataset.coin;render(state);}
 };
 """
-    html = html.replace('<link rel="stylesheet" href="live_terminal.css?v=tv12">',"<style>"+css+"</style>")
-    html = html.replace('<script defer src="multi_scanner.js?v=tv11"></script>',"")
+    html = html.replace('<link rel="stylesheet" href="live_terminal.css?v=tv13">',"<style>"+css+"</style>")
+    html = html.replace('<script defer src="multi_scanner.js?v=tv13"></script>',"")
     html = html.replace('MEXC · PAPER','MEXC · PAPER · ЗНІМОК')
     return html.replace("</body>","<script>"+js+"render("+payload+");</script></body>")
 
