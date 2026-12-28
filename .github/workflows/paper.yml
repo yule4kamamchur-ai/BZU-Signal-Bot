@@ -1,0 +1,70 @@
+name: ZenAlgo PAPER
+on:
+  workflow_dispatch:
+    inputs:
+      close:
+        description: Optional PAPER symbol to close manually, e.g. SOL_USDT
+        type: string
+        required: false
+  schedule:
+    - cron: '*/5 * * * *'
+concurrency:
+  group: zenalgo-paper-ledger
+  cancel-in-progress: false
+permissions:
+  contents: read
+jobs:
+  scan:
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || vars.ZENALGO_PAPER == 'ON')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Recover only the dedicated ledger
+        run: |
+          set -eu
+          mkdir runtime
+          ref=refs/heads/zenalgo-state
+          old=$(git ls-remote --refs origin "$ref")
+          if [ -n "$old" ]; then
+            git fetch --depth=1 origin "$ref"
+            git show FETCH_HEAD:zenalgo_state.json > runtime/zenalgo_state.json
+            git rev-parse FETCH_HEAD > runtime/parent
+          fi
+      - name: Simulate one cycle
+        env:
+          CLOSE: ${{ inputs.close }}
+        run: |
+          args=()
+          if [ -n "$CLOSE" ]; then args+=(--manual "$CLOSE"); fi
+          python3 zenalgo.py "${args[@]}"
+      - name: Persist snapshot without modifying the source branch
+        run: |
+          set -eu
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          blob=$(git hash-object -w runtime/zenalgo_state.json)
+          tree=$(printf '100644 blob %s\tzenalgo_state.json\n' "$blob" | git mktree)
+          args=()
+          if [ -f runtime/parent ]; then args+=(-p "$(cat runtime/parent)"); fi
+          next=$(git commit-tree "$tree" "${args[@]}" -m "ZenAlgo PAPER cycle [skip ci]")
+          git push origin "$next:refs/heads/zenalgo-state"
+          mkdir site
+          cp index.html live_terminal.css multi_scanner.js runtime/zenalgo_state.json site/
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: site
+  pages:
+    needs: scan
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@v4
+        id: deployment

@@ -107,8 +107,10 @@ def controls(bars, cache):
         groups = periods(bars,unit)
         current = Profile(groups[-1],cache.setdefault(unit,{})).levels()
         prev = None
-        # First period may be truncated. Never promote it as a fixed profile.
-        for group in groups[1:-1][-C.NAKED_DAYS:]:
+        first = utc(groups[0][0])
+        full = (first.hour,first.minute)==(0,0) and (
+            unit=="D" or (unit=="W" and first.weekday()==0) or (unit=="M" and first.day==1))
+        for group in groups[0 if full else 1:-1][-C.NAKED_DAYS:]:
             levels = Profile(group).levels()
             later = [b for b in bars if b.t > group[-1].t]
             for k in ("POC","VAH","VAL"):

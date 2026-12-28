@@ -73,8 +73,7 @@ class Flow(unittest.TestCase):
         self.assertEqual((tr["avg"],tr["regime"],len(tr["emas"])),(150.5,"FULL_BULL",6))
         self.assertEqual(tr["squeeze"],"RELEASE")
         self.assertEqual(trend([point(5)]*201)["squeeze"],"ACTIVE")
-        self.assertEqual(trend(
-                               [point(100+i%2) for i in range(201)])["squeeze"],"WARNING")
+        self.assertEqual(trend([point(100+i%2) for i in range(201)])["squeeze"],"WARNING")
         self.assertEqual(cross(2,3,2,2.5),1)
         self.assertEqual(cross(3,2,4,1),0)
         self.assertEqual(cross(3,2,3,2.5),-1)
@@ -243,3 +242,27 @@ class Integration(unittest.TestCase):
     def test_reject_legacy(self):
         with self.assertRaises(ValueError):
             cycle({"schema":1},Fixture())
+
+
+class Replay(unittest.TestCase):
+    def test_stop_in_previous_partial_minute(self):
+        feed = Fixture(660)
+        feed.settlements = lambda *_: []
+        feed.bars = lambda *_: [Bar(600,100,100,97,100,1)]
+        p = dict(trade(),opened=470,checked=610)
+        self.assertTrue(advance(p,"SOL_USDT",Q,feed,None,False))
+        self.assertEqual(p["reason"],"STOP")
+
+    def test_skip_pre_entry_prices(self):
+        feed = Fixture(660)
+        feed.settlements = lambda *_: []
+        p = dict(trade(),opened=610,checked=610)
+        self.assertFalse(advance(p,"SOL_USDT",Q,feed,None,False))
+        self.assertEqual(feed.calls,0)
+
+    def test_optional_cache(self):
+        state = cycle(fresh(),Fixture())
+        feed = Fixture(state["updated"]+1)
+        cycle(state,feed)
+        self.assertEqual(feed.calls,13)
+        self.assertEqual(len(state["prior"]),7)

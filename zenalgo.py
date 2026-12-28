@@ -43,7 +43,8 @@ def snapshot(d):
 def advance(p,k,q,feed,trail,manual):
     since = p["checked"]
     pending = feed.settlements(k,since)
-    start = (since//60+1)*60
+    # Revisit the previous, then-unfinished minute, except the entry minute.
+    start = max((p.get("opened",since)+59)//60*60, since//60*60)
     count = (feed.now//60*60-start)//60
     bars = feed.bars(k,60,count) if count>0 else []
     if len(bars)!=max(0,count):
@@ -56,7 +57,9 @@ def advance(p,k,q,feed,trail,manual):
             p["funding"] += charge
             p["funding_events"].append(dict(at=at,rate=rate,cost=charge))
         current = b.t==feed.now
-        if manage(p,q,b,trail if current else None,manual and current):
+        last_close = b.t+60 == feed.now//60*60
+        if manage(p,q,b,trail if last_close else None,manual and current,
+                  protect=not current):
             return True
     p["checked"] = feed.now
     return False
@@ -77,9 +80,15 @@ def cycle(state, feed, manual=None):
     for k in C.SYMBOLS:
         q = quotes[k]
         bars = [replace(b,v=b.v*q["contract"]) for b in data[k]]
-        spot,tape = feed.optional(k,bars[-1],q["contract"])
+        obs = state.setdefault("optional",{}).get(k)
+        if obs and obs["bar"]==bars[-1].t and obs["spot"] is not None:
+            spot,tape = obs["spot"],obs["tape"]
+        else:
+            spot,tape = feed.optional(k,bars[-1],q["contract"])
+            state["optional"][k] = dict(bar=bars[-1].t,spot=spot,tape=tape)
         d = analyze(bars,q,state["prior"].get(k),market,state["profiles"].setdefault(k,{}),spot,tape)
         state["prior"][k] = dict(price=q["price"],oi=q["oi"])
+        d["quote"] = q
         vw,profile = d["vwap"],d["profile"]
         d["daily"] = dict(open=vw["daily_open"],monday=vw["monday"],pct=profile["daily_pct"])
         def nearest(items):
@@ -118,7 +127,7 @@ def cycle(state, feed, manual=None):
                     d["status"] = "IN_TRADE"
                 else:
                     d.update(status="WAIT_CONFIRM",reason="SIZE_OR_COST")
-    state.update(updated=feed.now,rows=rows,stats=stats(state),
+    state.update(interval=C.CYCLE_SECONDS,updated=feed.now,rows=rows,stats=stats(state),
                  health=dict(requests=feed.calls,http429=feed.limited,fallback=feed.fallback))
     return state
 
@@ -144,7 +153,14 @@ def run(root, smoke=False, manual=None):
         state = json.loads(file.read_text()) if file.exists() else fresh()
         if not smoke and state.get("mode","PAPER")!="PAPER":
             raise ValueError("fixture is not a PAPER ledger")
-        cycle(state,feed,manual)
+        cooldown = root/".cooldown"
+        if not smoke and cooldown.exists() and time.time()<float(cooldown.read_text()):
+            raise RuntimeError("429 cooldown")
+        try:
+            cycle(state,feed,manual)
+        finally:
+            if feed.limited:
+                cooldown.write_text(str(time.time()+C.COOL_OFF))
         state["mode"] = "FIXTURE" if smoke else "PAPER"
         dump(file,state)
         print(json.dumps(dict(mode=state["mode"],assets=len(state["rows"]),**state["stats"],

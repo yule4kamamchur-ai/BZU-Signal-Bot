@@ -14,7 +14,7 @@ def swings(bars, mode=C.ANCHORS):
         for i in range(C.PIVOT,len(bars)-C.PIVOT):
             x = values[i]
             others = values[i-C.PIVOT:i]+values[i+1:i+C.PIVOT+1]
-            if x>max(others) if high else x<min(others):
+            if (high and x>max(others)) or (not high and x<min(others)):
                 tag = ("H" if last is None or x>last else "L")+("H" if high else "L")
                 points.append((i,x,tag))
                 last = x

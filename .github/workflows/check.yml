@@ -37,3 +37,10 @@ jobs:
           for k,d in s["rows"].items():
               print(k,d["status"],d["flow"]["source"],d["flow"]["spot_ratio"],d["oi"]["oi"])
           PY
+      - run: node test_dashboard.cjs probe/zenalgo_state.json
+      - run: python3 preview.py probe/zenalgo_state.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ZenAlgo-PAPER-preview
+          path: ZenAlgo.html
+          retention-days: 14

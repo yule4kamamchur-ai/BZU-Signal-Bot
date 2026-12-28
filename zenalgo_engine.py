@@ -97,7 +97,9 @@ def decision(bars, data, previous, price):
     anchor = z["lo" if side>0 else "hi"]
     pivots = [x for _,x,k in swings(bars) if k.endswith("L" if side>0 else "H")
               and side*(price-x)>0]
-    if pivots and z["lo"]==z["hi"]:
+    if ch and z["name"] in ("LOC","VAH","VAL"):
+        anchor = ch["VAL" if side>0 else "VAH"]
+    elif pivots and z["lo"]==z["hi"]:
         anchor = pivots[-1]
     stop = anchor-side*data["atr"]*C.ATR_BUFFER
     ahead = [x for x in targets if side*(x-price)>0]
@@ -138,7 +140,7 @@ def size(plan, q, free):
     loss = (entry-stop_fill)*s+fee*(entry+stop_fill)
     cost = loss-(mid-stop)*s
     leverage = min(C.LEVERAGE, q["max_lev"],5)
-    if (free<=0 or leverage<=0 or loss<=0 or (mid-stop)*s<=0 or
+    if (not q.get("enabled",True) or free<=0 or leverage<=0 or loss<=0 or (mid-stop)*s<=0 or
             cost/loss>C.MAX_COST_R or s*(exit_at(target)-entry)<=fee*(entry+exit_at(target))):
         return None
     units = min(C.RISK_TARGET/loss, C.RISK_MAX/loss, C.RISK_CAP/loss,
@@ -164,7 +166,7 @@ def exit_value(p, price, q):
     return fill,fee,pnl
 
 
-def manage(p, q, bar, trail=None, manual=False):
+def manage(p, q, bar, trail=None, manual=False, protect=True):
     """SL wins ties. Stop upgrades apply only after observing the current bar."""
     s = p["side"]
     low,high = (bar.l,bar.h) if s>0 else (bar.h,bar.l)
@@ -184,6 +186,8 @@ def manage(p, q, bar, trail=None, manual=False):
         p.update(exit=fill,exit_fee=fee,net=net,reason=reason,closed=bar.t)
         return reason
     p["unrealized"] = net
+    if not protect:
+        return
     if net>=C.BE_R*p["risk"] or p["stop_reason"]!="STOP":
         needed = (p["entry"]+s*(p["entry_fee"]+p["funding"])/p["qty"])/(1-s*q["fee"])
         needed = grid(needed,q["tick"],s>0)

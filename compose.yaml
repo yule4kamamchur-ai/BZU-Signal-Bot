@@ -1,0 +1,9 @@
+services:
+  zenalgo:
+    build: .
+    restart: unless-stopped
+    init: true
+    volumes:
+      - ./runtime:/app/runtime
+    ports:
+      - "127.0.0.1:8080:8080"

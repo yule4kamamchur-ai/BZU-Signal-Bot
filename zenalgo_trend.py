@@ -26,7 +26,7 @@ def trend(bars):
     if len(xs) < max(*C.MAS, C.AVG+1):
         raise ValueError("warmup")
     avg = Average()
-    for x in xs[:-1]:
+    for x in xs[-C.AVG-1:-1]:
         old = avg.push(x)
     mid = avg.push(xs[-1])
     sd = pstdev(avg.buf)

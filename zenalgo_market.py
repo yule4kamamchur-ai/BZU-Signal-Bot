@@ -66,7 +66,7 @@ class Market:
             fee = a.get("takerFeeRate")
             if fee is None:
                 self.fallback.append(k+":fee")
-            result[k] = dict(price=positive(t["lastPrice"]),bid=bid,ask=ask,
+            result[k] = dict(enabled=int(a.get("state",0))==0,price=positive(t["lastPrice"]),bid=bid,ask=ask,
                              oi=positive(t["holdVol"]),tick=positive(a["priceUnit"]),
                              contract=positive(a["contractSize"]),step=positive(a["volUnit"]),
                              min_qty=positive(a["minVol"]),max_qty=positive(a["maxVol"]),
