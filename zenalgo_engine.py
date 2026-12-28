@@ -74,7 +74,7 @@ def decision(bars, data, previous, price):
     nearby = [z for z in zones if distance(z)<=radius and
               b.l<=z["hi"]+radius and b.h>=z["lo"]-radius]
     if not nearby:
-        return dict(status="WAIT_AREA",side=side)
+        return dict(status="WAIT_AREA",side=side,zone=min(zones,key=distance,default=None))
     def reacted(z):
         return (z["fresh"] and b.l<=z["lo"]<=b.h and (b.c-z["lo"])*side>0 and
                 flow["cumulative"]*side>0 and flow["vector"].endswith("UP" if side>0 else "DOWN"))
