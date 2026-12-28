@@ -96,9 +96,10 @@ class Market:
         if C.USE_SPOT:
             try:
                 values = self.get("klines",symbol=k.replace("_",""),
-                                  interval=str(C.BAR_SECONDS//60)+"m",startTime=bar.t*1000,limit=1)
-                if int(values[0][0])==bar.t*1000:
-                    spot = float(values[0][5])
+                                  interval=str(C.BAR_SECONDS//60)+"m",endTime=(bar.t+C.BAR_SECONDS)*1000-1,limit=C.SPOT_WINDOW)
+                spot = next((float(r[5]) for r in values if int(r[0])==bar.t*1000),None)
+                if spot is None:
+                    self.fallback.append(k+":spot_missing")
             except (OSError,ValueError,KeyError,IndexError,TypeError):
                 self.fallback.append(k+":spot")
         if C.USE_TAPE:

@@ -23,7 +23,7 @@ class Fixture(Market):
         elif path=="klines":
             if args["symbol"][0]=="ORDIUSDT":
                 return []
-            return [[int(args["startTime"][0]),100,101,99,100,25]]
+            return [[int(args["endTime"][0])+1-C.BAR_SECONDS*1000,100,101,99,100,25]]
         elif "/deals/" in u.path:
             data = []
         elif path=="history":
