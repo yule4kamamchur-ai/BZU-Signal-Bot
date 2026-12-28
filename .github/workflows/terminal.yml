@@ -1,0 +1,58 @@
+name: Publish BZU terminal
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/terminal.yml', 'index.html', 'live_terminal.css', 'multi_scanner.js', 'chart_history.py']
+permissions:
+  contents: read
+jobs:
+  scan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          mkdir site
+          git fetch --depth=1 origin refs/heads/zenalgo-state
+          git show FETCH_HEAD:zenalgo_state.json > site/zenalgo_state.json
+          cp index.html live_terminal.css multi_scanner.js site/
+          python3 chart_history.py
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: site
+  pages:
+    needs: scan
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@v4
+        id: deployment
+      - name: Verify published ZenAlgo dashboard
+        env:
+          PAGE: ${{ steps.deployment.outputs.page_url }}
+        run: |
+          python3 - <<'PY'
+          import json, os, time, urllib.request
+          url = os.environ['PAGE'].rstrip('/') + '/'
+          for attempt in range(10):
+              try:
+                  def read(path):
+                      with urllib.request.urlopen(url+path+'?v='+str(time.time_ns()),timeout=10) as r:
+                          return r.read().decode()
+                  assert 'ZenAlgo' in read('index.html')
+                  s = json.loads(read('zenalgo_state.json'))
+                  assert s['mode']=='PAPER' and s['start']==100 and len(s['rows'])==7
+                  assert abs(time.time()-s['updated']) < 900
+                  print(url, s['updated'], sorted(s['rows']), s['stats'], s['health'])
+                  break
+              except Exception as exc:
+                  if attempt==9:
+                      raise
+                  print(exc)
+                  time.sleep(6)
+          PY
+
