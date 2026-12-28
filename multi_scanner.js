@@ -295,7 +295,7 @@ function mergeBars(data){
   if(bars.length){quote(bars.at(-1)[4]);paint(true);}
 }
 const POLL=2000, restCache=new Map();
-let pollTimer,restController,cooldown=0,source='',lastWs=0,received=[],lastKline=0;
+let pollTimer,restController,cooldown=0,source='',lastWs=0,received=[];
 function feedStatus(){
   const now=Date.now(),live=!!lastTick&&now-lastTick<=POLL;
   $('feed').className=live?'badge up':'badge warn';
@@ -312,7 +312,7 @@ function connect(force=false){
   if(pollTimer)clearTimeout(pollTimer);
   restController?.abort();
   if(liveKey!==key){
-    lastMessage=0;bars=[];lastTick=lastWs=lastKline=0;received=[];
+    lastMessage=0;bars=[];lastTick=lastWs=0;received=[];
     if(series)series.setData([]);$('ohlc').textContent='Завантажуємо свічки…';
   }
   liveKey=key;
@@ -379,6 +379,7 @@ function connect(force=false){
     ws.onopen=()=>{
       if(!active())return ws.close();
       ws.send(JSON.stringify({method:'sub.kline',param:{symbol,interval},gzip:false}));
+      ws.send(JSON.stringify({method:'sub.deal',param:{symbol},gzip:false}));
       ws.send(JSON.stringify({method:'sub.ticker',param:{symbol},gzip:false}));
     };
     ws.onmessage=e=>{
@@ -390,10 +391,16 @@ function connect(force=false){
       if(m.channel==='push.kline'&&d.interval===interval){
         const bar=[d.t,d.o,d.h,d.l,d.c].map(Number);
         accept(bar,'WS',stamp);
-        if(current(bar[0])&&lastWs===lastTick)lastKline=lastWs;
-      }else if(m.channel==='push.ticker'&&Date.now()-lastKline<1500){
-        const b=bars.at(-1),x=Number(d.lastPrice);
-        if(b&&x>0)accept([b[0],b[1],Math.max(x,b[2]),Math.min(x,b[3]),x],'WS',stamp);
+      }else if(m.channel==='push.ticker'||m.channel==='push.deal'){
+        // Ticks continue between full kline packets. Never invent an opening price.
+        const ticker=m.channel==='push.ticker';
+        const ticks=ticker?[d]:Array.isArray(d)?d.slice().sort((a,b)=>a.t-b.t):[d];
+        for(const tick of ticks){
+          const b=bars.at(-1),x=Number(ticker?tick.lastPrice:tick.p);
+          const at=ticker?stamp:Number(tick.t||stamp);
+          if(b&&x>0&&at>=b[0]*1000&&at<(b[0]+step)*1000)
+            accept([b[0],b[1],Math.max(x,b[2]),Math.min(x,b[3]),x],'WS',at);
+        }
       }
     };
     ws.onclose=()=>{if(active()&&socket===ws){lastWs=0;schedule(1);setTimeout(open,4000);}};

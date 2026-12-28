@@ -71,7 +71,7 @@ setImmediate(async()=>{
     assert.equal(ctx.levels(model,{entry:9,sl:8,tp:10}).length,0);
   }
   console.log('Direction, layers and FVG checks OK');
-  let now=Date.now(),ws,timerId=0;
+  let now=Math.floor(Date.now()/60000)*60000,ws,timerId=0;
   const timers=new Map(),calls=[];
   const c={...ctx,AbortController,Date:class extends Date{static now(){return now;}},
     WebSocket:class{constructor(){ws=this;}close(){}},
@@ -108,5 +108,12 @@ setImmediate(async()=>{
   await elapse(1000);
   assert.equal(calls.length,3);
   assert.match(nodes.freshness.textContent,/WS/);
+  await elapse(700);
+  const push=(channel,data)=>ws.onmessage({data:JSON.stringify({channel,symbol:'SUI_USDT',ts:now,data})});
+  push('push.ticker',{lastPrice:13});
+  assert.equal(vm.runInContext('bars.at(-1)[4]',sandbox),13);
+  await elapse(900);
+  push('push.deal',[{t:now,p:12},{t:now-1,p:8}]);
+  assert.equal(vm.runInContext('bars.at(-1).slice(1).join()',sandbox),'10,13,8,12');
   console.log('REST 2s failover, selected pair and WS recovery OK');
 });
