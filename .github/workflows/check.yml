@@ -1,0 +1,39 @@
+name: ZenAlgo verification
+on:
+  push:
+    branches: ['codex/zenalgo-paper-100', main]
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -m unittest -v
+      - run: python3 zenalgo.py --dir sample --smoke
+      - run: node --check multi_scanner.js && node test_dashboard.cjs sample/zenalgo_state.json
+        if: hashFiles('test_dashboard.cjs') != ''
+  public-market:
+    if: github.event_name == 'push' && github.ref != 'refs/heads/main'
+    needs: tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 zenalgo.py --dir probe
+      - run: |
+          python3 - <<'PY'
+          import json
+          s = json.load(open('probe/zenalgo_state.json'))
+          assert s["stats"]["equity"] == 100 and len(s["rows"]) == 7
+          assert not s["health"]["http429"]
+          for k,d in s["rows"].items():
+              print(k,d["status"],d["flow"]["source"],d["flow"]["spot_ratio"],d["oi"]["oi"])
+          PY

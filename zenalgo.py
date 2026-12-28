@@ -1,0 +1,160 @@
+"""One atomic, restartable PAPER cycle. No account, keys or order API."""
+import argparse
+from dataclasses import replace, astuple
+import json
+from pathlib import Path
+import time
+import fcntl
+import zenalgo_config as C
+from zenalgo_delta import Bar
+from zenalgo_market import Market
+from zenalgo_engine import analyze, manage, size, exit_value
+from zenalgo_trend import macro
+
+
+SCHEMA = "zenalgo-paper-1"
+
+
+def fresh():
+    return dict(schema=SCHEMA,start=C.START,positions={},closed=[],prior={},profiles={},
+                used={},peak=C.START,mdd=0.,updated=0)
+
+
+def stats(state):
+    closed = [p["net"] for p in state["closed"]]
+    active = list(state["positions"].values())
+    balance = C.START+sum(closed)-sum(p["entry_fee"]+p["funding"] for p in active)
+    equity = C.START+sum(closed)+sum(p["unrealized"] for p in active)
+    peak = state["peak"] = max(state["peak"],equity)
+    state["mdd"] = max(state["mdd"],peak-equity)
+    wins = [x for x in closed if x>0]
+    loss = -sum(x for x in closed if x<0)
+    return dict(balance=balance,equity=equity,pnl=equity-C.START,mdd=state["mdd"],
+                wr=100*len(wins)/len(closed) if closed else None,
+                pf=sum(wins)/loss if loss else ("∞" if wins else None),
+                trades=len(closed),free=min(balance,equity)-sum(p["margin"] for p in active))
+
+
+def snapshot(d):
+    return {key:d.get(key) for key in ("trend","macro","flow","oi","channel","zone",
+                                       "proof","price","near","daily","bar","status")}
+
+
+def advance(p,k,q,feed,trail,manual):
+    since = p["checked"]
+    pending = feed.settlements(k,since)
+    start = (since//60+1)*60
+    count = (feed.now//60*60-start)//60
+    bars = feed.bars(k,60,count) if count>0 else []
+    if len(bars)!=max(0,count):
+        raise ValueError("incomplete position replay")
+    x = q["price"]
+    for b in bars+[Bar(feed.now,x,x,x,x,0)]:
+        while pending and pending[0][0]<=b.t:
+            at,rate = pending.pop(0)
+            charge = p["side"]*p["qty"]*b.o*rate
+            p["funding"] += charge
+            p["funding_events"].append(dict(at=at,rate=rate,cost=charge))
+        current = b.t==feed.now
+        if manage(p,q,b,trail if current else None,manual and current):
+            return True
+    p["checked"] = feed.now
+    return False
+
+
+def cycle(state, feed, manual=None):
+    if state.get("schema")!=SCHEMA or state["start"]!=C.START or feed.now<=state["updated"]:
+        raise ValueError("wrong ledger or non-monotonic cycle")
+    positions = state["positions"]
+    if manual and manual not in positions:
+        raise ValueError("no active position")
+    data = {k:feed.bars(k) for k in C.SYMBOLS}
+    for k in ("BTC_USDT","ETH_USDT"):
+        data[k] = feed.bars(k,count=C.MACRO_LOOKBACK+1)
+    market = macro({k:[x.c for x in bars[-C.MACRO_LOOKBACK-1:]] for k,bars in data.items()})
+    quotes = feed.quotes()
+    rows = {}
+    for k in C.SYMBOLS:
+        q = quotes[k]
+        bars = [replace(b,v=b.v*q["contract"]) for b in data[k]]
+        spot,tape = feed.optional(k,bars[-1],q["contract"])
+        d = analyze(bars,q,state["prior"].get(k),market,state["profiles"].setdefault(k,{}),spot,tape)
+        state["prior"][k] = dict(price=q["price"],oi=q["oi"])
+        vw,profile = d["vwap"],d["profile"]
+        d["daily"] = dict(open=vw["daily_open"],monday=vw["monday"],pct=profile["daily_pct"])
+        def nearest(items):
+            return min(items,key=lambda z:abs(z["price"]-q["price"]),default=None)
+        d["near"] = dict(vein=vw["vein"],vwap=nearest([dict(name=u,price=x)
+            for u,x in vw["anchors"].items()]+vw["history"]),
+            npoc=nearest([i for i in profile["naked"] if i["name"]=="nPOC"]))
+        d["chart"] = [astuple(b)[:5] for b in bars[-C.CHART_LENGTH:]]
+        rows[k] = d
+    if feed.limited:
+        raise RuntimeError("429 cooldown")
+    closed = set()
+    for k,p in list(positions.items()):
+        d = rows[k]
+        trail = d["vwap"]["anchors"]["D"]-p["side"]*C.ATR_BUFFER*d["atr"]
+        if advance(p,k,quotes[k],feed,trail,manual==k):
+            state["closed"].append(positions.pop(k))
+            closed.add(k)
+    for k,d in rows.items():
+        if k in positions:
+            d.update(status="IN_TRADE")
+        elif d["status"]=="READY":
+            if k in closed or state["used"].get(k)==d["bar"]:
+                d.update(status="WAIT_CONFIRM",reason="USED")
+            elif feed.now-d["bar"]-C.BAR_SECONDS>C.SIGNAL_AGE:
+                d.update(status="WAIT_CONFIRM",reason="STALE_SIGNAL")
+            elif len(positions)>=min(2,C.SLOTS):
+                d.update(status="WAIT_CONFIRM",reason="SLOTS")
+            else:
+                p = size(d,quotes[k],stats(state)["free"])
+                if p:
+                    p.update(symbol=k,opened=feed.now,checked=feed.now,signal=snapshot(d))
+                    p["unrealized"] = exit_value(p,(quotes[k]["ask"]+quotes[k]["bid"])/2,quotes[k])[2]
+                    positions[k] = p
+                    state["used"][k] = d["bar"]
+                    d["status"] = "IN_TRADE"
+                else:
+                    d.update(status="WAIT_CONFIRM",reason="SIZE_OR_COST")
+    state.update(updated=feed.now,rows=rows,stats=stats(state),
+                 health=dict(requests=feed.calls,http429=feed.limited,fallback=feed.fallback))
+    return state
+
+
+def dump(path,obj):
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(obj,allow_nan=False,ensure_ascii=False,separators=(",",":"))+"\n")
+    tmp.replace(path)
+
+
+def run(root, smoke=False, manual=None):
+    root.mkdir(parents=True,exist_ok=True)
+    file = root/"zenalgo_state.json"
+    with (root/".lock").open("w") as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        if smoke:
+            from zenalgo_fixture import Fixture
+            if file.exists():
+                raise ValueError("use an empty directory for smoke")
+            feed = Fixture()
+        else:
+            feed = Market(int(time.time()))
+        state = json.loads(file.read_text()) if file.exists() else fresh()
+        if not smoke and state.get("mode","PAPER")!="PAPER":
+            raise ValueError("fixture is not a PAPER ledger")
+        cycle(state,feed,manual)
+        state["mode"] = "FIXTURE" if smoke else "PAPER"
+        dump(file,state)
+        print(json.dumps(dict(mode=state["mode"],assets=len(state["rows"]),**state["stats"],
+                              **state["health"]),ensure_ascii=False))
+
+
+if __name__=="__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--dir",type=Path,default=Path("runtime"))
+    parser.add_argument("--smoke",action="store_true")
+    parser.add_argument("--manual",choices=C.SYMBOLS)
+    args = parser.parse_args()
+    run(args.dir,args.smoke,args.manual)

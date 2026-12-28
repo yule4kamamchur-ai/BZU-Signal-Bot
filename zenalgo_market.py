@@ -1,0 +1,118 @@
+"""Public MEXC GETs only. One Market instance per cycle."""
+import json
+import math
+import time
+from urllib.error import HTTPError
+from urllib.parse import urlencode
+from urllib.request import urlopen
+import zenalgo_config as C
+from zenalgo_delta import Bar
+
+
+def positive(x):
+    x = float(x)
+    if not math.isfinite(x) or x<=0:
+        raise ValueError("missing positive market value")
+    return x
+
+
+class Market:
+    def __init__(self, now):
+        self.now = now
+        self.cache = {}
+        self.calls = self.limited = 0
+        self.last = 0
+        self.fallback = []
+
+    def request(self, url):
+        time.sleep(max(0,self.last+C.HTTP_GAP-time.monotonic()))
+        self.last = time.monotonic()
+        with urlopen(url,timeout=C.TIMEOUT) as r:
+            return json.load(r)
+
+    def get(self, path, **params):
+        base = "https://api.mexc.com/api/"
+        url = base + ("v3/" if path=="klines" else "v1/contract/") + path
+        if params:
+            url += "?"+urlencode(params)
+        if self.limited:
+            raise RuntimeError("429 cooldown")
+        if url not in self.cache:
+            self.calls += 1
+            try:
+                data = self.request(url)
+            except HTTPError as e:
+                if e.code==429:
+                    self.limited += 1
+                raise
+            if isinstance(data,dict):
+                if str(data.get("code"))=="429":
+                    self.limited += 1
+                if not data.get("success"):
+                    raise ValueError(f'{path} code={data.get("code")}')
+                data = data["data"]
+            self.cache[url] = data
+        return self.cache[url]
+
+    def quotes(self):
+        specs = {x["symbol"]:x for x in self.get("detail/country")}
+        tickers = {x["symbol"]:x for x in self.get("ticker")}
+        result = {}
+        for k in C.SYMBOLS:
+            a,t = specs[k],tickers[k]
+            bid,ask = positive(t["bid1"]),positive(t["ask1"])
+            if bid>ask or not 0<=time.time()-float(t["timestamp"])/1000<=C.MAX_QUOTE_AGE:
+                raise ValueError("stale or crossed "+k)
+            fee = a.get("takerFeeRate")
+            if fee is None:
+                self.fallback.append(k+":fee")
+            result[k] = dict(price=positive(t["lastPrice"]),bid=bid,ask=ask,
+                             oi=positive(t["holdVol"]),tick=positive(a["priceUnit"]),
+                             contract=positive(a["contractSize"]),step=positive(a["volUnit"]),
+                             min_qty=positive(a["minVol"]),max_qty=positive(a["maxVol"]),
+                             max_lev=positive(a["maxLeverage"]),
+                             fee=C.TAKER_FALLBACK if fee is None else abs(float(fee)))
+        return result
+
+    def bars(self,k,seconds=C.BAR_SECONDS,count=C.HISTORY):
+        end = self.now//seconds*seconds
+        if count>C.API_BARS:
+            raise ValueError("missing history, recovery required")
+        data = self.get("kline/"+k,interval="Min"+str(seconds//60),
+                        start=end-count*seconds,end=end-1)
+        bars = [Bar(int(t),*map(float,values)) for t,*values in
+                zip(*(data[key] for key in ("time","open","high","low","close","vol")))
+                if end-count*seconds<=int(t)<end]
+        bars.sort(key=lambda b:b.t)
+        if (not bars or bars[-1].t!=end-seconds or
+            any(y.t-x.t!=seconds for x,y in zip(bars,bars[1:])) or
+            any(not 0<b.l<=min(b.o,b.c)<=max(b.o,b.c)<=b.h or
+                not math.isfinite(b.h+b.v) or b.v<0 for b in bars)):
+            raise ValueError("invalid candles "+k)
+        return bars
+
+    def optional(self,k,bar,contract):
+        spot,tape = None,[]
+        if C.USE_SPOT:
+            try:
+                values = self.get("klines",symbol=k.replace("_",""),
+                                  interval=str(C.BAR_SECONDS//60)+"m",startTime=bar.t*1000,limit=1)
+                if int(values[0][0])==bar.t*1000:
+                    spot = float(values[0][5])
+            except (OSError,ValueError,KeyError,IndexError,TypeError):
+                self.fallback.append(k+":spot")
+        if C.USE_TAPE:
+            try:
+                tape = [(int(d["T"]),float(d["v"])*contract) for d in self.get("deals/"+k)
+                        if bar.t<=int(d["t"])//1000<bar.t+C.BAR_SECONDS]
+            except (OSError,ValueError,KeyError,IndexError,TypeError):
+                self.fallback.append(k+":deals")
+        return spot,tape
+
+    def settlements(self,k,since):
+        rows = self.get("funding_rate/history",symbol=k,page_num=1,
+                        page_size=C.FUNDING_PAGE)["resultList"]
+        if not rows or min(int(r["settleTime"])//1000 for r in rows)>since:
+            raise ValueError("missing funding history "+k)
+        return sorted((int(r["settleTime"])//1000,float(r["fundingRate"])) for r in rows
+                      if since<int(r["settleTime"])//1000<=self.now)
