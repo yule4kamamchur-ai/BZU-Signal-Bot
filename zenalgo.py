@@ -127,7 +127,7 @@ def cycle(state, feed, manual=None):
                     d["status"] = "IN_TRADE"
                 else:
                     d.update(status="WAIT_CONFIRM",reason="SIZE_OR_COST")
-    state.update(slots=C.SLOTS,interval=C.CYCLE_SECONDS,updated=feed.now,rows=rows,stats=stats(state),
+    state.update(expected=len(C.SYMBOLS),slots=C.SLOTS,interval=C.CYCLE_SECONDS,updated=feed.now,rows=rows,stats=stats(state),
                  health=dict(requests=feed.calls,http429=feed.limited,fallback=feed.fallback))
     return state
 

@@ -24,7 +24,7 @@ python3 preview.py "$sample/zenalgo_state.json"
 Оберіть один спосіб постійної роботи для одного журналу.
 
 - Локально запустіть `docker compose up --build -d` і відкрийте [дашборд](http://127.0.0.1:8080). Папка runtime зберігається між запусками. Сервіс лише віддає чотири файли.
-- Після злиття в main запустіть **Actions → ZenAlgo PAPER → Run workflow** для одного циклу. Для ручного закриття вкажіть символ у полі close. Розклад і публікація при оновленні інтерфейсу в main увімкнені. Для паузи задайте `ZENALGO_PAPER=OFF`. Розклад кожні 5 хвилин, можливі затримки GitHub. Для Pages потрібне джерело GitHub Actions. Стан зберігається у виділеній гілці zenalgo-state через звичайний fast-forward push, сайт отримує лише файли інтерфейсу й JSON. Репозиторій публічний, журнал симуляції також публічний. У PR публікація і тривале ведення журналу вимкнені.
+- Після злиття в main запустіть **Actions → ZenAlgo PAPER → Run workflow** для одного циклу. Для ручного закриття вкажіть символ у полі close. Розклад і публікація при оновленні інтерфейсу в main увімкнені. Для паузи задайте `ZENALGO_PAPER=OFF`. У межах запуску аналіз кожні 120 секунд, планувальник підтримує чергу запусків, можливі затримки GitHub. Для Pages потрібне джерело GitHub Actions. Стан зберігається у виділеній гілці zenalgo-state через звичайний fast-forward push, сайт отримує лише файли інтерфейсу й JSON. Репозиторій публічний, журнал симуляції також публічний. У PR публікація і тривале ведення журналу вимкнені.
 
 ## Як ухвалюється рішення
 
@@ -53,7 +53,7 @@ python3 preview.py "$sample/zenalgo_state.json"
 | Кошик і межі | SYMBOLS, START, RISK_MIN, RISK_TARGET, RISK_MAX, RISK_CAP, LEVERAGE, SLOTS, MAX_COST_R, BE_R |
 | Delta і PVSRA | DELTA_LENGTH, DELTA_MA, DELTA_KIND, SPIKE_LOOKBACK, SPIKE, VECTOR_LOOKBACK, ELEVATED, CLIMAX, TAPE_MIN_TRADES, TAPE_COVERAGE |
 | Тренд | AVG, BAND_SD, EMAS, MAS, SQUEEZE_ACTIVE, SQUEEZE_WARNING, MACRO_LOOKBACK, BREADTH, MACRO_FLAT, OI_FLAT, PRICE_FLAT |
-| Профілі й канал | BINS, VA, DITCH_THRESHOLD, MAX_REBUILD_BARS, NAKED_DAYS, RANGE_STEP, EXTENSIONS, VEIN_BANDS, PIVOT, ANCHORS, CHANNEL_VA |
+| Профілі й канал | BINS, VA, DITCH_THRESHOLD, MAX_REBUILD_BARS, NAKED_DAYS, RANGE_STEP, EXTENSIONS, VEIN_BANDS, PIVOT, TOUCH_SEPARATION, ANCHORS, CHANNEL_VA |
 | Геометрія і витрати | FVG_VECTOR, FVG_FILL, FVG_LOOKBACK, ATR_LENGTH, ATR_BUFFER, NEAR_ATR, TAKER_FALLBACK, SLIPPAGE |
 | Дані | BAR_SECONDS, HISTORY, CYCLE_SECONDS, MAX_QUOTE_AGE, SIGNAL_AGE, HTTP_GAP, TIMEOUT, COOL_OFF, FUNDING_PAGE, API_BARS, USE_SPOT, USE_TAPE, SPOT_WINDOW, CHART_LENGTH |
 

@@ -10,9 +10,10 @@ def preview(path):
     payload = json.dumps(data,allow_nan=False).replace("<",r"\u003c")
     html = Path("index.html").read_text()
     css = Path("live_terminal.css").read_text()
-    js = Path("multi_scanner.js").read_text().split("async function refresh()")[0]
+    js = Path("multi_scanner.js").read_text().split("function quote(value)")[0]
     js += """
 $('refresh').hidden=true;
+$("tools").hidden=true; $("feed").textContent="Знімок";
 $('rows').onclick=e=>{
   const row=e.target.closest('tr[data-coin]');
   if(row){selected=row.dataset.coin;render(state);}

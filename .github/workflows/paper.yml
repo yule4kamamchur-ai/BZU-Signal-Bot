@@ -42,6 +42,13 @@ jobs:
         run: |
           args=()
           if [ -n "$CLOSE" ]; then args+=(--manual "$CLOSE"); fi
+          python3 - <<'PY'
+          import json,time,pathlib
+          from zenalgo_config import CYCLE_SECONDS
+          path=pathlib.Path('runtime/zenalgo_state.json')
+          if path.exists():
+              time.sleep(max(0,json.loads(path.read_text())['updated']+CYCLE_SECONDS-time.time()))
+          PY
           python3 zenalgo.py "${args[@]}"
       - name: Persist snapshot without modifying the source branch
         run: |
@@ -95,3 +102,44 @@ jobs:
                   print(exc)
                   time.sleep(6)
           PY
+
+  continue-paper:
+    needs: scan
+    if: github.event_name != 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Recover only the dedicated ledger
+        run: |
+          set -eu
+          mkdir runtime
+          ref=refs/heads/zenalgo-state
+          old=$(git ls-remote --refs origin "$ref")
+          if [ -n "$old" ]; then
+            git fetch --depth=1 origin "$ref"
+            git show FETCH_HEAD:zenalgo_state.json > runtime/zenalgo_state.json
+            git rev-parse FETCH_HEAD > runtime/parent
+          fi
+      - name: Continue two-minute analyses
+        run: |
+          for cycle in {1..14}; do
+            python3 - <<'PY'
+          import json,time
+          from zenalgo_config import CYCLE_SECONDS
+          prev=json.load(open('runtime/zenalgo_state.json'))['updated']
+          time.sleep(max(0,prev+CYCLE_SECONDS-time.time()))
+          PY
+            python3 zenalgo.py
+            git config user.name 'github-actions[bot]'
+            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+            blob=$(git hash-object -w runtime/zenalgo_state.json)
+            tree=$(printf '100644 blob %s\tzenalgo_state.json\n' "$blob" | git mktree)
+            args=()
+            if [ -f runtime/parent ]; then args+=(-p "$(cat runtime/parent)"); fi
+            next=$(git commit-tree "$tree" "${args[@]}" -m "ZenAlgo PAPER cycle [skip ci]")
+            git push origin "$next:refs/heads/zenalgo-state"
+            echo "$next" > runtime/parent
+          done

@@ -22,9 +22,15 @@ def interaction(level, prev, bar):
 
 
 def historical(name, price, later):
-    count = sum(b.l <= price <= b.h for b in later[:-1])
+    count, away = 0, C.TOUCH_SEPARATION
+    for b in later[:-1]:
+        if b.l <= price <= b.h:
+            count += int(away >= C.TOUCH_SEPARATION)
+            away = 0
+        else:
+            away += 1
     hit = bool(later and later[-1].l <= price <= later[-1].h)
-    return dict(name=name, price=price, touch_count=count, latest_touch=hit,
+    return dict(name=name, price=price, touch_count=count, latest_touch=hit and away>=C.TOUCH_SEPARATION,
                 state="TESTED" if count else "FRESH")
 
 

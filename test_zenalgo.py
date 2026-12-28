@@ -286,3 +286,21 @@ class Replay(unittest.TestCase):
             self.assertIn("ЗНІМОК",html)
             self.assertIn("SOL_USDT",html)
             self.assertNotIn("script defer",html)
+
+    def test_separate_visits(self):
+        a,b = point(10),point(12)
+        self.assertEqual(historical("nPOC",10,[a]*51)["touch_count"],1)
+        self.assertFalse(historical("nPOC",10,[a,a])["latest_touch"])
+        self.assertTrue(historical("nPOC",10,[a,b,a])["latest_touch"])
+        self.assertEqual(historical("nPOC",10,[a,a,b,a,a,b])["touch_count"],2)
+
+    def test_oi_restart(self):
+        state = json.loads(json.dumps(cycle(fresh(),Fixture())))
+        self.assertIsNone(state["rows"]["SOL_USDT"]["oi"]["oi_pct"])
+        feed = Fixture(state["updated"]+120)
+        quotes = feed.quotes()
+        quotes["SOL_USDT"]["oi"] *= 1.015
+        feed.quotes = lambda: quotes
+        cycle(state,feed)
+        self.assertAlmostEqual(state["rows"]["SOL_USDT"]["oi"]["oi_pct"],1.5)
+        self.assertEqual(state["rows"]["LINK_USDT"]["oi"]["oi_pct"],0)
