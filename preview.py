@@ -20,8 +20,8 @@ $('rows').onclick=e=>{
   if(row){selected=row.dataset.coin;render(state);}
 };
 """
-    html = html.replace('<link rel="stylesheet" href="live_terminal.css?v=tv14">',"<style>"+css+"</style>")
-    html = html.replace('<script defer src="multi_scanner.js?v=tv14"></script>',"")
+    html = html.replace('<link rel="stylesheet" href="live_terminal.css?v=tv15">',"<style>"+css+"</style>")
+    html = html.replace('<script defer src="multi_scanner.js?v=tv15"></script>',"")
     html = html.replace('MEXC · PAPER','MEXC · PAPER · ЗНІМОК')
     return html.replace("</body>","<script>"+js+"render("+payload+");</script></body>")
 

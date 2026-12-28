@@ -295,14 +295,14 @@ function mergeBars(data){
   if(bars.length){quote(bars.at(-1)[4]);paint(true);}
 }
 const POLL=2000, restCache=new Map();
-let pollTimer,restController,cooldown=0,source='',lastWs=0,received=[];
+let pollTimer,restController,cooldown=0,source='',lastWs=0,received=[],restHost="contract",restInfo="",wsInfo="";
 function feedStatus(){
   const now=Date.now(),live=!!lastTick&&now-lastTick<=POLL;
   $('feed').className=live?'badge up':'badge warn';
   $('feed').textContent=live?'LIVE · 2с':'ОФЛАЙН';
   $('freshness').textContent=lastTick?source+' · '+((now-lastTick)/1000).toFixed(1)+' с тому':'Підключення…';
   const gaps=received.slice(1).map((x,i)=>x-received[i]);
-  $('freshness').title='Оновлень: '+received.length+' · найбільша пауза: '+Math.max(0,...gaps)+' мс';
+  $('freshness').title='Оновлень: '+received.length+' · найбільша пауза: '+Math.max(0,...gaps)+' мс · '+wsInfo+' · '+restInfo;
 }
 function connect(force=false){
   const key=selected+tf;
@@ -312,7 +312,7 @@ function connect(force=false){
   if(pollTimer)clearTimeout(pollTimer);
   restController?.abort();
   if(liveKey!==key){
-    lastMessage=0;bars=[];lastTick=lastWs=0;received=[];
+    lastMessage=0;bars=[];lastTick=lastWs=0;received=[];restInfo=wsInfo="";
     if(series)series.setData([]);$('ohlc').textContent='Завантажуємо свічки…';
   }
   liveKey=key;
@@ -323,6 +323,7 @@ function connect(force=false){
   function accept(bar,via,stamp){
     if(!active()||!bar.every(Number.isFinite)||!current(bar[0])||bar[0]<(bars.at(-1)?.[0]||0))return;
     const now=Date.now();
+    if(via==='WS'&&stamp)wsInfo='WS затримка '+(now-stamp)+' мс';
     if(stamp&&(stamp<lastMessage||now-stamp>POLL||stamp>now+POLL))return;
     if(stamp)lastMessage=stamp;
     if(!bars.length||bar[0]>bars.at(-1)[0])bars.push(bar);else bars[bars.length-1]=bar;
@@ -340,26 +341,32 @@ function connect(force=false){
   async function poll(){
     if(!active())return;
     const start=Date.now(),old=restCache.get(key);
-    const wait=Math.max(lastWs+1500,cooldown,(old?.start||0)+POLL)-start;
+    const wait=Math.max(lastWs+1150,cooldown,(old?.start||0)+POLL)-start;
     if(wait>0){schedule(wait);return;}
     const end=Math.floor(start/1000);
-    const url='https://api.mexc.com/api/v1/contract/kline/'+symbol+'?interval='+interval+'&start='+(end-step)+'&end='+end;
+    const url='https://'+restHost+'.mexc.com/api/v1/contract/kline/'+symbol+'?interval='+interval+'&start='+(end-step)+'&end='+end;
     const controller=restController=new AbortController();
     const timeout=setTimeout(()=>controller.abort(),1800);
     restCache.set(key,{start});
     try{
       const r=await fetch(url,{signal:controller.signal,cache:'no-store'});
+      restInfo='REST '+restHost+' '+r.status+' · '+(Date.now()-start)+' мс';
       if(r.status===429){cooldown=Date.now()+Math.max(60,Number(r.headers.get('Retry-After'))||0)*1000;return;}
-      if(!r.ok)return;
+      if(!r.ok)throw Error('HTTP '+r.status);
       const payload=await r.json();
       if(Number(payload.code)===429){cooldown=Date.now()+60000;return;}
       if(!active()||lastWs>=start)return;
       const d=payload.data;
       const bar=['time','open','high','low','close'].map(k=>Number(d[k].at(-1)));
-      if(!current(bar[0]))return;
+      if(!current(bar[0]))throw Error('поза інтервалом');
       restCache.set(key,{start,bar});
       accept(bar,'REST',start);
-    }catch{}finally{
+    }catch(err){
+      if(active()){
+        restInfo='REST '+restHost+' '+err.message;
+        restHost=restHost==='contract'?'api':'contract';
+      }
+    }finally{
       clearTimeout(timeout);
       schedule(start+POLL-Date.now());
     }
@@ -370,7 +377,7 @@ function connect(force=false){
     if(!active())return;
     mergeBars([...data[tf].map(row=>row.map(Number)),...bars]);
   }).catch(()=>{});
-  schedule(1500);
+  schedule(1150);
   function open(){
     if(!active())return;
     let ws;
