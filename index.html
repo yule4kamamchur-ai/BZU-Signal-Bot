@@ -15,7 +15,7 @@
     <div><h1>ZenAlgo <span>MEXC · PAPER</span></h1>
     <p class="muted" id="stamp">Очікуємо перший цикл…</p></div>
   </div>
-  <div class="header-tools"><span id="macro" class="badge">H1</span>
+  <div class="header-tools"><span id="timer"></span><span id="feed" class="badge">З’єднання…</span><span id="macro" class="badge">H1</span>
     <button id="refresh">Оновити</button></div>
 </header>
 <main>
@@ -25,13 +25,14 @@
   <article class="state-banner" id="detail"></article>
   <section class="panel">
     <div class="bar"><h2>Ринкові сигнали</h2><small id="health"></small></div>
-    <div class="scroll"><table><thead><tr><th>Актив</th><th>Ціна</th><th>MA / Squeeze</th><th>OI / Δ14</th><th>Рішення</th></tr></thead>
+    <div class="scroll"><table><thead><tr><th>Актив</th><th>Ціна</th><th>Тренд</th><th>Відкритий інтерес</th><th>Рішення</th></tr></thead>
     <tbody id="rows"></tbody></table></div>
     <small>Оберіть актив для перегляду зони й графіка.</small>
   </section>
 </div>
-<section class="panel"><div class="bar"><h2 id="chartTitle">Графік H1</h2><small>Звичайні свічки · UTC</small></div>
-<div id="chart"></div></section>
+<section class="panel" id="terminal"><div class="bar"><h2 id="chartTitle">Графік</h2>
+<div id="tools"><button data-tf="M1">M1</button> <button data-tf="M5">M5</button> <button data-tf="M15" aria-pressed="true">M15</button> <button data-tf="H4">H4</button> <button id="home">До ціни</button> <button id="full">⛶ На весь екран</button></div></div><small id="ohlc"></small>
+<div id="chart"></div><div id="legend"></div></section>
 <section class="panel"><div class="bar"><h2>Відкриті позиції</h2><small id="slots"></small></div>
 <div id="open"></div></section>
 <section class="panel"><h2>Історія угод</h2><div id="closed"></div></section>

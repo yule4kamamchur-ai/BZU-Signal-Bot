@@ -10,5 +10,5 @@ def classify(price, oi, prior, flow):
             tag = "LONG_CLOSE" if p<0 else "SHORT_CLOSE"
         elif p*flow["delta"]>0:
             tag = "LONG_ENTER" if p>0 else "SHORT_ENTER"
-    return dict(tag=tag, price=price, oi=oi, price_pct=p, oi_pct=q,
+    return dict(previous_oi=prior["oi"] if prior else None,tag=tag, price=price, oi=oi, price_pct=p, oi_pct=q,
                 up=flow["buy_vol"], down=flow["sell_vol"], delta=flow["delta"])
