@@ -185,6 +185,7 @@ function clock(){
   $('feed').textContent=live?'Живі свічки':'Очікуємо свічки';
   if(age>150){$('notice').hidden=false;$('notice').textContent='Аналіз затримується. Час останнього зрізу вказано вгорі.';}
 }
+let nextCheck=0;
 async function refresh(){
   if(busy)return;
   busy=true;
@@ -196,7 +197,17 @@ async function refresh(){
       if(!r.ok)throw Error('HTTP '+r.status);
       return r.json();
     };
-    const s=remote?await get(raw+'?t='+Math.floor(Date.now()/10000)).catch(()=>get('./zenalgo_state.json')):await get('./zenalgo_state.json');
+    const now=Date.now();
+    let s=remote?await get(raw+'?t='+Math.floor(now/10000)).catch(()=>get('./zenalgo_state.json?t='+now)):await get('./zenalgo_state.json');
+    if(remote && now>=nextCheck && now/1000-Math.max(s.updated,state?.updated||0)>124){
+      nextCheck=now+75000;
+      try{
+        const url='https://api.github.com/repos/yule4kamamchur-ai/BZU-Signal-Bot/contents/zenalgo_state.json?ref=zenalgo-state&t='+now;
+        const r=await fetch(url,{headers:{Accept:'application/vnd.github.raw+json'},cache:'no-store'});
+        const fresh=await r.json();
+        if(fresh.schema===s.schema&&fresh.updated>s.updated)s=fresh;
+      }catch{}
+    }
     if(!state||s.updated>state.updated)render(s);
     $('notice').hidden=true;clock();
   }catch(e){$('notice').hidden=false;$('notice').textContent='Зріз недоступний · '+e.message;}
@@ -216,7 +227,7 @@ if(typeof window!=='undefined'){
     try{
     if(panel.classList.contains('expanded'))panel.classList.remove('expanded');
     else if(document.fullscreenElement)await document.exitFullscreen();
-    else if(panel.requestFullscreen)await panel.requestFullscreen();
+    else if(panel.requestFullscreen){panel.classList.add('expanded');await panel.requestFullscreen();panel.classList.remove('expanded');}
     else panel.classList.toggle('expanded');
     }catch{panel.classList.add('expanded');}
     $('full').textContent=panel.classList.contains('expanded')||document.fullscreenElement?'Згорнути':'⛶ На весь екран';
