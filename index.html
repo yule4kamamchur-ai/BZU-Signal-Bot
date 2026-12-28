@@ -5,9 +5,9 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="theme-color" content="#0b0d14">
 <title>ZenAlgo · MEXC PAPER</title>
-<link rel="stylesheet" href="live_terminal.css?v=tv12">
+<link rel="stylesheet" href="live_terminal.css?v=tv13">
 <script src="https://cdn.jsdelivr.net/npm/lightweight-charts@5.0.9/dist/lightweight-charts.standalone.production.js" onerror="this.onerror=null;this.src='./lightweight-charts.js'"></script>
-<script defer src="multi_scanner.js?v=tv11"></script>
+<script defer src="multi_scanner.js?v=tv13"></script>
 </head>
 <body>
 <header class="masthead">
@@ -16,7 +16,7 @@
     <div><h1>ZenAlgo <span>MEXC · PAPER</span></h1>
     <p class="muted" id="stamp">Очікуємо перший цикл…</p></div>
   </div>
-  <div class="header-tools"><span id="timer"></span><span id="feed" class="badge">З’єднання…</span><span id="macro" class="badge">H1</span>
+  <div class="header-tools"><span id="timer"></span><span id="macro" class="badge">H1</span>
     <button id="refresh">Оновити</button></div>
 </header>
 <main>
@@ -31,9 +31,35 @@
     <small>Оберіть актив для перегляду зони й графіка.</small>
   </section>
 </div>
-<section class="panel" id="terminal"><div class="bar"><h2 id="chartTitle">Графік</h2>
-<div id="tools"><button data-tf="M1">M1</button> <button data-tf="M5">M5</button> <button data-tf="M15" aria-pressed="true">M15</button> <button data-tf="H4">H4</button> <button id="home">До ціни</button> <button id="full">⛶ На весь екран</button></div></div><small id="ohlc"></small>
+<section class="panel" id="terminal"><div class="bar"><div><h2 id="chartTitle">Графік</h2><span id="feed" class="badge">ОФЛАЙН</span> <small id="freshness"></small></div>
+<div id="tools"><button data-tf="M1">M1</button> <button data-tf="M5">M5</button> <button data-tf="M15" aria-pressed="true">M15</button> <button data-tf="H4">H4</button> <button id="home">До ціни</button> <button id="full">⛶ На весь екран</button></div></div><div id="layers" role="group" aria-label="Шари ZenAlgo">
+<button data-layer="base" aria-pressed="true">VWAP · День · Пн</button>
+<button data-layer="vein" aria-pressed="false">Golden Vein</button>
+<button data-layer="profile" aria-pressed="false">Профіль</button>
+<button data-layer="channel" aria-pressed="true">Канал</button>
+<button data-layer="fvg" aria-pressed="false">FVG</button>
+<button data-layer="trade" aria-pressed="true">Угода / Сигнал</button>
+<button data-layer="avg" aria-pressed="false">AVG 100</button>
+<button data-layer="range" aria-pressed="false">Сітка дня</button>
+<select id="period" aria-label="Період профілю" hidden><option value="D">День</option><option value="W">Тиждень</option><option value="M">Місяць</option></select>
+<select id="historical" aria-label="Історичний профіль" hidden></select>
+<select id="pastVwap" aria-label="Історичний VWAP"></select>
+</div>
+<small id="ohlc"></small>
+
 <div id="chart"></div></section>
+<details class="panel modules"><summary>Активні модулі ZenAlgo <small>8 модулів · правила входу, цілі й індикація</small></summary>
+<p>Для входу потрібні узгоджений контекст, зона і хоча б одне підтвердження. Далі бот перевіряє стоп, найближчу ціль, розмір позиції та витрати.</p>
+<dl>
+<dt>Δ14 та Vector</dt><dd>Підтвердження реакції на свіжий рівень. Дельта свічки впливає на OI. Vector також фільтрує FVG.</dd>
+<dt>Тренд</dt><dd>MA 13/21/50/200 і ринок MEXC задають контекст. Повернення за AVG 100 підтверджує вхід. <em>ТІЛЬКИ ВІДОБРАЖЕННЯ</em> EMA 13–56, перетин EMA6/AVG і Squeeze.</dd>
+<dt>Advanced OI</dt><dd>Обов’язковий напрямок. Нейтральний OI блокує вхід. Закриття позицій підтримує лише узгоджений тренд.</dd>
+<dt>Профіль</dt><dd>nPOC, nVAH, nVAL та Ditch дають зони й цілі. Денні dVAL/dVAH задають сітку цілей. Попередні POC/VA дають цілі. <em>ТІЛЬКИ ВІДОБРАЖЕННЯ</em> dPOC, поточні тижневі й місячні dVA та ±DPOC.</dd>
+<dt>Golden Vein</dt><dd>Центр визначає контекст і зону. VWAP дня, тижня та місяця дають зони й підтвердження. Смуги ±σ дають цілі.</dd>
+<dt>Похилий канал</dt><dd>LOC, VAH, VAL і Ditch дають зони. Підтвердження через LOC або два закриття за межею. Межі враховуються для стопа та цілі.</dd>
+<dt>FVG</dt><dd>Зона за напрямком і межа стопа. Зникає після заповнення від 50% тінню або закриття за межею.</dd>
+<dt>День і понеділок</dt><dd>Відкриття дня та обидві межі понеділка дають зони. Розрахунок у UTC, час графіка за Києвом.</dd>
+</dl></details>
 <section class="panel"><div class="bar"><h2>Відкриті позиції</h2><small id="slots"></small></div>
 <div id="open"></div></section>
 <section class="panel"><h2>Історія угод</h2><div id="closed"></div></section>
