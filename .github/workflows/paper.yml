@@ -1,5 +1,8 @@
 name: ZenAlgo PAPER
 on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/paper.yml', 'index.html', 'live_terminal.css', 'multi_scanner.js']
   workflow_dispatch:
     inputs:
       close:
@@ -15,7 +18,7 @@ permissions:
   contents: read
 jobs:
   scan:
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || vars.ZENALGO_PAPER == 'ON')
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || vars.ZENALGO_PAPER != 'OFF')
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -68,3 +71,27 @@ jobs:
     steps:
       - uses: actions/deploy-pages@v4
         id: deployment
+      - name: Verify published ZenAlgo dashboard
+        env:
+          PAGE: ${{ steps.deployment.outputs.page_url }}
+        run: |
+          python3 - <<'PY'
+          import json, os, time, urllib.request
+          url = os.environ['PAGE'].rstrip('/') + '/'
+          for attempt in range(10):
+              try:
+                  def read(path):
+                      with urllib.request.urlopen(url+path+'?v='+str(time.time_ns()),timeout=10) as r:
+                          return r.read().decode()
+                  assert 'ZenAlgo' in read('index.html')
+                  s = json.loads(read('zenalgo_state.json'))
+                  assert s['mode']=='PAPER' and s['start']==100 and len(s['rows'])==7
+                  assert abs(time.time()-s['updated']) < 900
+                  print(url, s['updated'], sorted(s['rows']), s['stats'], s['health'])
+                  break
+              except Exception as exc:
+                  if attempt==9:
+                      raise
+                  print(exc)
+                  time.sleep(6)
+          PY
