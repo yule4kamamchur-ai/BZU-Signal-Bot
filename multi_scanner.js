@@ -66,7 +66,8 @@ function paint(){
   const W=$('chart').clientWidth||1000,H=$('chart').clientHeight||360,R=W-70;
   offset=Math.min(Math.max(0,offset),Math.max(0,bars.length-width));
   const visible=bars.slice(Math.max(0,bars.length-width-offset),bars.length-offset);
-  const high=Math.max(...visible.map(x=>x[2])),low=Math.min(...visible.map(x=>x[3]));
+  const high=Math.max(...visible.map(x=>x[2]),...lines.map(l=>l[0]));
+  const low=Math.min(...visible.map(x=>x[3]),...lines.map(l=>l[0]));
   const range=high-low||high*.001, w=R/visible.length;
   const y=v=>20+(high-v)*(H-54)/range;
   let svg='<svg viewBox="0 0 '+W+' '+H+'" font-size="11" fill="#a3aabd">';
@@ -154,6 +155,11 @@ function connect(force=false){
     }catch{if(id===epoch&&!bars.length)$('chart').textContent='Очікуємо дані MEXC…';}
     setTimeout(()=>{if(id===epoch&&(bars.length<2||Date.now()-lastTick>15000))history();},20000);
   }
+  fetch('./'+symbol+'.json',{cache:'no-store'}).then(r=>r.json()).then(data=>{
+    if(id!==epoch)return;
+    const saved=data[tf].map(row=>row.map(Number));
+    mergeBars([...saved,...bars]);
+  }).catch(()=>{});
   history();
   const ws=socket=new WebSocket('wss://contract.mexc.com/edge');
   ws.onopen=()=>ws.send(JSON.stringify({method:'sub.kline',param:{symbol,interval},gzip:false}));
@@ -207,9 +213,13 @@ if(typeof window!=='undefined'){
   };
   $('full').onclick=async()=>{
     const panel=$('terminal');
-    if(document.fullscreenElement)await document.exitFullscreen();
+    try{
+    if(panel.classList.contains('expanded'))panel.classList.remove('expanded');
+    else if(document.fullscreenElement)await document.exitFullscreen();
     else if(panel.requestFullscreen)await panel.requestFullscreen();
     else panel.classList.toggle('expanded');
+    }catch{panel.classList.add('expanded');}
+    $('full').textContent=panel.classList.contains('expanded')||document.fullscreenElement?'Згорнути':'⛶ На весь екран';
     requestAnimationFrame(paint);
   };
   $('home').onclick=()=>{offset=0;width=80;paint();};

@@ -2,7 +2,7 @@ name: ZenAlgo PAPER
 on:
   push:
     branches: [main]
-    paths: ['.github/workflows/paper.yml', 'index.html', 'live_terminal.css', 'multi_scanner.js']
+    paths: ['zenalgo*.py']
   workflow_dispatch:
     inputs:
       close:
@@ -63,6 +63,7 @@ jobs:
           git push origin "$next:refs/heads/zenalgo-state"
           mkdir site
           cp index.html live_terminal.css multi_scanner.js runtime/zenalgo_state.json site/
+      - run: python3 chart_history.py
       - uses: actions/upload-pages-artifact@v4
         with:
           path: site
