@@ -23,12 +23,19 @@ def interaction(level, prev, bar):
 
 def historical(name, price, later):
     count, away = 0, C.TOUCH_SEPARATION
+    from collections import deque
+    ranges = deque(maxlen=C.ATR_LENGTH)
+    prev = None
     for b in later[:-1]:
+        ranges.append(b.h-b.l if prev is None else max(prev,b.h)-min(prev,b.l))
+        prev = b.c
         if b.l <= price <= b.h:
             count += int(away >= C.TOUCH_SEPARATION)
             away = 0
-        else:
+        elif max(b.l-price,price-b.h) >= C.TOUCH_ATR*sum(ranges)/len(ranges):
             away += 1
+        elif away < C.TOUCH_SEPARATION:
+            away = 0
     hit = bool(later and later[-1].l <= price <= later[-1].h)
     return dict(name=name, price=price, touch_count=count, latest_touch=hit and away>=C.TOUCH_SEPARATION,
                 state="TESTED" if count else "FRESH")

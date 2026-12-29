@@ -34,3 +34,9 @@ if not (0 < RISK_MIN <= RISK_TARGET <= RISK_MAX <= RISK_CAP <= 5
         and 0 < SLOTS <= 2 and 0 < LEVERAGE <= 5 and 0 < MAX_COST_R <= .20):
     raise ValueError("unsafe PAPER configuration")
 TOUCH_SEPARATION = 1  # completed bars entirely away from the level
+
+# Initial calibration defaults (review after 20–30 closed PAPER trades):
+# delta/vector windows, squeeze, breadth, bins, proximity and ATR buffers.
+# Account size and risk/leverage/cost limits above are hard constraints.
+TOUCH_ATR = .25
+LEDGER = "bzu-paper-20261229-01"

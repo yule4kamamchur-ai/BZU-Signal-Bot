@@ -66,7 +66,7 @@ def decision(bars, data, previous, price):
     a,b = bars[-2:]
     side = 1 if data["oi"]["tag"] in ("LONG_ENTER","SHORT_CLOSE") else -1
     if not context(tr["regime"],data["macro"]["tag"],data["oi"]["tag"],price,vw["vein"],side):
-        return dict(status="CHOP_NEUTRAL")
+        return dict(status="CHOP_NEUTRAL",context_reason="OI_NEUTRAL" if data["oi"]["tag"]=="NEUTRAL" else "CONTEXT")
     zones,targets = levels(profile,vw,ch,data["fvg"],side)
     radius = C.NEAR_ATR*data["atr"]
     def distance(z):
@@ -140,8 +140,12 @@ def size(plan, q, free):
     loss = (entry-stop_fill)*s+fee*(entry+stop_fill)
     cost = loss-(mid-stop)*s
     leverage = min(C.LEVERAGE, q["max_lev"])
+    if loss>0:
+        plan["cost_r"] = cost/loss
     if (not q.get("enabled",True) or free<=0 or leverage<=0 or loss<=0 or (mid-stop)*s<=0 or
             cost/loss>C.MAX_COST_R or s*(exit_at(target)-entry)<=fee*(entry+exit_at(target))):
+        plan["reject"] = ("SYMBOL" if not q.get("enabled",True) else "MARGIN" if free<=0 or leverage<=0
+                          else "SL" if loss<=0 or (mid-stop)*s<=0 else "COST_R" if cost/loss>C.MAX_COST_R else "NET_TP")
         return None
     units = min(C.RISK_TARGET/loss, C.RISK_MAX/loss, C.RISK_CAP/loss,
                 free/(entry/leverage+entry*fee))
@@ -149,6 +153,7 @@ def size(plan, q, free):
     qty = contracts*q["contract"]
     risk = qty*loss
     if contracts<q["min_qty"] or not C.RISK_MIN<=risk<=C.RISK_CAP:
+        plan["reject"]="SIZE"
         return None
     return dict(side=s,contracts=contracts,qty=qty,entry=entry,sl=stop,initial_sl=stop,
                 tp=target,risk=risk,margin=qty*entry/leverage,leverage=leverage,
