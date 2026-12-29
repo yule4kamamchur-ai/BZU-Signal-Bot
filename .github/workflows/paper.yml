@@ -113,7 +113,7 @@ jobs:
     needs: scan
     if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 345
     permissions:
       contents: write
     steps:
@@ -131,7 +131,7 @@ jobs:
           fi
       - name: Continue two-minute analyses
         run: |
-          for cycle in {1..14}; do
+          for cycle in {1..164}; do
             python3 - <<'PY'
           import json,time
           from zenalgo_config import CYCLE_SECONDS
