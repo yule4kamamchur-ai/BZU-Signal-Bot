@@ -2670,7 +2670,7 @@ body.bzu-multi-clean.atlas-studio.moon {
 .moon #ms-chart-panel .chart-tools button:disabled{opacity:.45}
 @media(max-width:600px){.moon #ms-rows .ms-row>td{padding-block:2px!important}}
 
-/* MOON visual polish: compact header, silver-gray open card, PnL symbol tint, richer open rows, hide OHLC/setup captions */
+/* MOON visual polish: compact header, WHITE open trade card with dark readable text, PnL symbol tint, richer open rows, hide OHLC/setup captions */
 .moon .moon-head{padding:8px 16px!important;gap:4px 12px!important;min-height:0!important}
 .moon .moon-head h1{margin:0!important;line-height:1!important}
 .moon .moon-head .moon-id img{width:112px!important;height:auto!important}
@@ -2680,25 +2680,64 @@ body.bzu-multi-clean.atlas-studio.moon {
 .moon .moon-head #ms-updated{margin:2px 0 0!important;font-size:10.5px!important;line-height:1.2!important}
 .moon .moon-head :is(#ms-btc-pill,#ms-sound-btn){padding:5px 9px!important;font-size:11px!important;border-radius:7px!important}
 
-/* Silver-gray open trade card */
+/* WHITE open trade card — stands out clearly on dark dashboard */
 .moon #ms-highlight.ms-highlight-open{
-  background:linear-gradient(180deg,#2a313e 0%,#1d232e 100%)!important;
-  border:1px solid #6e7f96!important;
+  background:#f8fafc!important;
+  border:1.5px solid #e2e8f0!important;
+  color:#0f172a!important;
 }
-/* Profit / Loss tint on symbol title row inside open trade card */
+.moon #ms-highlight.ms-highlight-open :is(.ms-lvl,.ms-sizing-bar>div){
+  background:#ffffff!important;
+  border:1px solid #cbd5e1!important;
+}
+.moon #ms-highlight.ms-highlight-open :is(.ms-lvl,.ms-sizing-bar>div) small,
+.moon #ms-highlight.ms-highlight-open :is(.atlas-position-kicker,.ms-portfolio,.ms-hl-sub,.bz-score span){
+  color:#475569!important;
+}
+.moon #ms-highlight.ms-highlight-open :is(.ms-lvl,.ms-sizing-bar>div) strong:not(.ms-up,.ms-dn),
+.moon #ms-highlight.ms-highlight-open :is(.ms-hl-sym,.ms-hl-price){
+  color:#0f172a!important;
+}
+.moon #ms-highlight.ms-highlight-open .ms-lvl:nth-child(2) strong,
+.moon #ms-highlight.ms-highlight-open .ms-dn{color:#be123c!important}
+.moon #ms-highlight.ms-highlight-open .ms-lvl:nth-child(3) strong,
+.moon #ms-highlight.ms-highlight-open .ms-up{color:#047857!important}
+.moon #ms-highlight.ms-highlight-open .ms-mexc-btn{
+  background:#0f172a!important;
+  border-color:#0f172a!important;
+  color:#f8fafc!important;
+}
+.moon #ms-highlight.ms-highlight-open :is(#systems summary,#details summary){
+  color:#334155!important;
+}
+.moon #ms-highlight.ms-highlight-open .ms-hl-title-row{
+  background:#f1f5f9!important;
+  border:1px solid #cbd5e1!important;
+}
+/* Profit / Loss tint on symbol title row inside white open trade card */
 .moon #ms-highlight.ms-highlight-profit .ms-hl-title-row{
-  background:rgba(16,185,129,.20)!important;
-  border:1px solid #10b981!important;
+  background:#d1fae5!important;
+  border:1.5px solid #10b981!important;
 }
 .moon #ms-highlight.ms-highlight-profit .ms-hl-title-row :is(.ms-hl-sym,.ms-hl-price){
-  color:#4ade80!important;
+  color:#065f46!important;
+}
+.moon #ms-highlight.ms-highlight-profit .atlas-pnl-panel{
+  background:#10b981!important;
+  border:1px solid #059669!important;
+  color:#ffffff!important;
 }
 .moon #ms-highlight.ms-highlight-loss .ms-hl-title-row{
-  background:rgba(244,63,94,.20)!important;
-  border:1px solid #f43f5e!important;
+  background:#ffe4e6!important;
+  border:1.5px solid #f43f5e!important;
 }
 .moon #ms-highlight.ms-highlight-loss .ms-hl-title-row :is(.ms-hl-sym,.ms-hl-price){
-  color:#fb7185!important;
+  color:#9f1239!important;
+}
+.moon #ms-highlight.ms-highlight-loss .atlas-pnl-panel{
+  background:#e11d48!important;
+  border:1px solid #be123c!important;
+  color:#ffffff!important;
 }
 
 /* Richer slate-silver highlight for open trades in Market Signals table */
