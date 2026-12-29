@@ -65,6 +65,30 @@ function recorder(state){
 function observe(state,until,path){
   if(state.mode!=='PAPER'||until<=Date.now())return;
   const symbols=Object.keys(state.rows),{stats,latest,plans,tape,events,trade,accept}=recorder(state);
+  const fast=[],lastBook={},lastAck={};
+  let worker;
+  if(Object.keys(state.positions).length){
+    worker=require('node:child_process').spawn('python3',['-u','zenalgo_fast.py',process.argv[2]],{stdio:['pipe','pipe','inherit']});
+    worker.on('error',()=>stats.workerErrors=(stats.workerErrors||0)+1);
+    worker.stdin.on('error',()=>stats.workerErrors=(stats.workerErrors||0)+1);
+    require('node:readline').createInterface({input:worker.stdout}).on('line',line=>{
+      try{
+        const ack=JSON.parse(line);
+        stats.fastVerified=(stats.fastVerified||0)+1;
+        if(lastAck[ack.k])stats.fastMaxGap=Math.max(stats.fastMaxGap||0,ack.at-lastAck[ack.k]);
+        lastAck[ack.k]=ack.at;
+        stats.fastMaxAge=Math.max(stats.fastMaxAge||0,ack.age);
+        if(ack.event)fast.push(ack);
+      }catch{stats.errors++;}
+    });
+  }
+  function quote(k,d,t){
+    if(Date.now()>=until||!worker||!state.positions[k]||!worker.stdin.writable||worker.stdin.writableNeedDrain)return;
+    const now=Date.now(),bid=+d.bid1,ask=+d.ask1;
+    if(!Number.isSafeInteger(t)||!(bid>0&&ask>=bid)||now<t||now-t>2000||t<=(lastBook[k]||0))return;
+    lastBook[k]=t;
+    worker.stdin.write(JSON.stringify([k,[t,now,bid,ask]])+'\n');
+  }
   function stream(spot){
     if(Date.now()>=until)return;
     const ws=new WebSocket(spot?'wss://wbs-api.mexc.com/ws':'wss://contract.mexc.com/edge');
@@ -76,14 +100,18 @@ function observe(state,until,path){
       else for(const symbol of symbols){
         send({method:'sub.deal',param:{symbol,compress:false},gzip:false});
         send({method:'sub.ticker',param:{symbol},gzip:false});
+        if(state.positions[symbol])send({method:'sub.depth.full',param:{symbol,limit:5},gzip:false});
       }
     };
     ws.onmessage=e=>{
       try{
         if(spot){if(typeof e.data!=='string')for(const t of spotTrades(Buffer.from(e.data)))trade('spot',t);return;}
         const m=JSON.parse(e.data),d=m.data,k=m.symbol||d?.symbol;
+        if(m.channel==='push.depth.full'&&d.bids?.[0]?.[1]>0&&d.asks?.[0]?.[1]>0){
+          quote(k,{bid1:d.bids[0][0],ask1:d.asks[0][0]},+d.cts);
+        }
         if(m.channel==='push.deal')for(const t of Array.isArray(d)?d:[d])trade('perp',{...t,k});
-        if(m.channel==='push.ticker')accept(k,+d.lastPrice,+(d.timestamp||m.ts),'ticker');
+        if(m.channel==='push.ticker'){const t=+(d.timestamp||m.ts);accept(k,+d.lastPrice,t,'ticker');quote(k,d,t);}
       }catch{stats.errors++;}
     };
     ws.onclose=()=>{clearInterval(ping);stats.reconnects++;setTimeout(()=>stream(spot),2500);};
@@ -93,18 +121,30 @@ function observe(state,until,path){
   let next=0,busy=false;
   setInterval(async()=>{
     const now=Date.now();stats.samples++;
-    if(busy||now<next||!symbols.some(k=>plans[k].length&&now-(latest[k]?.t||0)>1800))return;
+    if(busy||now<next||!symbols.some(k=>state.positions[k]?now-(lastBook[k]||0)>1800:plans[k].length&&now-(latest[k]?.t||0)>1800))return;
     busy=true;next=now+2000;stats.rest++;
     try{
       const r=await fetch('https://api.mexc.com/api/v1/contract/ticker',{signal:AbortSignal.timeout(4000)});
       if(r.status===429){stats.http429++;next=until;return;}
       const j=await r.json();
       if(+j.code===429){stats.http429++;next=until;return;}
-      for(const d of j.data)if(plans[d.symbol]?.length)accept(d.symbol,+d.lastPrice,+d.timestamp,'REST');
+      for(const d of j.data)if(plans[d.symbol]?.length){accept(d.symbol,+d.lastPrice,+d.timestamp,'REST');quote(d.symbol,d,+d.timestamp);}
     }catch{stats.restErrors=(stats.restErrors||0)+1;}finally{busy=false;}
   },1000);
-  setTimeout(()=>{
-    const result={parent:state.updated,stats:{...stats,end:Date.now()},latest,events:Object.values(events),tape:Object.values(tape)};
+  setTimeout(async()=>{
+    if(worker){
+      const finished=new Promise(resolve=>worker.once('close',resolve));
+      const active=worker;
+      worker=null;
+      active.stdin.end();
+      const code=await Promise.race([finished,new Promise(resolve=>setTimeout(()=>resolve(-1),500))]);
+      if(code!==0){
+        stats.workerErrors=(stats.workerErrors||0)+1;
+        fast.length=0;
+        if(code===-1)active.kill();
+      }
+    }
+    const result={parent:state.updated,fast,stats:{...stats,end:Date.now()},latest,events:Object.values(events),tape:Object.values(tape)};
     fs.writeFileSync(path+'.tmp',JSON.stringify(result));fs.renameSync(path+'.tmp',path);
     console.log('PAPER observer',result.stats,'symbols',Object.keys(latest).length,'buckets',result.tape.length);
     process.exit(0);

@@ -85,3 +85,14 @@ WATCH_SAMPLE_MS = 1000
 if not (RISK_MIN >= 2 and RISK_MAX <= 3 and MIN_NET_RR >= 1.20 and BE_R == 1):
     raise ValueError("invalid BZU financial limits")
 CATCHUP_BARS = 3  # bounded diagnostic replay, never replay stale entries
+
+# Research defaults. They do not replace the active decision or risk limits.
+TEST_WINDOWS = (0.60, 0.80)
+MIN_CALIBRATION_CLOSES = (30, 15, 15)
+RESEARCH_SUPPORT = (0., .25, .5)
+INDICATOR_RIBBON = (13, 21, 29, 38, 47, 56)
+EFFICIENCY_PERIOD = 10
+SEASON_Z = 1.96
+FLOW_EMA = 9
+WAVE_SCALE = .015
+WATCH_MAX_QUOTES = 1200

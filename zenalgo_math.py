@@ -1,0 +1,168 @@
+"""Causal, local MEXC extensions. Never overwrite the production vote."""
+from statistics import mean, pstdev
+from math import sqrt
+from datetime import datetime
+from zoneinfo import ZoneInfo
+import zenalgo_config as C
+from zenalgo_suite import ema,rsi,divergence,sign,div,crossing
+from zenalgo_delta import split
+
+def zscore(x,history):
+    vals=[v for v in history[-C.BASIS_WINDOW:] if v is not None]
+    if x is None or len(vals)<C.MIN_BASIS_SAMPLES:return None
+    sd=pstdev(vals)
+    return (x-mean(vals))/sd if sd else None
+
+def ratio(buy,sell):
+    return (buy-sell)/(buy+sell) if buy+sell else None
+
+def efficiency(xs):
+    vals=xs[-C.EFFICIENCY_PERIOD-1:]
+    return div(abs(vals[-1]-vals[0]),sum(abs(x-y) for x,y in zip(vals,vals[1:])))
+
+def adaptive(xs):
+    fast,slow=[2/(p+1) for p in C.SUITE_AVENGER]
+    out=[xs[0]]
+    for i,x in enumerate(xs[1:],1):
+        er=efficiency(xs[max(0,i-C.EFFICIENCY_PERIOD):i+1])
+        out.append(out[-1]+(slow+er*(fast-slow))**2*(x-out[-1]))
+    return out
+
+def oscillators(bars):
+    closes=[b.c for b in bars]
+    avg=ema(rsi(closes,C.SUITE_RSI_LENGTH),C.SUITE_RSI_SMOOTH)
+    signal=ema(avg,C.SUITE_RSI_SMOOTH)
+    tp=[(b.h+b.l+b.c)/3 for b in bars]
+    mid=ema(tp,C.SUITE_WAVE_FAST)
+    dev=ema([abs(v-u) for v,u in zip(tp,mid)],C.SUITE_WAVE_FAST)
+    wave=ema([div(v-u,C.WAVE_SCALE*w) for v,u,w in zip(tp,mid,dev)],C.SUITE_WAVE_SLOW)
+    sig=ema(wave,C.SUITE_WAVE_SIGNAL)
+    return (dict(wave=wave[-1],signal=sig[-1],cross=crossing(wave,sig),spread=wave[-1]-sig[-1]),
+            dict(ma=avg[-1],signal=signal[-1],cross=crossing(avg,signal),slope=avg[-1]-avg[-2],
+                 alignment=sign(avg[-1]-signal[-1]) if (avg[-1]-signal[-1])*(avg[-1]-avg[-2])>0 else 0))
+
+def seasonality(h,now):
+    zone=ZoneInfo('Europe/Kyiv');local=datetime.fromtimestamp(now,zone)
+    same=[b.c/b.o-1 for b in h if b.o and b.t+3600<=now and
+          datetime.fromtimestamp(b.t,zone).hour==local.hour and
+          datetime.fromtimestamp(b.t,zone).weekday()==local.weekday()]
+    n=len(same);p=div(sum(x>0 for x in same),n)
+    if n<C.SUITE_SEASON_SAMPLES:return dict(n=n,interval=None)
+    z=C.SEASON_Z;den=1+z*z/n
+    center=(p+z*z/(2*n))/den
+    radius=z*sqrt(p*(1-p)/n+z*z/(4*n*n))/den
+    return dict(n=n,positive=p,interval=[max(0,center-radius),min(1,center+radius)],
+                mean=mean(same),dispersion=pstdev(same))
+
+def signed_volume(b):
+    a,z,_=split(b)
+    return a-z
+
+def extended(d,f,history,flow):
+    suite=d['suite'];mods=suite['modules'];e=d['engine'];m=f['m1'];bars=f['m5']
+    def metric(name):return mods[name]['metrics']
+    def side(name):return mods[name]['side']
+    xs=[b.c for b in bars];last=bars[-1];px=d['price']
+    out={}
+    prior=[r for r in history if r['at']<flow['at']]
+    chain=[]
+    for r in reversed(history):
+        if r['at']!=flow['at']-60*len(chain) or not r.get('valid'):break
+        chain.append(r)
+    chain.reverse()
+    actual=[r['delta'] for r in chain]
+    signed=ratio(flow['buy'],flow['sell']) if flow['valid'] else None
+    delta14=sum(actual[-C.DELTA_LENGTH:]) if len(actual)>=C.DELTA_LENGTH else None
+    actual_ma=ema(actual,C.FLOW_EMA) if len(actual)>=C.FLOW_EMA else []
+    out['Delta']=dict(aggressor_ratio=signed,actual14=delta14,contiguous=len(chain),
+        actual_ma=actual_ma[-1] if actual_ma else None,
+        cross=crossing(actual,actual_ma) if len(actual_ma)>C.FLOW_EMA else None)
+    zs=metric('Five Elements')['z']
+    comparable=[zs[key] for key in ('volume','delta','oi','basis','stable')]
+    out['Five Elements']=dict(coverage=sum(x is not None for x in comparable),
+        joint_rms=sqrt(mean(v*v for v in comparable)) if None not in comparable else None,
+        directional_flow=sign(signed)*max(0,zs['volume']) if signed is not None and zs['volume'] is not None else None)
+    # Count independent matched vector families separately from the score.
+    out['Engine']={s:dict(families=sorted(set(c[1] for c in x['choices'])),
+        agreement=sum(x['votes'].values()),gap=x['score']-e['sides'][str(-int(s))]['score'],
+        vector_confirmed=x['votes']['vector'] and x['votes']['delta']) for s,x in e['sides'].items()}
+    ribbon=[ema(xs,n)[-1] for n in C.INDICATOR_RIBBON];kama=adaptive(xs)
+    out['Avenger']=dict(ribbon=ribbon,width_atr=(max(ribbon)-min(ribbon))/f['atr'],
+        efficiency=efficiency(xs),adaptive=kama[-1],divergence=divergence(bars,kama))
+    leg=bars[-C.COMPRESSION-1:-1]
+    high=max(b.h for b in leg);low=min(b.l for b in leg)
+    width=(high-low)/f['atr'];roc=(last.c-leg[-1].c)/f['atr']
+    out['Squeeze']=dict(width_atr=width,roc_atr=roc,compressed=width<=C.COMPRESSION_WIDTH,
+        expansion=sign(roc) if width<=C.COMPRESSION_WIDTH and abs(roc)>=C.RELEASE_ROC and
+        (last.c>high or last.c<low) and e['flow']['volume']>=C.EXPANSION_VOLUME else 0)
+    spot=flow.get('spot_ratio_actual')
+    paired=spot is not None and signed is not None
+    out['Bender']=dict(spot=spot,perp=signed,proxy=e['flow']['flow'],
+        divergence=spot-signed if paired else None,
+        agreement=sign(spot)*sign(signed) if paired else None)
+    prev=prior[-1] if prior and prior[-1]['at']==flow['at']-60 else {}
+    before=prev.get('spot_ratio_actual')
+    old=ratio(prev['buy'],prev['sell']) if prev.get('valid') else None
+    out['Detector']=dict(total_delta=flow['delta']+flow['spot_delta'] if paired else None,
+        spot_turn=sign(spot) if paired and before is not None and spot*before<0 else None,
+        perp_turn=sign(signed) if old is not None and signed is not None and signed*old<0 else None,
+        state=('DIVERGENT' if spot*signed<0 else 'ALIGNED' if spot*signed>0 else 'FLAT') if paired else 'NO_PAIR')
+    rs=rsi(xs,C.SUITE_RSI_LENGTH);avg=ema(rs,C.SUITE_RSI_SMOOTH)
+    out['Q']=dict(histogram=avg[-1]-50,distance=avg[-1]-metric('Q')['trail'],
+                  divergence=divergence(bars,avg),slope=avg[-1]-avg[-2])
+    out['Advanced RSI']=dict(cross=crossing(rs,avg),acceleration=rs[-1]-2*rs[-2]+rs[-3],
+        upper_exit=rs[-2]>=C.SUITE_MOMENTUM_UP>rs[-1],lower_exit=rs[-2]<=C.SUITE_MOMENTUM_DOWN<rs[-1],
+        centered=rs[-1]-50,hidden=divergence(bars,rs)['hidden'])
+    basket=f['market_breadth']['returns'];symbol=f['symbol']
+    peers=[basket[k] for k in C.SYMBOLS if k!=symbol and k in basket]
+    ret=basket.get(symbol)
+    out['Coin X']=dict(vs_eth=ret-basket['ETH_USDT'] if ret is not None and 'ETH_USDT' in basket else None,
+        vs_alts=ret-mean(peers) if peers and ret is not None else None)
+    out['Dominator']=dict(percentile=mean((v<ret)+.5*(v==ret) for v in peers) if peers and ret is not None else None,
+        dispersion=pstdev(peers) if peers else None,peer_count=len(peers))
+    obs={r['at']:r for r in chain}
+    def real(window):
+        a=[obs.get(b.t+60) for b in window]
+        return sum(x['delta'] for x in a) if a and all(a) else None
+    group=[b for b in m if last.t<=b.t<last.t+300]
+    delta5=real(group) if len(group)==5 else None
+    out['Heavy Delta']=dict(actual_m5=delta5,imbalance=delta5/last.v if delta5 is not None and last.v else None,
+        absorption=-sign(delta5) if delta5 is not None and (last.c-last.o)*delta5<0 else None)
+    interval=d['oi'].get('bars',0)
+    aligned=real(m[-interval:]) if d['oi']['valid'] and interval else None
+    tag=None
+    if aligned is not None and d['oi'].get('price_pct') is not None:
+        oi=d['oi'];move=oi['price_pct'];change=oi['oi_pct']
+        if change is not None and abs(move)>C.PRICE_FLAT and abs(change)>C.OI_FLAT:
+            tag=('LONG_CLOSE' if move<0 else 'SHORT_CLOSE') if change<0 else (
+                ('LONG_ENTER' if move>0 else 'SHORT_ENTER') if move*aligned>0 else 'NEUTRAL')
+        else:tag='NEUTRAL'
+    out['Advanced Open Interest']=dict(closed_bar_delta=aligned,tag_by_tape=tag,oi_z=zs['oi'],bars=interval)
+    waves={};mars={};ultimate={}
+    for tf,seq,step in [('M1',m,60),('M5',bars,300),('M15',f['m15'],900),('H1',f['h1'],3600),('H4',f['h4'],14400)]:
+        if len(seq)<max(C.SUITE_WAVE_SLOW,C.SUITE_RSI_LENGTH)+C.SUITE_WAVE_SIGNAL:continue
+        if seq[-1].t+step>f['now']:continue
+        waves[tf],mars[tf]=oscillators(seq)
+        tail=seq[-C.DELTA_LENGTH:]
+        vol=sum(b.v for b in tail)
+        ultimate[tf]=dict(close=seq[-1].t+step,proxy_ratio=sum(map(signed_volume,tail))/vol if vol else None,
+            actual_ratio=real(m[-C.DELTA_LENGTH:])/vol if tf=='M1' and delta14 is not None and vol else None)
+    out['Ultimate']=ultimate
+    out['Waves']=dict(frames=waves,consensus=mean(sign(x['spread']) for x in waves.values()))
+    out['Mars']=dict(frames=mars,consensus=mean(x['alignment'] for x in mars.values()))
+    groups=(('Avenger','Haze','ADX'),('Waves','Mars','Q','Advanced RSI'),('Delta','Heavy Delta','Ultimate'),
+            ('Golden Vein','Control','Ranger'))
+    votes=[[side(k) for k in g if mods[k]['available']] for g in groups]
+    out['Platinum']=dict(groups=[mean(v) if v else None for v in votes],score=mean(mean(v) for v in votes if v))
+    out['Seasonality Match']=seasonality(f['h1'],f['now'])
+    out['Doji']=dict(body=div(abs(last.c-last.o),last.h-last.l),upper=last.h-max(last.o,last.c),
+        lower=min(last.o,last.c)-last.l,flow_side=sign(delta5) if metric('Doji')['active'] and delta5 is not None else None)
+    oi_changes=[b['oi']/a['oi']-1 for a,b in zip(prior,prior[1:]) if a.get('oi') and b.get('oi') and b['at']-a['at']==C.CYCLE_SECONDS]
+    out['MoniThor']=dict(volume_z=zs['volume'],oi_z=zs['oi'],
+        change_z=zscore(d['oi']['oi_pct']/100,oi_changes) if d['oi'].get('oi_pct') is not None and interval*60==C.CYCLE_SECONDS else None,
+        joint=zs['oi']*zs['volume'] if zs['oi'] is not None and zs['volume'] is not None else None)
+    gravity=mean(e['anchors'].values());spread=pstdev(e['anchors'].values())
+    out['Zen']=dict(gravity=gravity,orbit_sd=spread,displacement=(px-gravity)/spread if spread else None,
+        orbit=[gravity-spread,gravity+spread],distance_atr=(px-gravity)/f['atr'])
+    for name,value in out.items():metric(name)['research_v2']=value
+    return out
