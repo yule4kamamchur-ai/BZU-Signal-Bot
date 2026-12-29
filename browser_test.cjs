@@ -15,6 +15,7 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
  data.cm_slot.active_positions=[x];data.zen.positions[k]={...x,opened:now/1000,sl:x.stop};
  await page.route('**/*',route=>{
   const file=new URL(route.request().url()).pathname.split('/').pop();
+  if(file.endsWith('_USDT.json')){const row=data.zen.rows[file.replace('.json','')];return route.fulfill({json:{M1:row.chart,M5:row.chart,M15:row.chart,H4:row.chart}});}
   if(file==='multi_scanner_state.json')return route.fulfill({json:data,headers:{'Access-Control-Allow-Origin':'*'}});
   if(['index.html','live_terminal.css','multi_scanner.js'].includes(file))return route.fulfill({path:file});
   if(file.includes('lightweight-charts'))return route.fulfill({path:'node_modules/lightweight-charts/dist/lightweight-charts.standalone.production.js'});
@@ -33,7 +34,7 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
  assert.match(await page.locator('#ms-highlight').innerText(),/BE/);
  assert.match(await page.locator('#ms-trade-events').innerText(),/LONG/);
  for(const key of ['1m','5m','15m','4h'])await page.click('#ms-tf-'+key);
- for(const key of ['base','vein','channel','profile','fvg','trade']){
+ for(const key of ['base','vein','channel','profile','fvg','trade','structure','sessions','blocks','distribution']){
   const l=page.locator('[data-layer="'+key+'"]'),v=await l.getAttribute('aria-pressed');
   await l.click();assert.notEqual(await l.getAttribute('aria-pressed'),v);await l.click();
  }
@@ -43,6 +44,16 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
    assert.ok((await page.locator('#systems').innerText()).includes(system));
  }
  assert.match(await page.locator('.bz-score').innerText(),/LONG .*%.*SHORT/s);
+ assert.equal(await page.locator('#system-performance tbody tr').count(),10);
+ assert.equal(await page.locator('#family-performance tbody tr').count(),3);
+ await page.click('#suite-catalog summary');
+ assert.equal(await page.locator('#suite-indicators tbody tr').count(),35);
+ await page.click('#ms-tf-5m');
+ await page.selectOption('#indicator-select','Waves');
+ assert.match(await page.locator('#indicator-caption').innerText(),/Waves/);
+ await page.selectOption('#indicator-select','Haze');
+ assert.match(await page.locator('#indicator-caption').innerText(),/Haze/);
+ await page.selectOption('#indicator-select','');
  await page.click('#ms-daily-total-btn');await page.click('#ms-history-close');
  await page.click('#ms-chart-fullscreen');await page.click('#ms-chart-fullscreen');
  assert.deepEqual(errors,[]);

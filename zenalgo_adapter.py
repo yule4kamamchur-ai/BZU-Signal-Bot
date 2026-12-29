@@ -39,6 +39,7 @@ def export(s):
     state = dict(index,notification_center=dict(schema=1,events=s.get("notifications",[])),health=dict(s["health"],expected_interval_sec=s["interval"]),instruments=items,main_status="OK",cm_slot=dict(active_positions=active),
                  closed_history=closed,zen={k:s[k] for k in
                  ("ledger","schema","mode","updated","rows","positions","stats","interval","expected","health")})
+    state["zen"]["system_stats"]=s.get("system_stats",{})
     return state,index
 
 

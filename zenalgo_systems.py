@@ -121,6 +121,18 @@ def zones(d,f,s):
         for k in ("LOC","VAH","VAL"):
             add(k,d["channel"][k])
     add("Daily Open",d["daily_open"] if "daily_open" in d else d["vwap"]["daily_open"])
+    suite=f.get("suite",{})
+    for name,level in suite.get("modules",{}).get("Boxer",{}).get("metrics",{}).items():
+        if isinstance(level,list):
+            for x in level: add(name+" Boxer",x)
+    for x in suite.get("blocks",[]):
+        if x["side"]==s: result.append(x.copy())
+    for k in ("POC","VAH","VAL"):
+        if k in suite.get("swing",{}): add("Swing "+k,suite["swing"][k])
+    for key,control in f["controls"].items():
+        if control:
+            for k in ("POC","VAH","VAL"):
+                add(key+" Control "+k,control[k])
     for x in d["vwap"]["monday"]:
         add("Monday Range",x)
     return result
@@ -177,6 +189,9 @@ def triggers(d,f,p,s,trend,r,tilt):
     clean=all(s*(extreme(t)-edge)>r for t in after)
     breaking=(leg.c*s>edge*s and prior[-1].c*s<=edge*s and near(edge_zone) and
               (b.t==leg.t+240 or clean))
+    level=next((z for z in hits if "VWAP" in z["name"] or z["name"] in ("LOC","VAH","VAL") or z["fresh"]),None)
+    swing=next((z for z in hits if "Boxer" in z["name"] or "Control" in z["name"] or "Swing" in z["name"]),None)
+    orderflow=next((z for z in hits if "Order Block" in z["name"] or "POC" in z["name"]),None)
     session=[y for xs in f["sessions"].values() for y in xs]
     sniper=None
     for z in hits:
@@ -195,7 +210,7 @@ def triggers(d,f,p,s,trend,r,tilt):
              s*(leg.c-prior[-1].c)>=C.RELEASE_ROC*f["atr"] and basis_ok and
              p["volume"]>=C.EXPANSION_VOLUME)
     stack=sum((d["price"]-v)*s>=-r for v in d["vwap"]["anchors"].values())>=2
-    features={"stack":stack,"trend":trend,"value":value,"pullback":pullback,"pressure":pressure,
+    features={"level":level,"swing":swing,"orderflow":orderflow,"stack":stack,"trend":trend,"value":value,"pullback":pullback,"pressure":pressure,
               "shift":divergence or p["cross"]==s or s*signed(a)<=0 or s*p["wave"]>0,
               "break":edge_zone if breaking else None,"reversal":reverse,"divergence":divergence,
               "steep_against":tilt*s < -C.CHANNEL_TILT,
@@ -215,19 +230,21 @@ def geometry(d,f,z,s,route):
     for i,a,kind in reversed(piv):
         if kind.endswith(want):
             continue
-        earlier=[x for j,x,k in piv if j<i and k.endswith(want) and s*(a-x)>0]
+        earlier=[(j,x) for j,x,k in piv if j<i and k.endswith(want) and s*(a-x)>0]
         if not earlier:
             continue
-        x=earlier[-1]
+        j,x=earlier[-1]
         if s*(b-x)>0 and s*(a-b)>0:
-            pairs.append((x,a))
+            pairs.append((x,a,f["m15"][j].t,f["m15"][i].t))
             break
     if z.get("name")=="M5" or route=="Breakout Expansion":
         leg=f["m5"][-C.COMPRESSION-1:-1]
         x=min(t.l for t in leg) if s>0 else max(t.h for t in leg)
         a=f["m5"][-1].h if s>0 else f["m5"][-1].l
+        xt=(min(leg,key=lambda t:t.l) if s>0 else max(leg,key=lambda t:t.h)).t
+        at=f["m5"][-1].t
     elif pairs:
-        x,a=pairs[0]
+        x,a,xt,at=pairs[0]
     else:
         return None
     if s*(a-x)<=0:
@@ -253,7 +270,10 @@ def geometry(d,f,z,s,route):
     if tp<=0:
         return None
     return dict(sl=stop,tp=tp,target_source=name,abc=[x,a,b],grid=grid,
-                grid_match=any(abs(b-v)<=C.NEAR_ATR*f["atr"] for v in grid))
+                grid_match=any(abs(b-v)<=C.NEAR_ATR*f["atr"] for v in grid),
+                geometry=dict(points=[[xt,x,"X"],[at,a,"A"],[f["m1"][-1].t+60 if f.get("m1") else f["m5"][-1].t+300,b,"B"]],
+                              targets=projections,grid=grid))
+
 
 
 def evaluate(h1,d,f):
@@ -264,6 +284,7 @@ def evaluate(h1,d,f):
     h4=roll(h1,14400,3600)
     h4avg=mean(b.c for b in h4[-C.AVG:])
     p=pressure(f)
+    f["h4"]=h4
     f["h1"]=h1
     f["atr"]=max(atr(f["m5"]),d["quote_tick"])
     f["sessions"]=sessions(m)
@@ -279,13 +300,23 @@ def evaluate(h1,d,f):
     px=d["price"]
     direction=sign(px-d["trend"]["avg"])
     relative=h1[-1].c/h1[-C.MACRO_LOOKBACK-1].c-1-d["macro"]["btc_return"]
+    from zenalgo_suite import compute,extra_routes,route_support,SYSTEMS
+    # Record completed session intervals for chart rendering at actual timestamps.
+    f["session_bounds"]={}
+    for name,zone,start,end in C.SESSION_WINDOWS:
+        if name in f["sessions"]:
+            t=datetime.fromtimestamp(m[-1].t,ZoneInfo(zone))
+            f["session_bounds"][name]=[int(t.replace(hour=start,minute=0,second=0).timestamp()),m[-1].t+60]
+    suite=f["suite"]=compute(d,f,p,anchors,vein,relative,local)
     results={}
     for s in (1,-1):
         trend=direction==s and s*(h4[-1].c-h4avg)>0 and tilt*s>=-C.CHANNEL_TILT
         regime_view=regime(d["macro"],h1,h4,vein,s)
         factor=elements(p,d["oi"],f["stable"],direction,sign(tilt),sign(px-mid),relative,s)
         choices,zone,evidence=triggers(d,f,p,s,trend,C.NEAR_ATR*f["atr"],tilt)
-        results[s]=dict(**factor,regime=regime_view,zone=zone,evidence=evidence,choices=choices)
+        choices+=extra_routes(evidence,suite,s,regime_view)
+        supports={name:route_support(suite,name,s) for name in SYSTEMS}
+        results[s]=dict(**factor,regime=regime_view,zone=zone,evidence=evidence,choices=choices,supports=supports)
     win=max(results,key=lambda s:results[s]["score"])
     best=results[win]
     report=dict(long=results[1]["score"],short=results[-1]["score"],flow=p,
@@ -294,7 +325,23 @@ def evaluate(h1,d,f):
                 sides={str(k):v for k,v in results.items()})
     report["tier"]="A" if best["score"]>=C.TIER_A else "B" if best["score"]>=C.TIER_B else "C"
     report["ready"]=False
-    base=dict(engine=report,trigger_bar=m[-1].t)
+    suite["modules"]["Engine"]["side"]=win if best["score"]>=C.READY_SCORE and best["score"]-results[-win]["score"]>=C.DIRECTION_GAP else 0
+    suite["modules"]["Engine"]["metrics"]={"LONG":report["long"],"SHORT":report["short"]}
+    suite["modules"]["Engine"]["side"]=win if not best["veto"] and best["regime"]["allowed"] and suite["modules"]["Engine"]["side"] else 0
+    suite["modules"]["Five Elements"]["metrics"].update(LONG=report["long"],SHORT=report["short"])
+    suite["routes"]={name:{"long":next((b for a,b,_ in results[1]["choices"] if a==name),None),
+                            "short":next((b for a,b,_ in results[-1]["choices"] if a==name),None),
+                            "support":best["supports"][name]} for name in SYSTEMS}
+    # Preserve potential confirmed geometry even when a common guard blocks execution.
+    for s,x in results.items():
+        suite.setdefault("candidates",[]).extend(
+            dict(system=route,family=family,side=s,zone=z,**g,entry=px,
+                 trigger_bar=m[-1].t,support=x["supports"][route]["score"])
+            for route,family,z in x["choices"] if (px-z["lo" if s>0 else "hi"])*s>=0
+            for g in [geometry(d,f,z,s,route)] if g)
+    suite["candidates"].sort(key=lambda x:(x["side"]==win,x["support"],x["grid_match"]),reverse=True)
+    base=dict(engine=report,suite=suite,trigger_bar=m[-1].t)
+
     if best["veto"]:
         return dict(base,status="CHOP_NEUTRAL",reason=best["veto"])
     if best["score"]<C.READY_SCORE or best["score"]-results[-win]["score"]<C.DIRECTION_GAP:
@@ -315,9 +362,12 @@ def evaluate(h1,d,f):
         if g:
             candidates.append(dict(base,**g,zone=z,system=route,family=family,
                               setup_bar=f["m5"][-1].t if z["name"]=="M5" else m[-1].t,
-                              proof=family,status="READY",risk_target=best["regime"]["risk"]))
+                              proof=family,status="READY",risk_target=best["regime"]["risk"],support=best["supports"][route]["score"]))
     if not candidates:
         return dict(base,status="WAIT_CONFIRM",reason="NO_STRUCTURE")
     # Prefer confluence with a Grid retracement. One candidate per instrument.
-    return max(candidates,key=lambda x:(x["grid_match"],x["system"]=="Breakout Expansion",
-                                        -abs(px-x["abc"][2])))
+    ranked=sorted(candidates,key=lambda x:(x["support"],x["grid_match"],-abs(px-x["abc"][2])),reverse=True)
+    # Compact alternatives let the execution layer test each plan with current free margin.
+    winner=ranked[0]
+    winner["alternatives"]=[{k:v for k,v in candidate.items() if k not in ("engine","suite")} for candidate in ranked[1:]]
+    return winner
