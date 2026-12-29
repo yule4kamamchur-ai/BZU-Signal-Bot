@@ -2669,3 +2669,48 @@ body.bzu-multi-clean.atlas-studio.moon {
 .moon #ms-rows .ms-row>td {padding-block:6px!important}
 .moon #ms-chart-panel .chart-tools button:disabled{opacity:.45}
 @media(max-width:600px){.moon #ms-rows .ms-row>td{padding-block:2px!important}}
+
+/* MOON visual polish: compact header, silver-gray open card, PnL symbol tint, richer open rows, hide OHLC/setup captions */
+.moon .moon-head{padding:8px 16px!important;gap:4px 12px!important;min-height:0!important}
+.moon .moon-head h1{margin:0!important;line-height:1!important}
+.moon .moon-head .moon-id img{width:112px!important;height:auto!important}
+.moon .moon-head .moon-capital div{padding:2px 14px!important}
+.moon .moon-head .moon-capital dt{font-size:9.5px!important;letter-spacing:.08em!important}
+.moon .moon-head .moon-capital dd{font-size:clamp(16px,1.35vw,22px)!important;margin:2px 0 0!important}
+.moon .moon-head #ms-updated{margin:2px 0 0!important;font-size:10.5px!important;line-height:1.2!important}
+.moon .moon-head :is(#ms-btc-pill,#ms-sound-btn){padding:5px 9px!important;font-size:11px!important;border-radius:7px!important}
+
+/* Silver-gray open trade card */
+.moon #ms-highlight.ms-highlight-open{
+  background:linear-gradient(180deg,#2a313e 0%,#1d232e 100%)!important;
+  border:1px solid #6e7f96!important;
+}
+/* Profit / Loss tint on symbol title row inside open trade card */
+.moon #ms-highlight.ms-highlight-profit .ms-hl-title-row{
+  background:rgba(16,185,129,.20)!important;
+  border:1px solid #10b981!important;
+}
+.moon #ms-highlight.ms-highlight-profit .ms-hl-title-row :is(.ms-hl-sym,.ms-hl-price){
+  color:#4ade80!important;
+}
+.moon #ms-highlight.ms-highlight-loss .ms-hl-title-row{
+  background:rgba(244,63,94,.20)!important;
+  border:1px solid #f43f5e!important;
+}
+.moon #ms-highlight.ms-highlight-loss .ms-hl-title-row :is(.ms-hl-sym,.ms-hl-price){
+  color:#fb7185!important;
+}
+
+/* Richer slate-silver highlight for open trades in Market Signals table */
+.moon #ms-rows tr.ms-row.ms-row-open{
+  background:#283447!important;
+  border-color:#7c93b2!important;
+}
+.moon #ms-rows tr.ms-row.ms-row-selected.ms-row-open{
+  background:#34445d!important;
+  border-color:#b2c6de!important;
+  box-shadow:inset 3px 0 0 #d5e0ed!important;
+}
+
+/* Hide OHLC line and Active Trade caption line above chart */
+#ohlc,#setup-caption{display:none!important}
