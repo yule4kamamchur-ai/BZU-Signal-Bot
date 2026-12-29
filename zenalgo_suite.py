@@ -140,7 +140,7 @@ def compute(d,f,p,anchors,vein,relative,local):
     add("Channel",sign(local["slope"]) if local else 0,"локація / тренд",local or {},bool(local))
     add("Grid",0,"геометрія",dict(pivots=len(piv)))
     add("ABC",0,"ціль / стоп",dict(pivots=len(piv)))
-    add("Squeeze",sign(p["z"] or 0) if d["trend"]["squeeze"]!="RELEASE" else 0,"пробій",dict(state=d["trend"]["squeeze"],basis_z=p["z"]),p["z"] is not None,True)
+    add("Squeeze",sign(p["z"] or 0) if d["trend"]["squeeze"]!="RELEASE" else 0,"пробій",dict(state=d["trend"]["squeeze"],basis_z=p["z"],samples=p["basis_samples"],required=C.MIN_BASIS_SAMPLES),p["z"] is not None,True)
     add("Bender",sign(ema(money,C.DELTA_MA)[-1]),"імпульс",dict(pressure=money[-1],vector=p["vector"],divergence=delta_div),partial=True)
     add("Multiverse",sign(stack),"узгодженість VWAP",dict(anchors=anchors,stack=stack),len(anchors)>=3,len(anchors)<6)
     add("Ranger",sign(px-f["mid"]),"межі дня / тижня",dict(D=[f["mid"]-r,f["mid"],f["mid"]+r],W=[wm-wr,wm,wm+wr]))

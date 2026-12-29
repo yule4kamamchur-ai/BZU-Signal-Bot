@@ -23,7 +23,7 @@ def spot(feed,symbol):
     end=feed.now//60*60
     try:
         raw=feed.get("klines",symbol=symbol.replace("_",""),interval="1m",
-                     endTime=end*1000-1,limit=C.BASIS_WINDOW+1)
+                     endTime=end*1000-1,limit=C.BASIS_WINDOW+1+C.BASIS_FETCH_BUFFER)
         return {int(r[0])//1000:Bar(int(r[0])//1000,*map(float,r[1:6]))
                 for r in raw if len(r)>=6 and int(r[0])//1000<end and float(r[4])>0}
     except (OSError,ValueError,TypeError,KeyError,IndexError):
