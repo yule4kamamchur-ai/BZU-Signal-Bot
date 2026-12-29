@@ -54,6 +54,13 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
  assert.equal(await page.locator('#family-performance tbody tr').count(),3);
  await page.click('#suite-catalog summary');
  assert.equal(await page.locator('#suite-indicators tbody tr').count(),35);
+ await page.locator('#route-checks > summary').click();
+ assert.equal(await page.locator('#route-now tbody tr').count(),10);
+ assert.match(await page.locator('#route-now').innerText(),/Momentum Scalp/);
+ assert.match(await page.locator('#route-now').innerText(),/Market Regime/);
+ await page.locator('#route-checks details summary').click();
+ assert.ok(await page.locator('#route-stats tbody tr').count()>=20);
+ await page.locator('#route-checks > summary').click();
  assert.equal(await page.locator('#v2-frames span').count(),9);
  assert.equal(await page.locator('#v2-research tbody tr').count(),10);
  await page.click('#ms-tf-5m');

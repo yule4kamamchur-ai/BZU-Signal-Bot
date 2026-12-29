@@ -324,8 +324,37 @@
   const localReason={MARKET_DATA:'Бракує даних',FLOW_CONFLICT:'Фактична дельта не підтверджує напрямок',NO_TAPE:'Неповна стрічка угод',NO_STRUCTURE:'Немає структури',
     DUPLICATE:'Позиція вже відкрита',NET_RR:'Чистий RR нижче 1,20',COST_R:'Високі витрати',SIZE:'Недостатній обсяг',
     NET_TP:'Ціль не покриває витрат',SL:'Непридатний стоп',MARGIN:'Бракує маржі',SYMBOL:'Пара недоступна'};
+  function renderDetectors(d,s){
+    const log=s.detectors, now=$('route-now'), stats=$('route-stats'), period=$('route-period');
+    if(!now||!stats||!period)return;
+    if(!log?.counts){
+      now.textContent='Очікуємо перший зріз із причинами перевірок';
+      stats.textContent='';period.textContent='';return;
+    }
+    const label=key=>esc(log.labels?.[key]||'Умова не виконана');
+    const live=(name,side)=>{
+      const branches=d.engine?.sides?.[side]?.checks?.[name];
+      if(!branches)return 'Даних немає';
+      return branches.map(b=>'<b>'+esc(b.family)+'</b> '+(b.missing.length?
+        b.missing.map(label).join(' · '):'<strong class="suite-'+(side==='1'?'long':'short')+'">Сигнал є</strong>')).join('<br>');
+    };
+    const names=Object.keys(s.system_stats?.systems||{});
+    now.innerHTML=suiteTable(['Система · '+esc((selectedSymbol||'').split('_')[0]),'LONG','SHORT'],
+      names.map(name=>[esc(name),live(name,'1'),live(name,'-1')]));
+    period.textContent='Від '+date(log.start)+' за Києвом · пропущено через брак даних '+log.unavailable+' зрізів пар';
+    const rows=[];
+    for(const name of names)for(const side of ['1','-1']){
+      const item=log.counts[side]?.[name];
+      for(const [family,v] of Object.entries(item?.branches||{})){
+        const list=obj=>Object.entries(obj).sort((a,b)=>b[1]-a[1]).map(([key,n])=>label(key)+' × '+n).join('<br>')||'—';
+        rows.push([esc(name),direction(Number(side))+' · '+esc(family),v.checked,v.passed,list(v.missing),list(v.sole)]);
+      }
+    }
+    stats.innerHTML=suiteTable(['Система','Сигнал','Перевірки','Пройшли','Усі причини','Єдина причина'],rows);
+  }
   function renderEvidence(d){
     const s=latestData.zen,t=d.suite?.tape,e=d.engine;
+    renderDetectors(d,s);
     const signal=t?.valid?'Стрічка MEXC · Δ '+fmt(t.delta,3)+' · CVD '+fmt(t.cvd,3)+' за '+t.minutes+' хв':'Оцінка Δ зі свічок · неповна стрічка';
     $('v2-symbol').textContent=(selectedSymbol||'').replace('_',' / ')+' · '+signal+' · Вхід PAPER оцінює потік зі свічок';
     $('v2-frames').innerHTML=Object.entries(d.suite?.mtf||{}).map(([k,x])=>
@@ -1514,7 +1543,8 @@ const kyivDay=new Intl.DateTimeFormat('uk-UA',{timeZone:'Europe/Kyiv',day:'2-dig
 let paintedMarkerState,paintedTrade,paintedBar,markers,chart,series,drawnKey,drawnState,priceLines=[],rangeLevels=[],lastBar,hover,hasHistory=false;
 const candle=([time,open,high,low,close])=>({time,open,high,low,close});
 function info(b){
-  if(b)$('ohlc').textContent=(useHA?'HA · ':'')+date(b.time)+' Київ · O '+b.open+' H '+b.high+' L '+b.low+' C '+b.close;
+  const display=x=>useHA?fmt(x,Math.min(10,2+Math.ceil(-Math.log10(state?.rows?.[selected]?.quote?.tick||.0001)))):x;
+  if(b)$('ohlc').textContent=(useHA?'HA · ':'')+date(b.time)+' Київ · O '+display(b.open)+' H '+display(b.high)+' L '+display(b.low)+' C '+display(b.close);
 }
 function home(){
   if(!chart)return;

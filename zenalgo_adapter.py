@@ -46,6 +46,8 @@ def export(s):
     state["zen"]["exits"]=[dict(symbol=p['symbol'],side=p['side'],opened=p['opened'],closed=p['closed'],
         exit=p['exit'],net=p['net'],reason=p['reason'],system=p['signal'].get('system'),
         family=p['signal'].get('family'),entry=p['entry'],sl=p['sl'],tp=p['tp']) for p in s['closed'][-80:]]
+    from zenalgo_checks import LABELS
+    state["zen"]["detectors"]=dict(s.get("detectors",{}),labels=LABELS)
     return state,index
 
 
