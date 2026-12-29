@@ -96,7 +96,7 @@ setImmediate(async()=>{
   await elapse(4100);
   assert.equal(calls.length,3);
   assert.ok(calls.every(([time,url],i)=>time===calls[0][0]+2000*i&&url.includes('SUI_USDT?interval=Min1')));
-  assert.equal(nodes.feed.textContent,'LIVE · 2с');
+  assert.ok(!nodes.feed||nodes.feed.hidden);
   assert.match(nodes.freshness.textContent,/REST/);
   await elapse(1000);
   ws.onmessage({data:JSON.stringify({channel:'push.kline',symbol:'SUI_USDT',data:{interval:'Min1',t:Math.floor(now/60000)*60,o:10,h:12,l:9,c:10.5}})});

@@ -32,8 +32,8 @@ const assert=require('node:assert/strict');
   let live=0;
   for(let i=0;i<40;i++){
     await page.waitForTimeout(500);
-    const label=await page.locator('#feed').innerText();
-    if(label.includes('LIVE'))live++;
+    const label=await page.locator('#freshness').innerText();
+    if(/REST|WS/.test(label))live++;
     prices.add((await page.locator('#ohlc').innerText()).split(' C ').pop());
   }
   console.log('Pages sample',JSON.stringify({live,counts,prices:[...prices],timing:await page.locator('#freshness').getAttribute('title'),errors}));
