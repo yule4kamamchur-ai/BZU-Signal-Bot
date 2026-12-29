@@ -51,7 +51,8 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
  for(const system of ['Avenger Flow','Sniper Entry','Five Elements','Market Regime','Breakout Expansion']){
    assert.ok((await page.locator('#systems').innerText()).includes(system));
  }
- assert.match(await page.locator('.bz-score').innerText(),/LONG .*%.*SHORT/s);
+ assert.match(await page.locator('.bz-score').innerText(),/LONG \d+\/100.*SHORT \d+\/100/s);
+ assert.match(await page.locator('#moon-thesis').innerText(),/Ринок/);
  for(const id of ['observatory','suite-catalog','suite-performance','system-performance','v2-budget','route-checks','v2-research']){
    assert.equal(await page.locator('#'+id).count(),0);
  }

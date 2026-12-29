@@ -40,6 +40,23 @@ jobs:
           name: MOON-Chrome
           path: screens/
           retention-days: 30
+  moon-replay:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/codex/moon-v3'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Replay frozen PAPER evidence
+        run: |
+          git fetch --no-tags --depth=240 https://github.com/yule4kamamchur-ai/BZU-Signal-Bot.git 3f20a30ed8bfc1bff030a38f548a0bb62d269f06
+          python3 -m research.moon_v3 FETCH_HEAD replay
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MOON-ablation
+          path: replay/report.json
+          retention-days: 14
   public-market:
     if: github.event_name == 'push' && github.ref != 'refs/heads/main'
     needs: tests

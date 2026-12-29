@@ -14,7 +14,7 @@ import zenalgo_config as C
 # Hypotheses identified in this discovery interval. Retest on later data only.
 RELAX={'Momentum Scalp':{'cross','extreme'},'Market Regime':{'trend','vein'}}
 SUPPORT={f'support_{x:g}':x for x in C.RESEARCH_SUPPORT}
-VARIANTS=('common','independent','independent_flow','strict','no_gap','no_score',*SUPPORT)
+VARIANTS=('common','independent','independent_flow','soft','conditional','strict','no_gap','no_score',*SUPPORT)
 
 def eligible(r,b):
     t=r['t'];q=r['q'];v=r['tape'];end=b.t+60
@@ -32,6 +32,8 @@ def permits(r,s,mode):
     x=r['sides'][str(s)];y=r['sides'][str(-s)]
     if x['veto'] or not x['regime']['allowed']:return False
     if mode=='independent_flow':return s*r['tape']['delta']>0
+    if mode=='soft' and s*r['tape']['delta']>0:return True
+    if mode=='conditional' and x['regime']['mode']=='ALIGNED':return True
     if mode in ('independent','exploratory') or mode in SUPPORT:return True
     score,gap=(65,12) if mode=='strict' else (C.READY_SCORE,C.DIRECTION_GAP)
     # no_gap still requires winning direction, including the original long tie-break.
@@ -103,7 +105,7 @@ def simulate(rows,bars,rates,start,end):
     result={n:{} for n in SYSTEMS}
     for (n,v),b in books.items():
         s=b.stats()
-        result[n][v]={key:s[key] for key in ('executed','open','trades','net','wr','pf','mdd','costs','rejected')}
+        result[n][v]={key:s[key] for key in ('executed','open','trades','net','wr','pf','mdd','costs','rejected','mae','mfe','expectancy','average_win','average_loss')}
     return result
 
 def run(root):
@@ -126,7 +128,13 @@ def run(root):
         reason='duplicate' if key in used else eligible(r,bars[k][r['bar']])
         if reason:bad[reason]+=1;continue
         used.add(key);valid[k]+=1;diagnose(r,counts)
-        r['plans']=proposals(r,bars[k],h[k])
+        # Recompute the original signal drift from the same closed M5 prefix.
+        m=bars[k];t=r['bar']+60
+        five=roll([m[i] for i in range(t-6000,t,60)],300)
+        radius=C.MAX_SIGNAL_DRIFT*max(atr(five),r['q']['tick'])
+        if abs(r['q']['price']-m[r['bar']].c)>radius:
+            bad['signal_drift']+=1;continue
+        r['plans']=proposals(r,m,h[k])
     cut=[start]+[start+int((end-start)*f/60)*60 for f in C.TEST_WINDOWS]+[end]
     results=simulate(rows,bars,rates,start,end)
     windows=[simulate(rows,bars,rates,a,b) for a,b in zip(cut,cut[1:])]
