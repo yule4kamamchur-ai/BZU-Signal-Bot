@@ -2613,3 +2613,10 @@ body.atlas-chart-scroll-lock { overflow:hidden!important; }
 .suite-route span {border:1px solid #2a3e50;border-radius:4px;padding:3px 6px;font-size:11px;color:#a8bdcd}
 
 #feed,#freshness{display:none!important}
+
+#ms-chart-panel:not(:fullscreen):not(.atlas-chart-expanded) #ms-chart {
+  min-height:calc(390px + var(--panes,0)*106px)!important;
+}
+#pane-values {font-variant-numeric:tabular-nums;color:#a5c4d6;white-space:pre-wrap}
+#layers button:disabled {opacity:.44;cursor:default}
+#ms-chart-panel:is(:fullscreen,.atlas-chart-expanded) {overflow:auto}
