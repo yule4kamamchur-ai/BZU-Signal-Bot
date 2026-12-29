@@ -8,6 +8,7 @@ const fs=require('node:fs'),assert=require('node:assert/strict'),{chromium}=requ
  try{
  const page=await browser.newPage({viewport:{width:1536,height:1040}});
  page.setDefaultTimeout(6000);
+ await page.clock.setFixedTime(new Date((data.zen.updated+40)*1000));
  page.on('pageerror',e=>{console.error(e.stack);errors.push(e.message)});
  await page.routeWebSocket('**/*',()=>{});
  await page.route('**/*',r=>{
@@ -35,6 +36,9 @@ const fs=require('node:fs'),assert=require('node:assert/strict'),{chromium}=requ
  if(fs.existsSync('before/index.html')){await load('before/');await shot('00-before');}
  await load('');
  await shot('01-after');
+ assert.equal(await page.locator('#observatory,#suite-performance,#suite-catalog').count(),0);
+ assert.ok((await page.title()).includes('MOON'));
+ report.source=data.zen.revision_sha||'FIXTURE';
  const select=k=>page.selectOption('#indicator-select',k);
  const symbols=Object.keys(data.zen.rows);
  const names=Object.keys(data.zen.rows[symbols[0]].suite.modules);
@@ -68,6 +72,9 @@ const fs=require('node:fs'),assert=require('node:assert/strict'),{chromium}=requ
  for(const name of names){
    const sym=['ABC','Grid','Engine'].includes(name)?symbols.find(k=>data.zen.positions[k]?.signal?.geometry||data.zen.rows[k].suite.candidates.length)||best:best;
    await page.locator('.ms-row[data-symbol="'+sym+'"]').click();
+   if(['Advanced RSI','Waves','Mars','Q','ADX','Avenger','Haze','Bender','Heavy Delta','Ultimate'].includes(name))await page.click('#ms-tf-5m');
+   else if(['Advanced Open Interest','Delta','Detector','MoniThor','Squeeze'].includes(name))await page.click('#ms-tf-1m');
+   else await page.click('#ms-tf-15m');
    await select(name);
    await shot(name.replaceAll(' ','-'),'#ms-chart-panel');
  }
@@ -84,6 +91,9 @@ const fs=require('node:fs'),assert=require('node:assert/strict'),{chromium}=requ
    await shot('Layer-'+key,'#ms-chart-panel');
    await page.click('[data-layer="'+key+'"]');
  }
+ await page.click('#ms-tf-15m');
+ await page.click('[data-layer="trade"]');
+ await page.click('[data-layer="base"]');
  await page.setViewportSize({width:390,height:844});await page.evaluate(()=>window.scrollTo(0,0));await shot('02-mobile');
  assert.deepEqual(errors,[]);
  console.log('MOON chart audit 7 × 4 × 35 OK');

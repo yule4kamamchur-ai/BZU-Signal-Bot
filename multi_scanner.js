@@ -1,4 +1,4 @@
-/* BZU · Live WebSocket MEXC Prices + Entry-Levels Chart */
+/* MOON · Live WebSocket MEXC Prices + Entry-Levels Chart */
 (function () {
   'use strict';
 
@@ -129,7 +129,7 @@
     const pnl=openClass?positionPnl(item):null;
     if(openClass)card.classList?.add('ms-highlight-open','ms-highlight-'+pnl.tone);
     if (!item) {
-      card.innerHTML = '<div class="ms-empty">Очікуємо перший цикл Atlas…</div>';
+      card.innerHTML = '<div class="ms-empty">Очікуємо перший цикл MOON…</div>';
       return;
     }
     const price = posNum(livePrices[item.symbol]) ?? item.price;
@@ -142,7 +142,7 @@
       <div class="ms-hl-title-row">
         <div>
           <h3 class="ms-hl-sym">${escapeHtml(item.label)} <span class="ms-hl-price" id="ms-hl-live-price">${fmtPrice(price, item.tick)} USDT</span></h3>
-          <p class="ms-hl-sub"${openClass && item.setup_ua ? ` title="${escapeHtml(item.setup_ua)}"`:''}>${openClass?'':escapeHtml(item.cluster_ua || '')+' · '}${openClass?positionDirectionBadge(decision.direction,openClass):`<strong class="${sideCls}">${escapeHtml(decision.direction)}</strong>`}${openClass?'':setup}</p>
+          <p class="ms-hl-sub"${openClass && item.setup_ua ? ` title="${escapeHtml(item.setup_ua)}"`:''}>${openClass?'':'MEXC'+' · '}${openClass?positionDirectionBadge(decision.direction,openClass):`<strong class="${sideCls}">${escapeHtml(decision.direction)}</strong>`}${openClass?'':setup}</p>
         </div>
         <div class="ms-hl-actions"><a class="ms-mexc-btn" href="${escapeHtml(item.mexc_url || 'https://www.mexc.com/futures/' + item.symbol)}" target="_blank" rel="noopener">MEXC ↗</a></div>
       </div>
@@ -175,7 +175,7 @@
     if (!tbody) return;
     const list = data.instruments || [];
     if (!list.length) {
-      tbody.innerHTML = '<tr><td colspan="5" class="ms-empty">Дані Atlas ще не згенеровані.</td></tr>';
+      tbody.innerHTML = '<tr><td colspan="5" class="ms-empty">Дані MOON ще не згенеровані.</td></tr>';
       renderPositionTabs(data);
       return;
     }
@@ -208,7 +208,7 @@
           <td role="cell" class="ms-signal-asset">
             <div class="ms-sym-cell">
               <strong${item.opportunity_rank&&item.v168_best_potential?` title="Місце у рейтингу можливостей: ${Number(item.opportunity_rank)} (не прогноз прибутку)"`:``}>${escapeHtml(item.short)}</strong>
-              <small class="ms-asset-kind">${escapeHtml(item.cluster_ua || '')}</small>
+              <small class="ms-asset-kind">${'MEXC'}</small>
             </div>
           </td>
           <td role="cell" class="ms-num ms-signal-price">
@@ -237,7 +237,6 @@
     const keep=$('details')?.open,keepSystems=$('systems')?.open;
     renderHighlight(chosen,decision);
     const row=latestData.zen.rows[chosen.symbol],e=row.engine;
-    renderSuiteCatalog(row);renderEvidence(row);
     if(e){
       const side=row.side||(e.long>=e.short?1:-1),x=e.sides[String(side)],a=x.evidence;
       const signal=latestData.zen.positions[chosen.symbol]?.signal||row;
@@ -304,113 +303,15 @@
   }
 
 
-  function suiteTable(headers,rows){
-    return '<div class="suite-scroll"><table class="suite-table"><thead><tr>'+headers.map(x=>'<th>'+esc(x)+'</th>').join('')+'</tr></thead><tbody>'+
-      rows.map(r=>'<tr>'+r.map(x=>'<td>'+x+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>';
-  }
-  function renderSuiteCatalog(row){
-    const el=$('suite-indicators');if(!el)return;
-    const modules=row.suite?.modules;
-    if(!modules){el.textContent='Очікуємо знімок нового аналізу';return;}
-    el.innerHTML=suiteTable(['Індикатор','Роль','Стан','Дані'],Object.entries(modules).map(([name,m])=>[
-      '<button type="button" data-indicator="'+esc(name)+'">'+esc(name)+'</button>',esc(m.role),
-      '<span class="suite-'+(m.side>0?'long':m.side<0?'short':'flat')+'">'+(m.available?(m.side?direction(m.side):'Нейтрально'):'Бракує даних')+'</span>',
-      esc(m.partial?'Адаптація MEXC / обмежені дані':'Розраховано')]));
-    el.querySelectorAll('[data-indicator]').forEach(b=>b.onclick=()=>{
-      indicatorChoice=b.dataset.indicator;$('indicator-select').value=indicatorChoice;redrawLayers();
-      $('ms-chart-panel').scrollIntoView({block:'nearest'});
-    });
-  }
-  const localReason={MARKET_DATA:'Бракує даних',FLOW_CONFLICT:'Фактична дельта не підтверджує напрямок',NO_TAPE:'Неповна стрічка угод',NO_STRUCTURE:'Немає структури',
-    DUPLICATE:'Позиція вже відкрита',NET_RR:'Чистий RR нижче 1,20',COST_R:'Високі витрати',SIZE:'Недостатній обсяг',
-    NET_TP:'Ціль не покриває витрат',SL:'Непридатний стоп',MARGIN:'Бракує маржі',SYMBOL:'Пара недоступна'};
-  function renderDetectors(d,s){
-    const log=s.detectors, now=$('route-now'), stats=$('route-stats'), period=$('route-period');
-    if(!now||!stats||!period)return;
-    if(!log?.counts){
-      now.textContent='Очікуємо перший зріз із причинами перевірок';
-      stats.textContent='';period.textContent='';return;
-    }
-    const label=key=>esc(log.labels?.[key]||'Умова не виконана');
-    const live=(name,side)=>{
-      const branches=d.engine?.sides?.[side]?.checks?.[name];
-      if(!branches)return 'Даних немає';
-      return branches.map(b=>'<b>'+esc(b.family)+'</b> '+(b.missing.length?
-        b.missing.map(label).join(' · '):'<strong class="suite-'+(side==='1'?'long':'short')+'">Сигнал є</strong>')).join('<br>');
-    };
-    const names=Object.keys(s.system_stats?.systems||{});
-    now.innerHTML=suiteTable(['Система · '+esc((selectedSymbol||'').split('_')[0]),'LONG','SHORT'],
-      names.map(name=>[esc(name),live(name,'1'),live(name,'-1')]));
-    period.textContent='Від '+date(log.start)+' за Києвом · пропущено через брак даних '+log.unavailable+' зрізів пар';
-    const rows=[];
-    for(const name of names)for(const side of ['1','-1']){
-      const item=log.counts[side]?.[name];
-      for(const [family,v] of Object.entries(item?.branches||{})){
-        const list=obj=>Object.entries(obj).sort((a,b)=>b[1]-a[1]).map(([key,n])=>label(key)+' × '+n).join('<br>')||'—';
-        rows.push([esc(name),direction(Number(side))+' · '+esc(family),v.checked,v.passed,list(v.missing),list(v.sole)]);
-      }
-    }
-    stats.innerHTML=suiteTable(['Система','Сигнал','Перевірки','Пройшли','Усі причини','Єдина причина'],rows);
-  }
-  function renderEvidence(d){
-    const s=latestData.zen,t=d.suite?.tape,e=d.engine;
-    renderDetectors(d,s);
-    const signal=t?.valid?'Стрічка MEXC · Δ '+fmt(t.delta,3)+' · CVD '+fmt(t.cvd,3)+' за '+t.minutes+' хв':'Оцінка Δ зі свічок · неповна стрічка';
-    $('v2-symbol').textContent=(selectedSymbol||'').replace('_',' / ')+' · '+signal+' · Вхід PAPER оцінює потік зі свічок';
-    $('v2-frames').innerHTML=Object.entries(d.suite?.mtf||{}).map(([k,x])=>
-       '<span class="suite-'+(x.valid&&x.ohlc>0?'long':x.valid&&x.ohlc<0?'short':'flat')+'" title="Закриття '+esc(date(x.asof))+' · HA '+(x.ha>0?'↑':x.ha<0?'↓':'→')+'">'+esc(k)+' '+(x.valid?(x.ohlc>0?'↑':x.ohlc<0?'↓':'→'):'—')+'</span>').join('');
-    const watch=s.watch?.stats;
-    $('v2-health').textContent=[
-      'Збір MEXC · '+s.health.requests+' запитів · 429 × '+s.health.http429,
-      'Стрічка M1 · '+(t?.trades||0)+' угод · покриття '+fmt(100*(t?.coverage||0),1)+'%',
-      'Базис · '+(e?.flow?.basis_samples??0)+' синхронних хвилин · Z '+fmt(e?.flow?.z,2),
-      'Спред '+fmt(t?.spread)+' · Фандинг '+(t?.funding==null?'—':fmt(t.funding*100,5)+'%'),
-      watch?'Спостереження між циклами · '+watch.samples+' перевірок · макс. пауза '+fmt(watch.maxGap/1000,2)+' с · помилок '+(watch.errors+(watch.restErrors||0))+' · 429 × '+watch.http429:'Між циклами немає вимірювань',
-      'Ревізія PAPER '+(s.revision_sha?.slice(0,10)||'—')
-    ].join('  /  ');
-    const prior=d.suite?.intermediate||[];
-    const observed=prior.filter(x=>x.status!=='DATA_UNAVAILABLE');
-    const audit=s.execution_audit?.counts||{};
-    $('v2-funnel').innerHTML=suiteTable(['Система','Виявлено','Із планом','Виконано','Відхилено','Основна причина'],
-      Object.keys(s.system_stats?.systems||{}).map(name=>{
-        const v=audit[name]||{},reason=Object.entries(v.reasons||{}).sort((a,b)=>b[1]-a[1])[0];
-        const more={RANK:'Пріоритет іншого плану',OCCUPIED:'Уже є угода',SIDE:'Інший напрямок'};
-        return [esc(name),v.detected||0,v.confirmed||0,v.executed||0,v.rejected||0,
-          reason?esc((more[reason[0]]||localReason[reason[0]]||explain({reason:reason[0]})[1])+' × '+reason[1]):'—'];
-      }));
-    $('v2-health').textContent+='  /  Проміжні M1 '+observed.length+' із '+prior.length+
-      ' · сигналів '+observed.reduce((n,r)=>n+(r.signals?.length||0),0)+' · лише аналіз закритих хвилин'+
-      '  /  Δ споту '+fmt(t?.spot_delta,3)+' · Δ ф’ючерсів '+fmt(t?.delta,3);
-    const ideas=(s.research?.recent||[]).filter(x=>x.symbol===selectedSymbol).reverse();
-    $('v2-ideas').innerHTML=ideas.length?suiteTable(['Київ','Система','Сигнал','Вхід','SL','TP','Net RR','На момент оцінки'],
-      ideas.map(x=>[esc(date(x.at)),esc(x.system),esc(x.family+' · '+direction(x.side)),fmt(x.entry),fmt(x.sl),fmt(x.tp),fmt(x.net_rr,2),
-      x.reason?esc(localReason[x.reason]||'Відхилено'):'Пройшов модельний відбір'])):'Для цієї пари ще немає зафіксованих сетапів.';
-  }
-  function renderPerformance(s){
-    $('v2-budget').textContent='Ризик '+amt(s.stats.risk)+' / '+amt(s.limits?.cap)+' · Маржа '+amt(s.stats.margin)+' · Вільно '+amt(s.stats.free)+' USDT';
-    const profile=s.system_stats?.groups||{};
-    const captions={asset:'Актив',side:'Напрямок',session:'Сесія',regime:'Режим'};
-    const labels={ALIGNED:'За трендом',DEFENSIVE:'Захисний',OTHER:'Поза сесіями',ASIA:'Азія',EU:'Європа',US:'США'};
-    $('v2-groups').innerHTML=Object.entries({systems:s.system_stats?.systems||{},...profile}).map(([key,obj])=>
-      suiteTable([captions[key]||'Система','Угод','Валовий','Витрати','Чистий','На угоду','Сер. R','MAE','MFE','Хв','Серії + / −'],
-      Object.entries(obj).map(([k,v])=>[esc(labels[k]||k),v.trades,amt(v.gross),amt(v.costs),amt(v.net),amt(v.expectancy),fmt(v.avg_r,2),amt(v.mae),amt(v.mfe),v.duration==null?'—':fmt(v.duration/60,1),(v.best_streak||0)+' / '+(v.worst_streak||0)]))).join('');
-    $('v2-research').innerHTML=suiteTable(['Система','Виявлено','Підтв.','Відмови','Відкрито всього','Закрито','WR','PF','Чистий','Просадка¹','Неповні'],
-      Object.entries(s.research?.stats||{}).map(([k,v])=>[esc(k),v.detected||0,v.confirmed||0,v.rejected||0,v.opened||0,v.trades,v.wr==null?'—':fmt(v.wr,1)+'%',v.pf==='∞'?'∞':fmt(v.pf,2),amt(v.net),amt(v.realized_mdd),v.incomplete||0]))+'<small>¹ За закритими угодами. Неповні спостереження виключено.</small>';
-
-    for(const [id,key] of [['system-performance','systems'],['family-performance','families']]){
-      const el=$(id);if(!el)continue;
-      const rows=s.system_stats?.[key];
-      el.innerHTML=rows?suiteTable([key==='systems'?'Система':'Сімейство','Закрито / відкрито','WR','PF','Чистий PnL','MDD'],Object.entries(rows).map(([name,v])=>[
-        esc(name),v.trades+' / '+v.open,v.wr==null?'—':fmt(v.wr,1)+'%',v.pf==null?'—':v.pf==='∞'?'∞':fmt(v.pf,2),
-        '<span class="suite-'+(v.net>0?'long':v.net<0?'short':'flat')+'">'+amt(v.net)+'</span>',amt(v.mdd)])):'Очікуємо статистику нового циклу';
-    }
-  }
   function renderMeta(data){
     const s=data.zen,age=Math.max(0,Math.floor(Date.now()/1000)-s.updated);
     $('ms-updated').textContent='Аналіз '+date(s.updated)+' Київ · Вік зрізу '+Math.floor(age/60)+' хв '+age%60+' с · цикл 2 хв · '+data.instruments.length+'/'+s.expected+(age>180?' · ⚠ аналіз затримано':age>=120?' · очікуємо зріз':' · через '+(120-age)+' с');
     $('ms-btc-pill').textContent=macroLabels[data.zen.rows[data.instruments[0].symbol].macro.tag]||'Змішаний ринок';
-    $('wallet').textContent='Баланс '+amt(s.stats.balance);
-    $('equity').textContent='Equity '+amt(s.stats.equity)+' · PnL '+amt(s.stats.pnl);
+    $('wallet').textContent=amt(s.stats.balance);
+    $('equity').textContent=amt(s.stats.equity);
+    $('moon-net').textContent=(s.stats.pnl>0?'+':'')+amt(s.stats.pnl);
+    $('moon-net').className=tone(s.stats.pnl);
+    $('ms-updated').classList.toggle('delayed',age>180);
   }
   function renderChartFor(item){
     state=latestData.zen; selected=item.symbol;
@@ -466,9 +367,8 @@
   let audioCtx = null;
   const EVENT_DURATION_MS = 12000;
   const EVENT_CLASSES = ['entry','action','win','loss','neutral'].map(k=>'ms-event-pulse-'+k);
-  const baseDocumentTitle = document.title || 'Atlas';
-  const baseFavicon = document.querySelector('link[rel="icon"]')?.getAttribute?.('href') || '';
-  let faviconKind = '';
+  const baseDocumentTitle = document.title || 'MOON';
+
   let previousEventSnapshot = null;
   let tradeNotices = [];
   const NOTICE_LIMIT=80;
@@ -686,17 +586,7 @@
     const unread=visible.filter(n=>n.unread), latest=unread[unread.length-1];
     const count=$('ms-notice-count');if(count){const val=String(unread.length);if(count.textContent!==val)count.textContent=val;count.hidden=!unread.length;}
     const readAll=$('ms-notice-read-all');if(readAll)readAll.disabled=!unread.length;
-    const tabKind=latest?.kind||'';
-    if(tabKind!==faviconKind){
-      faviconKind=tabKind;
-      const icon=document.querySelector('link[rel="icon"]');
-      if(icon?.setAttribute&&baseFavicon){
-        const hue=({entry:'#22c55e',win:'#22c55e',action:'#ff9f0a',loss:'#ef4444',neutral:'#94a3b8'})[tabKind];
-        icon.setAttribute('href',hue?'data:image/svg+xml,'+encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="16" fill="${hue}"/><path d="M32 12L49 49H41L36 38H28L23 49H15Z" fill="white"/><circle cx="51" cy="13" r="7" fill="#fff"/></svg>`):baseFavicon);
-      }
-    }
-    const tabMark=({entry:'🟢',win:'🟢',action:'🟠',loss:'🔴',neutral:'⚪'})[tabKind]||'';
-    document.title=latest?`${tabMark} (${unread.length}) ${latest.symbol.replace(/_USDT$/,'')} | Atlas`:baseDocumentTitle;
+    document.title=latest?'('+unread.length+') '+latest.symbol.replace(/_USDT$/,'')+' · '+baseDocumentTitle:baseDocumentTitle;
     if(noticeTimer!==null)clearTimeout(noticeTimer);
     const deadlines=tradeNotices.map(n=>n.pulseUntil).filter(t=>t>now);
     noticeTimer=deadlines.length?setTimeout(refreshTradeEvents,Math.max(1,Math.min(...deadlines)-now)):null;
@@ -940,7 +830,7 @@
           ? 'ms-reason-warn'
           : 'ms-reason-loss';
       const sideCls = Number(r.side || 1) === 1 ? 'ms-up' : 'ms-dn';
-      const setupTxt = r.setup_ua || r.setup || '—';
+      const setupTxt = r.setup_ua==='ZenAlgo'?'MOON':r.setup_ua||r.setup||'—';
       const ev=r.v1714_exit_evidence;
       const stopAudit=r.stop_effective_ts&&r.final_stop!=null?`<small>SL ${fmtPrice(r.final_stop,tick)} · з ${escapeHtml(kyivChartTime(Number(r.stop_effective_ts),true))}</small>`:'';
       const touchAudit=ev?.source==='M1_OHLC'||ev?.source==='M1_CLOSE'?`<small>M1 ${escapeHtml(kyivChartTime(Number(ev.bar_start_ts),true))} · ${ev.source==='M1_CLOSE'?'закриття '+fmtPrice(ev.close,tick):'мін. '+fmtPrice(ev.low,tick)+' / макс. '+fmtPrice(ev.high,tick)}</small>`:ev?.quote_ts?`<small>Котирування ${fmtPrice(ev.quote,tick)} · ${escapeHtml(kyivChartTime(Number(ev.quote_ts),true))}</small>`:'';
@@ -1049,7 +939,6 @@
     if (!latestData) return;
     renderHistorySummary();if(historyModalOpen)renderHistoryModal();
     renderMeta(latestData);
-    renderPerformance(latestData.zen);
     lastDecisionStale = isSnapshotStale(latestData);
     renderTable(latestData, updateChart);
   }
@@ -1116,7 +1005,7 @@
         const response=await fetch(`${url}${url.includes('?')?'&':'?'}t=${Math.floor(Date.now()/3000)}`,{cache:'no-store',headers,signal:controller.signal,credentials:'omit'});
         if(!response.ok)throw new Error(`HTTP ${response.status}`);
         const data=await response.json();
-        if(data.main_profile!=='ZENALGO')throw new Error('Очікуємо зріз ZenAlgo');
+        if(data.main_profile!=='ZENALGO')throw new Error('Очікуємо дані MOON');
         if(!Array.isArray(data.instruments)||!Number.isFinite(snapshotClock(data))||snapshotClock(data)<=0)throw new Error('Invalid snapshot');
         success++;
         // Monotonic state and notification delivery, including failure heartbeats.
@@ -1151,7 +1040,7 @@
       }
       scannerFetchError=success===0;fetchDetails=failures.join('\n');
       if(latestData)refreshDecisionStatus();
-      else{const el=$('ms-updated');if(el)el.textContent='⚠ Немає зліпка MEXC — перевірте worker / GitHub Actions';}
+      else{const el=$('ms-updated');if(el)el.textContent='⚠ MOON очікує дані MEXC';}
     }finally{scanLoading=false;}
   }
 
@@ -1668,7 +1557,7 @@ const kyivDay=new Intl.DateTimeFormat('uk-UA',{timeZone:'Europe/Kyiv',day:'2-dig
 let paintedMarkerState,paintedTrade,paintedBar,markers,chart,series,drawnKey,drawnState,priceLines=[],rangeLevels=[],lastBar,hover,hasHistory=false;
 const candle=([time,open,high,low,close])=>({time,open,high,low,close});
 function info(b){
-  const display=x=>useHA?fmt(x,Math.min(10,2+Math.ceil(-Math.log10(state?.rows?.[selected]?.quote?.tick||.0001)))):x;
+  const display=x=>fmt(x,Math.min(10,(useHA?2:0)+Math.ceil(-Math.log10(state?.rows?.[selected]?.quote?.tick||.0001))));
   if(b)$('ohlc').textContent=(useHA?'HA · ':'')+date(b.time)+' Київ · O '+display(b.open)+' H '+display(b.high)+' L '+display(b.low)+' C '+display(b.close);
 }
 function home(){
@@ -1681,8 +1570,8 @@ function mount(){
   const L=LightweightCharts;
   $('ms-chart').textContent='';
   chart=L.createChart($('ms-chart'),{
-    autoSize:true,layout:{background:{type:L.ColorType.Solid,color:'#11131e'},textColor:'#abb5ce',fontSize:12},
-    grid:{vertLines:{color:'#161e2c'},horzLines:{color:'#202938'}},
+    autoSize:true,layout:{background:{type:L.ColorType.Solid,color:'#101622'},textColor:'#abb5ce',fontSize:12},
+    grid:{vertLines:{color:'#171f2d'},horzLines:{color:'#202938'}},
     rightPriceScale:{minimumWidth:85,alignLabels:true,scaleMargins:{top:.15,bottom:.14},borderColor:'#343b52'},
     timeScale:{timeVisible:true,secondsVisible:false,rightOffset:12,barSpacing:11,borderColor:'#343b52',
       tickMarkFormatter:(t,type)=>type<=2?kyivDay.format(t*1000):kyiv.format(t*1000)},
