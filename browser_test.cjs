@@ -36,6 +36,8 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
  await page.waitForSelector('.ms-row');
  assert.equal(await page.locator('.ms-row').count(),7);
  await page.waitForSelector('#ms-chart canvas');
+ assert.equal(await page.locator('#freshness').isVisible(),false);
+ assert.equal(await page.locator('#freshness').textContent(),'');
  assert.match(await page.locator('#ms-highlight').innerText(),/LONG/);
  assert.match(await page.locator('#ms-highlight').innerText(),/BE/);
  assert.match(await page.locator('#ms-trade-events').innerText(),/LONG/);
