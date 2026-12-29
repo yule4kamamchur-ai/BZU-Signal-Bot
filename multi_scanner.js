@@ -249,6 +249,7 @@
         view.push([a.strategy_id+' · '+a.signal_family+' · '+(a.direction>0?'LONG':'SHORT'),stageUA[a.current_state]||a.current_state],
           [a.zone.name,fmt(a.zone.lo)+(a.zone.hi!==a.zone.lo?' – '+fmt(a.zone.hi):'')],
           ['Дотик / реакція',(marks.touch?'так':'—')+' / '+(marks.reaction?'так':'—')]);
+        if(a.fast_touch)view.push(['Швидкий дотик',new Date(a.fast_touch*1000).toLocaleTimeString('uk-UA',{timeZone:'Europe/Kyiv'})]);
         if(!pos&&a.pending_conditions.length)view.push(['Очікуємо',a.pending_conditions.slice(0,2).map(k=>latestData.zen.detectors?.labels?.[k]||k).join(' · ')]);
       }
       const flow=row.entry_flow;
@@ -1334,7 +1335,7 @@ function refreshOscillators(d){
   if(layers.has('actual'))active.add('Фактична Δ');
   const labels=[];let pane=0;
   for(const name of active){
-    const keys=paneMap[name]||({'Обсяг':['M5 volume'],'Потік':['Delta'],'Фактична Δ':['Perp']})[name];
+    const keys=paneMap[name]||({'Обсяг':['M5 volume'],'Потік':['Delta'],'Фактична Δ':['Perp','CVD']})[name];
     let added=0;const values=[];
     for(const [i,key] of keys.entries()){
       const isSample=names.includes(key)||key==='OI';

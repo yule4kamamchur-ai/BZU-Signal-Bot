@@ -7,6 +7,10 @@ assert.equal(r.stats.duplicate,1);assert.equal(Object.values(r.tape)[0].sell,6);
 assert.equal(Object.values(r.events)[0].status,'STOP_TOUCH');
 r.accept(k,116,t-3000,'ticker');assert.equal(Object.values(r.events).length,1);
 assert.throws(()=>spotTrades(Buffer.from([10,50,1])));
+const observeZone=recorder({rows:{[k]:{scenario:{zone:{lo:90,hi:95},setup_id:'Z',strategy_id:'Starter',direction:1,expires_at:t/1000+10}}},positions:{}});
+observeZone.accept(k,92,t,'ticker');
+assert.equal(Object.values(observeZone.events)[0].setup_id,'Z');
+assert.equal(Object.values(observeZone.events)[0].status,'ZONE_TOUCH');
 console.log('Observer OK');
 
 const pct=require('./zenalgo_watch.cjs').percentiles;

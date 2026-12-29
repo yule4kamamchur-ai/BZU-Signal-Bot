@@ -161,6 +161,13 @@ def observe(state,k,d,frame,now):
                     a=book[key]=setup(k,name,family,s,z,now,d,atr)
                 zone=a['zone'];r=C.NEAR_ATR*atr
                 touch=bar.l<=zone['hi']+r and bar.h>=zone['lo']-r
+                for event in state.get('watch',{}).get('events',[]):
+                    if (event.get('setup_id')==a['setup_id'] and event.get('status')=='ZONE_TOUCH'
+                        and a['created_at']*1000<=event['t']<=now*1000
+                        and zone['lo']<=event['x']<=zone['hi']):
+                        a['fast_touch']=event['t']/1000
+                        # A later tick must never confirm a reaction on an earlier candle.
+                        if a['fast_touch']<=bar.t:touch=True
                 react=(bar.c-bar.o)*s>0 and s*(bar.c-zone['hi' if s>0 else 'lo'])>=-r*.25
                 same=bool(z and zone['name']==z['name'] and abs(zone['center']-(z['lo']+z['hi'])/2)<=a['buffer'])
                 if same and ev.get(loc) and not a['confirmation_timestamps'].get('touch') and len(frame['m1'])>1:
@@ -242,6 +249,7 @@ def link(state,k,p,d,now):
     sig=p['signal'];key=f"{sig.get('system')}/{sig.get('family')}/{p['side']}"
     a=state.get('scenarios',{}).get(k,{}).pop(key,None)
     if a:
+        a['execution_basis']='NATIVE'
         for stage in ('EXECUTION_PENDING','EXECUTED','MANAGING'):transition(a,stage,now)
         a['entry_plan']=dict(entry=p['entry'],sl=p['sl'],tp=p['tp'])
         a['risk_plan']=dict(risk_usdt=p['risk'],net_rr=p['net_rr'],cost_r=p['cost_r'])

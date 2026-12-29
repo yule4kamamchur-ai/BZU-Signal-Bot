@@ -42,22 +42,29 @@ function recorder(state){
   const plans={};
   for(const [k,d] of Object.entries(state.rows)){
     plans[k]=state.positions[k]?[state.positions[k]]:d.suite?.candidates?.filter(p=>!p.reject)||[];
+    const a=d.scenario;
+    if(!state.positions[k]&&a?.zone&&a.expires_at*1000>Date.now()&&
+       !plans[k].some(p=>p.system===a.strategy_id&&p.side===a.direction&&p.family===a.signal_family)){
+      plans[k].push({system:a.strategy_id,family:a.signal_family,side:a.direction,zone:a.zone,
+                     setup_id:a.setup_id,expires:a.expires_at,trigger_bar:a.last_bar});
+    }
   }
   function accept(k,x,t,src){
     const age=Date.now()-t;
-    if(!state.rows[k]||!Number.isFinite(t)||!Number.isFinite(x)||x<=0||age>2000||age< -1000||t<(latest[k]?.t||0)){stats.stale++;return;}
+    if(!state.rows[k]||!Number.isFinite(t)||!Number.isFinite(x)||x<=0||age>2000||age<0||t<(latest[k]?.t||0)){stats.stale++;return;}
     if(latest[k])stats.maxGap=Math.max(stats.maxGap,t-latest[k].t);
     latest[k]={x,t,src};
     for(const p of plans[k]){
+      if(p.expires&&t>=p.expires*1000)continue;
       const id=k+'/'+(p.opened||[p.system,p.family,p.side,p.trigger_bar].join('/'));
       const status=p.side*(x-p.sl)<=0?'STOP_TOUCH':p.side*(x-p.tp)>=0?'TARGET_TOUCH':
          p.zone&&p.zone.lo<=x&&x<=p.zone.hi?'ZONE_TOUCH':null;
-      if(status&&!events[id+'/'+status])events[id+'/'+status]={k,status,t,x,src};
+      if(status&&!events[id+'/'+status])events[id+'/'+status]={k,status,t,x,src,setup_id:p.setup_id};
     }
   }
   function trade(src,{k,t,i,v,p,T}){
     if(!state.rows[k]||!i||![1,2].includes(T)||!Number.isSafeInteger(t)||!(v>0&&Number.isFinite(v)&&p>0&&Number.isFinite(p)))return;
-    if(t<stats.start||t>Date.now()+1000)return;
+    if(t<stats.start||t>Date.now())return;
     const key=src+k+i;
     if(seen.has(key)){stats.duplicate++;return;}
     seen.add(key);
