@@ -225,6 +225,16 @@ def triggers(d,f,p,s,trend,r,tilt,trace=None):
     return routes(features,trace),points[0] if points else None,features
 
 
+def zone_side_ok(price,z,side):
+    return (price-z['lo' if side>0 else 'hi'])*side>=0
+
+
+def missing_plan(d,z,side):
+    if d.get('price') is not None and 'lo' in z and 'hi' in z and not zone_side_ok(d['price'],z,side):
+        return 'ZONE_SIDE'
+    return 'NO_STRUCTURE'
+
+
 def geometry(d,f,z,s,route):
     # Chronological X -> A impulse, B correction. Only closed, confirmed pivots.
     px=d["price"]
@@ -349,7 +359,7 @@ def evaluate(h1,d,f):
         suite.setdefault("candidates",[]).extend(
             dict(system=route,family=family,side=s,zone=z,**g,entry=px,
                  trigger_bar=m[-1].t,support=x["supports"][route]["score"])
-            for route,family,z in x["choices"] if (px-z["lo" if s>0 else "hi"])*s>=0
+            for route,family,z in x["choices"] if zone_side_ok(px,z,s)
             for g in [geometry(d,f,z,s,route)] if g)
     suite["candidates"].sort(key=lambda x:(x["side"]==win,x["support"],x["grid_match"]),reverse=True)
     base=dict(engine=report,suite=suite,trigger_bar=m[-1].t)
@@ -375,6 +385,10 @@ def evaluate(h1,d,f):
                               setup_bar=f["m5"][-1].t if z["name"]=="M5" else m[-1].t,
                               proof=family,status="READY",risk_target=best["regime"]["risk"],support=best["supports"][route]["score"]))
     if not candidates:
+        # A level that has not been reclaimed never reached the geometry check.
+        if all(not zone_side_ok(px,z,win) for _,_,z in best["choices"]):
+            base["zone"]=best["choices"][0][2]
+            return dict(base,status="WAIT_CONFIRM",reason="ZONE_SIDE")
         return dict(base,status="WAIT_CONFIRM",reason="NO_STRUCTURE")
     # Prefer confluence with a Grid retracement. One candidate per instrument.
     ranked=sorted(candidates,key=lambda x:(x["support"],x["grid_match"],-abs(px-x["abc"][2])),reverse=True)

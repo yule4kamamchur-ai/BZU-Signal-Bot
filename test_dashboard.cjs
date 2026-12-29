@@ -4,8 +4,8 @@ const html=fs.readFileSync('index.html','utf8');
 const nodes=Object.fromEntries([...html.matchAll(/ id="([\w-]+)"/g)].map(m=>[m[1],{}]));
 const ctx={document:{getElementById:id=>nodes[id]},setInterval(){},fetch:async()=>({ok:true,json:async()=>data})};
 const lines=new Set();
-let options,latest;
-const series={attachPrimitive(){},setData:rows=>latest=rows.at(-1),update:b=>latest=b,applyOptions(){},
+let options,latest,updates=0;
+const series={attachPrimitive(){},setData:rows=>latest=rows.at(-1),update:b=>{updates++;latest=b;},applyOptions(){},
   createPriceLine:l=>{lines.add(l);return l;},removePriceLine:l=>lines.delete(l)};
 ctx.LightweightCharts={ColorType:{},LineStyle:{},PriceLineSource:{},CrosshairMode:{},
   createChart:(el,opts)=>{options=opts;return {addSeries:()=>series,subscribeCrosshairMove(){},
@@ -21,6 +21,9 @@ setImmediate(()=>{
   assert.match(src,/Беззбиток/);
   assert.match(src,/PVSRA/);
   assert.ok(options.timeScale.rightOffset>=8);
+  const before=updates;
+  vm.runInContext('drawnState=null;paint(false,true)',ctx);
+  assert.equal(updates,before,'layer changes must not rewrite the active candle');
   assert.equal(options.timeScale.tickMarkFormatter(Date.UTC(2026,0,1)/1000,3),'02:00');
   assert.equal(options.timeScale.tickMarkFormatter(Date.UTC(2026,6,1)/1000,3),'03:00');
   assert.ok(options.handleScale.axisPressedMouseMove.price);
@@ -114,5 +117,15 @@ setImmediate(async()=>{
   await elapse(900);
   push('push.deal',[{t:now,p:12},{t:now-1,p:8}]);
   assert.equal(vm.runInContext('bars.at(-1).slice(1).join()',sandbox),'10,13,8,12');
+  let denied=0;
+  sandbox.fetch=async()=>{denied++;throw new TypeError('Failed to fetch');};
+  await elapse(12000);
+  assert.equal(denied,2);
+  assert.match(nodes.freshness.title,/повтор через хвилину/);
+  push('push.ticker',{lastPrice:11.5});
+  assert.equal(vm.runInContext('bars.at(-1)[4]',sandbox),11.5);
+  sandbox.fetch=c.fetch;
+  await elapse(60000);
+  assert.ok(calls.length>3);
   console.log('REST 2s failover, selected pair and WS recovery OK');
 });

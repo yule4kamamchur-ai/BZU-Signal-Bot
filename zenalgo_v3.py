@@ -2,6 +2,7 @@
 from copy import deepcopy
 from math import isfinite
 import zenalgo_config as C
+from zenalgo_systems import zone_side_ok
 
 TTL = {'TV':600, 'CV':900, 'PBV':1800}
 LOCATION = {'Avenger Flow':'value','Trend Rider':'value','Market Regime':'value',
@@ -175,8 +176,10 @@ def observe(state,k,d,frame,now):
                     touch=touch or (prev.l<=zone['hi']+r and prev.h>=zone['lo']-r)
                 oi=x['votes']['oi'] if d['oi']['valid'] else None
                 a.update(distance=abs(d['price']-zone['center']),flow_source=d['confirmation_source'])
+                missing=list(branch['missing'])
+                if chosen and not zone_side_ok(d['price'],chosen,s):missing.append('zone_side')
                 advance_setup(a,now,bar.t,d['price'],touch,react,flow*s>0,oi,
-                              branch['missing'],same and bool(chosen),x['score']>=C.TIER_A)
+                              missing,same and bool(chosen),x['score']>=C.TIER_A)
                 if a['current_state'] in FINAL:
                     retire(key,a['current_state']);continue
                 c=next((p for p in suite['candidates'] if p['system']==name and p['side']==s and

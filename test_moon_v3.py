@@ -9,6 +9,24 @@ from zenalgo_fixture import Fixture
 
 
 class MoonV3(unittest.TestCase):
+    def test_zone_side_audit(self):
+        from zenalgo_systems import zone_side_ok,missing_plan
+        from zenalgo_audit import lifecycle
+        from zenalgo_timeline import account
+        for price,edge in ((39.55,39.525),(2.149,2.14753125),(.5459,.5458125),(39.59,39.575208333333336)):
+            z=dict(name='test',lo=edge,hi=edge)
+            self.assertFalse(zone_side_ok(price,z,-1))
+            self.assertTrue(zone_side_ok(edge,z,-1))
+            self.assertTrue(zone_side_ok(price,z,1))
+            self.assertEqual(missing_plan(dict(price=edge),z,-1),'NO_STRUCTURE')
+            self.assertEqual(missing_plan(dict(price=edge-.001),z,1),'ZONE_SIDE')
+            x=dict(choices=[('Avenger Flow','PBV',z)],regime=dict(mode='ALIGNED'))
+            d=dict(price=price,bar=0,trigger_bar=0,suite=dict(candidates=[]),engine=dict(sessions={},sides={'-1':x}))
+            state=dict(positions={})
+            account(state,{'X':d},100)
+            self.assertEqual(state['execution_audit']['recent'][0]['reason'],'ZONE_SIDE')
+            self.assertEqual(lifecycle(d,'X',100)[0]['stage'],'LOCATION')
+
     def test_event_math(self):
         from zenalgo_events import money_flow,residual,oi_changes,momentum
         bars=[Bar(i*300,v,v,v,v,1) for i,v in enumerate((10,11,12,11))]

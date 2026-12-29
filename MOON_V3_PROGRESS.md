@@ -99,3 +99,11 @@ A — 50/8, B — без балів, C — додатковий дозвіл з�
 Доступ до 14 [відео каналу](https://www.youtube.com/@ZenAlgo/videos) обмежено локально збереженими описами. Зображення, звук, субтитри й актуальність переліку не підтверджені. [1OHQzZtKoVg](https://www.youtube.com/watch?v=1OHQzZtKoVg) · [xq1ZzO1j580](https://www.youtube.com/watch?v=xq1ZzO1j580) · [a24IHZCx_J4](https://www.youtube.com/watch?v=a24IHZCx_J4) · [ExN7vwT69uY](https://www.youtube.com/watch?v=ExN7vwT69uY) · [E1ZirdBZm6I](https://www.youtube.com/watch?v=E1ZirdBZm6I) · [LV7V-iaWoZo](https://www.youtube.com/watch?v=LV7V-iaWoZo) · [WJqkY-YZUtg](https://www.youtube.com/watch?v=WJqkY-YZUtg) · [2yiq518Ty0w](https://www.youtube.com/watch?v=2yiq518Ty0w) · [WWgiXXvpY-U](https://www.youtube.com/watch?v=WWgiXXvpY-U) · [4gw_JUsZuT0](https://www.youtube.com/watch?v=4gw_JUsZuT0) · [e-CTbe3_V8U](https://www.youtube.com/watch?v=e-CTbe3_V8U) · [gqdJc1e3gnE](https://www.youtube.com/watch?v=gqdJc1e3gnE) · [K2y4Mc4d4L8](https://www.youtube.com/watch?v=K2y4Mc4d4L8) · [3AE92FexeEA](https://www.youtube.com/watch?v=3AE92FexeEA).
 
 Apex, Inspector та Zero Gravity залишаються UNKNOWN як окремі алгоритми. Для завершення потрібні довші синхронні архіви, перевірка альтернатив виходу, незалежних правил, швидких входів та додаткових графічних шарів. Усі фінансові зміни виходу вимагають окремого погодження.
+
+## Після активації
+
+На перших трьох циклах d6c3285 о 23:04:29, 23:06:29, 23:08:29 було 504 перевірки напрямків і сімейств, 4 повні сигнали Avenger Flow, 0 планів. На всіх чотирьох SHORT ціна була вище межі повернення. Код помилково позначав відсутність плану як NO_STRUCTURE. Відтепер ZONE_SIDE означає, що ціна ще не повернулася, а NO_STRUCTURE залишається для відсутньої геометрії. Попередня історія не переписується.
+
+На опублікованій сторінці обидва хости MEXC відмовляють браузеру в доступі через CORS. Після двох мережевих помилок браузер робить паузу 60 с. WS і збережені зрізи PAPER залишаються окремими джерелами. Пауза не стосується серверного PAPER.
+
+[Додатковий незалежний тест ролі Market Regime й вікон Momentum](research/regime_v3.md) виконаний на іншому збереженому зрізі. Періоди можуть перетинатись. Висновків про перевагу немає.
