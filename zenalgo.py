@@ -38,7 +38,7 @@ def stats(state):
 
 def snapshot(d):
     return {key:d.get(key) for key in ("trend","macro","flow","oi","channel","zone",
-                                       "proof","system","family","engine","abc","target_source","net_rr","price","near","daily","bar","status")}
+                                       "proof","system","family","engine","abc","target_source","net_rr","price","near","daily","bar","status","geometry","trigger_bar","grid","sl","tp")}
 
 
 def advance(p,k,q,feed,trail,manual):
@@ -79,6 +79,16 @@ def cycle(state, feed, manual=None):
     stable=spot_bars(feed,"USDC_USDT").get(feed.now//60*60-60)
     quotes = feed.quotes()
     rows = {}
+    returns={k:100*(v[-1].c/v[-C.MACRO_LOOKBACK-1].c-1) for k,v in data.items()}
+    moni={}
+    for k in C.SYMBOLS:
+        prior=state["prior"].get(k,{})
+        old=prior.get("oi",0)
+        change=100*(quotes[k]["oi"]/old-1) if old and 0<feed.now-prior.get("ts",0)<=C.MAX_OI_GAP else None
+        recent=data[k][-C.VECTOR_LOOKBACK-1:-1]
+        avg=sum(b.v for b in recent)/len(recent)
+        moni[k]=dict(oi_pct=change,relative_volume=data[k][-1].v/avg if avg else None,
+                     valid=change is not None,side=(1 if quotes[k]["price"]>prior.get("price",0) else -1 if quotes[k]["price"]<prior.get("price",0) else 0) if change is not None and change>0 else 0)
     for k in C.SYMBOLS:
         q = quotes[k]
         bars = [replace(b,v=b.v*q["contract"]) for b in data[k]]
@@ -96,9 +106,20 @@ def cycle(state, feed, manual=None):
             feed.fallback.append(k+":M1_unavailable")
             frame=dict(m1=[],m15=[],now=feed.now)
         frame["stable"]=stable.c if stable else None
+        frame["symbol"]=k
+        frame["market_breadth"]=dict(returns=returns,moni=moni)
+
         d = analyze(bars,q,state["prior"].get(k),market,state["profiles"].setdefault(k,{}),spot,tape,frame)
         state["prior"][k] = dict(price=q["price"],oi=q["oi"],ts=feed.now)
         d["quote"] = q
+        for candidate in d.get("suite",{}).get("candidates",[]):
+            plan=dict(candidate,risk_target=C.RISK_TARGET)
+            projected=size(plan,q,C.START)
+            candidate.update(net_rr=plan.get("net_rr"),cost_r=plan.get("cost_r"),reject=plan.get("reject"))
+            if projected:
+                candidate.update(entry=projected["entry"],sl=projected["sl"],tp=projected["tp"],
+                                 risk_usdt=projected["risk"],reward_usdt=exit_value(projected,projected["tp"],q)[2])
+
         vw,profile = d["vwap"],d["profile"]
         d["daily"] = dict(open=vw["daily_open"],monday=vw["monday"],pct=profile["daily_pct"])
         def nearest(items):
@@ -133,7 +154,19 @@ def cycle(state, feed, manual=None):
             elif len(positions)>=C.SLOTS:
                 d.update(status="WAIT_CONFIRM",reason="SLOTS")
             else:
-                p = size(d,quotes[k],stats(state)["free"])
+                free=stats(state)["free"]
+                p = size(d,quotes[k],free)
+                if not p:
+                    for alt in d.get("alternatives",[]):
+                        if state["used"].get(k)==alt.get("setup_bar"):
+                            continue
+                        candidate=size(alt,quotes[k],free)
+                        if candidate:
+                            d.update(alt)
+                            p=candidate
+                            setup=d.get("setup_bar",trigger)
+                            break
+
                 if p:
                     p.update(symbol=k,opened=feed.now,checked=feed.now,signal=snapshot(d))
                     p["unrealized"] = exit_value(p,(quotes[k]["ask"]+quotes[k]["bid"])/2,quotes[k])[2]
@@ -144,6 +177,8 @@ def cycle(state, feed, manual=None):
                     d.update(status="WAIT_CONFIRM",reason=d.get("reject","SIZE_OR_COST"))
     state.update(expected=len(C.SYMBOLS),slots=C.SLOTS,interval=C.CYCLE_SECONDS,updated=feed.now,rows=rows,stats=stats(state),
                  health=dict(requests=feed.calls,http429=feed.limited,fallback=feed.fallback))
+    from zenalgo_performance import performance
+    state["system_stats"]=performance(state)
     return state
 
 

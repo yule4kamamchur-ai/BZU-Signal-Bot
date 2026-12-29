@@ -12,9 +12,16 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
  data.notification_center={schema:1,events:[{when:now,kind:'entry',title:'Відкрито угоду',id:'test',symbol:k,detail:'LONG'}]};
  data.updated_ts=now;data.zen.updated=now/1000;
  Object.assign(x,{side:1,status:'IN_TRADE',entry,stop:entry*.97,tp:entry*1.04,phase:'OPEN',pnl_usd:1,current_price:entry,stop_reason:'BE_STOP',sizing:{position_usdt:100,leverage:5,margin_usdt:20,risk_usdt:2,reward_usdt:3}});
- data.cm_slot.active_positions=[x];data.zen.positions[k]={...x,opened:now/1000,sl:x.stop};
+ data.cm_slot.active_positions=[x];data.zen.positions[k]={...x,opened:now/1000,sl:x.stop,
+    signal:{system:'Five Elements',family:'TV',geometry:{points:[[data.zen.rows[k].chart.at(-5)[0],entry*.96,'X'],[data.zen.rows[k].chart.at(-3)[0],entry*1.02,'A'],[data.zen.rows[k].chart.at(-1)[0],entry,'B']],grid:[entry*1.005,entry,entry*.995],targets:[entry*1.04]}}};
  await page.route('**/*',route=>{
   const file=new URL(route.request().url()).pathname.split('/').pop();
+  if(file.endsWith('_USDT.json')){
+    const row=data.zen.rows[file.replace('.json','')];
+    const curve=row.suite.curves.Waves,price=row.price;
+    const m5=curve.map(([t,v],i)=>[t,price*(1+i/10000),price*(1+i/10000+.002),price*(1+i/10000-.002),price*(1+i/10000+.0003)]);
+    return route.fulfill({json:{M1:row.chart,M5:m5,M15:row.chart,H4:row.chart}});
+  }
   if(file==='multi_scanner_state.json')return route.fulfill({json:data,headers:{'Access-Control-Allow-Origin':'*'}});
   if(['index.html','live_terminal.css','multi_scanner.js'].includes(file))return route.fulfill({path:file});
   if(file.includes('lightweight-charts'))return route.fulfill({path:'node_modules/lightweight-charts/dist/lightweight-charts.standalone.production.js'});
@@ -33,7 +40,7 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
  assert.match(await page.locator('#ms-highlight').innerText(),/BE/);
  assert.match(await page.locator('#ms-trade-events').innerText(),/LONG/);
  for(const key of ['1m','5m','15m','4h'])await page.click('#ms-tf-'+key);
- for(const key of ['base','vein','channel','profile','fvg','trade']){
+ for(const key of ['base','vein','channel','profile','fvg','trade','structure','sessions','blocks','distribution']){
   const l=page.locator('[data-layer="'+key+'"]'),v=await l.getAttribute('aria-pressed');
   await l.click();assert.notEqual(await l.getAttribute('aria-pressed'),v);await l.click();
  }
@@ -43,6 +50,17 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
    assert.ok((await page.locator('#systems').innerText()).includes(system));
  }
  assert.match(await page.locator('.bz-score').innerText(),/LONG .*%.*SHORT/s);
+ assert.equal(await page.locator('#system-performance tbody tr').count(),10);
+ assert.equal(await page.locator('#family-performance tbody tr').count(),3);
+ await page.click('#suite-catalog summary');
+ assert.equal(await page.locator('#suite-indicators tbody tr').count(),35);
+ await page.click('#ms-tf-5m');
+ await page.selectOption('#indicator-select','Waves');
+ assert.match(await page.locator('#indicator-caption').innerText(),/Waves/);
+ assert.ok(await page.locator('#ms-chart canvas').count()>=4);
+ await page.selectOption('#indicator-select','Haze');
+ assert.match(await page.locator('#indicator-caption').innerText(),/Haze/);
+ await page.selectOption('#indicator-select','');
  await page.click('#ms-daily-total-btn');await page.click('#ms-history-close');
  await page.click('#ms-chart-fullscreen');await page.click('#ms-chart-fullscreen');
  assert.deepEqual(errors,[]);

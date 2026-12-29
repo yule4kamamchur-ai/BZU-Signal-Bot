@@ -1,7 +1,7 @@
 name: ZenAlgo verification
 on:
   push:
-    branches: ['codex/zenalgo-paper-100', 'codex/bzu-five-systems', main]
+    branches: ['codex/zenalgo-paper-100', 'codex/bzu-five-systems', 'codex/bzu-complete-suite', main]
   pull_request:
     branches: [main]
 permissions:
@@ -40,6 +40,7 @@ jobs:
           assert not s["health"]["http429"]
           for k,d in s["rows"].items():
               assert "engine" in d
+              assert len(d["suite"]["modules"])==35 and len(d["suite"]["routes"])==10
               print(k,"anchors",list(d["engine"]["anchors"]),"basis",d["engine"]["flow"]["basis"],"stable",d["engine"]["stable"])
               print(k,d["status"],d["flow"]["source"],d["flow"]["spot_ratio"],d["oi"]["oi"])
           PY
