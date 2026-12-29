@@ -78,7 +78,7 @@ class Market:
         end = self.now//seconds*seconds
         if count>C.API_BARS:
             raise ValueError("missing history, recovery required")
-        data = self.get("kline/"+k,interval="Min"+str(seconds//60),
+        data = self.get("kline/"+k,interval="Day1" if seconds==86400 else "Min"+str(seconds//60),
                         start=end-count*seconds,end=end-1)
         bars = [Bar(int(t),*map(float,values)) for t,*values in
                 zip(*(data[key] for key in ("time","open","high","low","close","vol")))

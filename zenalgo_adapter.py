@@ -33,7 +33,7 @@ def export(s):
     for p in reversed(s["closed"]):
         closed.append(dict(project(p),closed_ts=p["closed"]*1000,net_usd=p["net"],
                            net_r=p["net"]/p["risk"],closed_kyiv=kyiv(p["closed"]),opened_kyiv=kyiv(p["opened"]),
-                           close_origin="MANUAL" if p["reason"]=="MANUAL" else "BOT",setup_ua="ZenAlgo",exit=p["exit"],reason=p["reason"],exit_reason=p["reason"],phase="CLOSED"))
+                           close_origin="MANUAL" if p["reason"]=="MANUAL" else "BOT",setup_ua=p["signal"].get("system") or "ZenAlgo",exit=p["exit"],reason=p["reason"],exit_reason=p["reason"],phase="CLOSED"))
     index = dict(schema=1,main_profile="ZENALGO",revision=ts,updated_ts=ts,
                  last_attempt_ts=ts,active=active,closed=closed[:80])
     state = dict(index,notification_center=dict(schema=1,events=s.get("notifications",[])),health=dict(s["health"],expected_interval_sec=s["interval"]),instruments=items,main_status="OK",cm_slot=dict(active_positions=active),
@@ -46,6 +46,8 @@ def journal(s):
     events=s.setdefault("notifications",[])
     for p in [*s["positions"].values(),*s["closed"][-2:]]:
         side="LONG" if p["side"]>0 else "SHORT"
+        if p.get("signal",{}).get("family"):
+            side+=" · "+p["signal"]["system"]+" "+p["signal"]["family"]
         def append(kind,title,detail,t):
             key=f'{p["symbol"]}/{p["opened"]}/{kind}/{t}'
             events.append(dict(id=key,kind=kind,title=title,detail=side+" · "+detail,

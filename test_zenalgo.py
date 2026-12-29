@@ -264,7 +264,7 @@ class Replay(unittest.TestCase):
         state = cycle(fresh(),Fixture())
         feed = Fixture(state["updated"]+1)
         cycle(state,feed)
-        self.assertEqual(feed.calls,13)
+        self.assertEqual(feed.calls,28)
         self.assertEqual(len(state["prior"]),7)
 
     def test_same_bar_all_spot_cached(self):
@@ -273,7 +273,7 @@ class Replay(unittest.TestCase):
             state = cycle(fresh(),first)
         later = Fixture(first.now+1)
         cycle(state,later)
-        self.assertEqual(later.calls,11)
+        self.assertEqual(later.calls,26)
         self.assertEqual(state["rows"]["SOL_USDT"]["flow"]["spot_volume"],42)
 
     def test_portable_preview_and_isolation(self):

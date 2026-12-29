@@ -40,3 +40,22 @@ TOUCH_SEPARATION = 1  # completed bars entirely away from the level
 # Account size and risk/leverage/cost limits above are hard constraints.
 TOUCH_ATR = .25
 LEDGER = "bzu-paper-20261229-01"
+
+# MEXC adaptation, not proprietary ZenAlgo weights. Calibrate on unseen PAPER data.
+MIN_NET_RR = 1.50
+READY_SCORE, DIRECTION_GAP = 65, 12
+MIN_ACTIVITY, EXPANSION_VOLUME, MAX_BASIS, STABLE_LIMIT = .55, 1.3, .006, .005
+MAX_SIGNAL_DRIFT, CHANNEL_TILT = .55, .035  # ATR
+MINUTE_HISTORY, BASIS_WINDOW, COMPRESSION = 1440, 30, 12
+COMPRESSION_WIDTH, RELEASE_ROC, BASIS_Z = 3.2, .45, .55
+MAX_OI_GAP = 180
+SESSION_WINDOWS = (("ASIA","Asia/Tokyo",9,16), ("EU","Europe/London",8,16),
+                   ("US","America/New_York",9,17))
+GRID = (.382,.5,.618)
+ABC = (1.,1.272,1.618)
+WEIGHTS = dict(volume=12,delta=18,oi=12,basis=8,stable=5,trend=15,
+               structure=10,value=10,relative=5,vector=5)
+DEFENSIVE_RISK, REGIME_FLOOR, REGIME_ALIGNED = 2.15, -3, 2
+TIER_A, TIER_B = 85, 75
+if sum(WEIGHTS.values())!=100 or not RISK_MIN<=DEFENSIVE_RISK<=RISK_TARGET:
+    raise ValueError("invalid system configuration")

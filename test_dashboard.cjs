@@ -49,7 +49,7 @@ setImmediate(()=>{
 setImmediate(async()=>{
   const d=data.rows.LTC_USDT;
   for(const [side,name] of [[1,'LONG'],[-1,'SHORT']]){
-    const row={...d,status:'WAIT_AREA',side,zone:{lo:2.135,hi:2.135,name:'D VWAP'}};
+    const row={...d,reason:null,status:'WAIT_AREA',side,zone:{lo:2.135,hi:2.135,name:'D VWAP'}};
     assert.ok(ctx.verdict(row)[0].startsWith(name+' · '));
     assert.ok(ctx.levels(row).some(l=>l[1].includes(name)));
   }
