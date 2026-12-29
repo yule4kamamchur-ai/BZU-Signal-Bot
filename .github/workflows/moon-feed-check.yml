@@ -1,0 +1,38 @@
+name: MOON published feed check
+on:
+  push:
+    branches: [research/moon-v3-regime]
+    paths: ['.github/workflows/moon-feed-check.yml']
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          npm install --ignore-scripts --no-save playwright-core@1.55.0
+          CHROME=$(which google-chrome) node <<'JS'
+          const {chromium}=require('playwright-core');
+          (async()=>{
+            const b=await chromium.launch({executablePath:process.env.CHROME});
+            try{
+              const page=await b.newPage();
+              page.on('pageerror',err=>console.log('PAGE_ERROR',err.message));
+              page.on('console',msg=>{if(msg.type()==='error')console.log('BROWSER',msg.text().slice(0,300))});
+              page.on('requestfailed',r=>{if(r.url().includes('/contract/kline/'))console.log('FAIL',new URL(r.url()).hostname,r.failure().errorText)});
+              page.on('response',async r=>{if(r.url().includes('/contract/kline/'))console.log('REST',new URL(r.url()).hostname,r.status(),await r.headerValue('access-control-allow-origin'))});
+              await page.goto('https://yule4kamamchur-ai.github.io/BZU-Signal-Bot/?check='+Date.now());
+              await page.waitForSelector('#moon-thesis');
+              for(const k of ['LINK_USDT','NEAR_USDT','SUI_USDT']){
+                await page.locator('.ms-row[data-symbol="'+k+'"]').click();
+                console.log('THESIS',k,await page.locator('#moon-thesis').innerText());
+                await page.waitForTimeout(4500);
+                console.log('FEED',await page.locator('#freshness').getAttribute('title'));
+              }
+            }finally{await b.close()}
+          })().catch(err=>{console.error(err);process.exitCode=1});
+          JS
