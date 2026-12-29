@@ -51,13 +51,16 @@ def pressure(f):
     m=f["m1"]
     recent=m[-C.BASIS_WINDOW-1:]
     spot=f["spot"]
-    basis=[b.c/spot[b.t].c-1 for b in recent if b.t in spot]
-    current=basis[-1] if m[-1].t in spot else None
+    baseline=[b.c/spot[b.t].c-1 for b in recent[:-1] if b.t in spot]
+    current=m[-1].c/spot[m[-1].t].c-1 if m[-1].t in spot else None
     z=None
-    if len(basis)==len(recent):
-        sd=pstdev(basis[:-1])
+    # Missing a small number of matched minutes does not invalidate the
+    # observed distribution. Require the latest exact pair and >=80% coverage.
+    if current is not None and len(baseline)>=C.MIN_BASIS_SAMPLES:
+        sd=pstdev(baseline)
         if sd:
-            z=(current-mean(basis[:-1]))/sd
+            z=(current-mean(baseline))/sd
+
     a,b=m[-2:]
     wave=delta(m[-60:])
     cash=[spot[x.t] for x in m[-C.DELTA_LENGTH:] if x.t in spot]
@@ -66,7 +69,7 @@ def pressure(f):
         return sum(map(signed,xs))/(sum(x.v for x in xs) or 1)
     flow=ratio(m[-C.DELTA_LENGTH:])
     blended=(flow+ratio(cash))/2 if len(cash)==C.DELTA_LENGTH else flow
-    return dict(basis=current,z=z,spot=len(cash)==C.DELTA_LENGTH,flow=blended,
+    return dict(basis=current,z=z,basis_samples=len(baseline),spot=len(cash)==C.DELTA_LENGTH,flow=blended,
                 volume=b.v/(mean(x.v for x in m[-C.SPIKE_LOOKBACK-1:-1]) or 1),
                 delta=wave["delta"],cumulative=wave["cumulative"],vector=wave["vector"],
                 spike=wave["spike"],wave=wave["delta"]-signed(a),cross=wave["cross"])

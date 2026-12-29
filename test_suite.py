@@ -65,6 +65,19 @@ class SuiteTests(unittest.TestCase):
         bars=[Bar(i*300,i+1,i+2,i+.5,i+1.8,10) for i in range(60)]
         a,p,m=adx(bars,14)
         self.assertGreater(a[-1],20);self.assertGreater(p[-1],m[-1])
+    def test_basis_coverage(self):
+        from zenalgo_systems import pressure
+        bars=[Bar(i*60,100,103,99,100+(i%7)/10,10) for i in range(80)]
+        spot={b.t:Bar(b.t,100,100,100,100,10) for b in bars}
+        for i in (51,53,55):spot.pop(bars[i].t)
+        p=pressure(dict(m1=bars,spot=spot))
+        self.assertEqual(p["basis_samples"],27)
+        self.assertIsNotNone(p["z"])
+        spot.pop(bars[-1].t)
+        self.assertIsNone(pressure(dict(m1=bars,spot=spot))["z"])
+        thin={b.t:Bar(b.t,100,100,100,100,10) for b in bars[-10:]}
+        self.assertIsNone(pressure(dict(m1=bars,spot=thin))["z"])
+
     def test_timestamped_fvg(self):
         b=[Bar(0,1,2,.8,1.5,1),Bar(60,2,3,2,2.5,2),Bar(120,4,5,4,4.5,3)]
         self.assertEqual(active_gaps(b,False),[(2,4,1,120)])
