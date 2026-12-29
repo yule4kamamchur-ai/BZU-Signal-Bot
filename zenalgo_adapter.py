@@ -22,7 +22,7 @@ def export(s):
                     be_armed=p["stop_reason"]!="STOP")
     for k,d in s["rows"].items():
         item = dict(symbol=k,short=k.split("_")[0],label=k.replace("_"," / "),
-                    cluster_ua="ZenAlgo",status=d["status"],price=d["price"],
+                    cluster_ua="ZenAlgo",status=d["status"],reason=d.get("reason") or d.get("reject"),price=d["price"],
                     tick=d["quote"]["tick"],side=d.get("side") or 0,quote_valid=True)
         if k in s["positions"]:
             pos = project(s["positions"][k])

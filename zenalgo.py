@@ -38,7 +38,7 @@ def stats(state):
 
 def snapshot(d):
     return {key:d.get(key) for key in ("trend","macro","flow","oi","channel","zone",
-                                       "proof","system","family","engine","abc","target_source","net_rr","price","near","daily","bar","status","geometry","trigger_bar","grid","sl","tp")}
+                                       "proof","system","family","engine","abc","target_source","net_rr","price","near","daily","bar","status","reason","reject","geometry","trigger_bar","grid","sl","tp")}
 
 
 def advance(p,k,q,feed,trail,manual):
@@ -149,7 +149,7 @@ def cycle(state, feed, manual=None):
         elif d["status"]=="READY":
             if k in closed or state["used"].get(k)==setup:
                 d.update(status="WAIT_CONFIRM",reason="USED")
-            elif feed.now-trigger-(60 if "trigger_bar" in d else C.BAR_SECONDS)>(C.CYCLE_SECONDS if "trigger_bar" in d else C.SIGNAL_AGE):
+            elif feed.now-trigger-(60 if "trigger_bar" in d else C.BAR_SECONDS)>C.SIGNAL_AGE:
                 d.update(status="WAIT_CONFIRM",reason="STALE_SIGNAL")
             elif len(positions)>=C.SLOTS:
                 d.update(status="WAIT_CONFIRM",reason="SLOTS")

@@ -27,7 +27,8 @@ class Systems(unittest.TestCase):
         f=dict(m1=bars,now=241)
         oi=aligned_oi(q,dict(ts=121,price=10,oi=100),f)
         self.assertEqual((oi["bars"],oi["delta"],oi["tag"]),(2,40,"LONG_ENTER"))
-        self.assertFalse(aligned_oi(q,dict(ts=1,price=10,oi=100),f)["valid"])
+        self.assertTrue(aligned_oi(q,dict(ts=1,price=10,oi=100),f)["valid"])
+        self.assertFalse(aligned_oi(q,dict(ts=-2000,price=10,oi=100),f)["valid"])
 
     def test_factors(self):
         p=dict(volume=2,vector="CLIMAX_UP",basis=.0001,delta=1,cumulative=1)
@@ -35,9 +36,9 @@ class Systems(unittest.TestCase):
         v=elements(p,oi,1,1,1,1,1,1)
         self.assertFalse(v["veto"])
         self.assertGreater(v["score"],C.READY_SCORE)
-        self.assertEqual(elements(dict(p,basis=.02),oi,1,1,1,1,1,1)["veto"],"BASIS")
-        self.assertEqual(elements(p,oi,.97,1,1,1,1,1)["veto"],"STABLE")
-        self.assertEqual(elements(dict(p,volume=.1),oi,1,1,1,1,1,1)["veto"],"LOW_VOLUME")
+        self.assertIsNone(elements(dict(p,basis=.02),oi,1,1,1,1,1,1)["veto"])
+        self.assertIsNone(elements(p,oi,.97,1,1,1,1,1)["veto"])
+        self.assertIsNone(elements(dict(p,volume=.1),oi,1,1,1,1,1,1)["veto"])
 
     def test_causal_roll(self):
         xs=[Bar(t,1,2,.5,1,1) for t in range(0,840,60)]

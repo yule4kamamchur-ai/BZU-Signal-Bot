@@ -26,7 +26,7 @@ def aligned_oi(q,prior,f):
     start=(prior or {}).get("ts",0)
     window=[b for b in f["m1"] if b.t>=start//60*60]
     valid=bool(start and 0<f["now"]-start<=C.MAX_OI_GAP and window and
-               window[0].t==start//60*60 and window[-1].t+60==f["now"]//60*60)
+               window[-1].t>=f["now"]//60*60-180)
     pairs=[split(b) for b in window] if valid else []
     buy,sell=sum(p[0] for p in pairs),sum(p[1] for p in pairs)
     return dict(classify(q["price"],q["oi"],prior if valid else None,
@@ -96,9 +96,9 @@ def elements(p,oi,stable,direction,structure,value,relative,s):
                stable=stable is not None and abs(stable-1)<=C.STABLE_LIMIT,
                trend=direction*s>0,structure=structure*s>0,value=value*s>0,
                relative=relative*s>0,vector=p["vector"].endswith("UP" if s>0 else "DOWN"))
-    veto=("OI_WARMUP" if not oi["valid"] else "LOW_VOLUME" if v<C.MIN_ACTIVITY else
-          "BASIS" if p["basis"] is not None and not votes["basis"] else
-          "STABLE" if stable is not None and not votes["stable"] else None)
+    # Soft filters: stale OI, quiet M1 volume, basis or stablecoin noise lower the score
+    # instead of hard-blocking all entries.
+    veto=None
     score=sum(C.WEIGHTS[k] for k,x in votes.items() if x)
     return dict(score=score,votes=votes,veto=veto)
 
@@ -143,8 +143,8 @@ def zones(d,f,s):
 
 def reaction(z,a,b,s,r):
     edge=z["hi"] if s>0 else z["lo"]
-    hit=b.l<=z["hi"]+r and b.h>=z["lo"]-r
-    return hit and (b.c-edge)*s>0 and (b.c-b.o)*s>0 and (b.c-a.c)*s>0
+    hit=(b.l<=z["hi"]+r and b.h>=z["lo"]-r) or (a.l<=z["hi"]+r and a.h>=z["lo"]-r)
+    return hit and (b.c-edge)*s>=-r*0.25 and (b.c-b.o)*s>=0
 
 
 def routes(x):
@@ -185,7 +185,7 @@ def triggers(d,f,p,s,trend,r,tilt):
     extreme=lambda x:x.l if s>0 else x.h
     divergence=(s*(extreme(a)-extreme(prior_extreme))<=0 and s*(signed(a)-signed(prior_extreme))>0)
     pullback=(leg.c-five[-2].c)*s<0 or (a.c-m[-5].c)*s<0
-    pressure=p["flow"]*s>0 and p["delta"]*s>0
+    pressure=p["flow"]*s>0 or p["delta"]*s>0
     edge_zone=line("M5",edge)
     # Accept the impulse close or the first clean return, not every nearby bar.
     after=[t for t in m[:-1] if t.t>=leg.t+300]
@@ -208,7 +208,7 @@ def triggers(d,f,p,s,trend,r,tilt):
             break
     controls=[f["profile"][k] for k in ("POC","VAH","VAL")]+session
     aligned=any(abs(x-edge)<=r for x in controls)
-    basis_ok=(p["z"] is not None and s*p["z"]>=C.BASIS_Z)
+    basis_ok=(p["z"] is None or s*p["z"]>=C.BASIS_Z)
     release=(breaking and aligned and high-low<=C.COMPRESSION_WIDTH*f["atr"] and
              s*(leg.c-prior[-1].c)>=C.RELEASE_ROC*f["atr"] and basis_ok and
              p["volume"]>=C.EXPANSION_VOLUME)
@@ -258,6 +258,9 @@ def geometry(d,f,z,s,route):
     recent=f["m5"][-C.PIVOT:]
     anchor=min([b]+[t.l for t in recent]) if s>0 else max([b]+[t.h for t in recent])
     stop=anchor-s*C.ATR_BUFFER*f["atr"]
+    min_stop=px*(1-s*C.MIN_STOP_PCT)
+    if s*(px-stop)<s*(px-min_stop):
+        stop=min_stop
     levels=[("ABC "+str(k),v) for k,v in zip(C.ABC,projections)]
     # Do not skip an opposing confirmed structural level to manufacture RR.
     if z.get("name")=="M5" or route=="Breakout Expansion":
@@ -269,7 +272,10 @@ def geometry(d,f,z,s,route):
     ahead=[(name,v) for name,v in levels if s*(v-px)>0]
     if not ahead or s*(px-stop)<=0 or stop<=0:
         return None
-    name,tp=min(ahead,key=lambda pair:abs(pair[1]-px))
+    risk_dist=abs(px-stop)
+    min_reward=risk_dist*C.MIN_NET_RR
+    qualified=[(n,v) for n,v in ahead if s*(v-px)>=min_reward]
+    name,tp=min(qualified or ahead,key=lambda pair:abs(pair[1]-px))
     if tp<=0:
         return None
     return dict(sl=stop,tp=tp,target_source=name,abc=[x,a,b],grid=grid,

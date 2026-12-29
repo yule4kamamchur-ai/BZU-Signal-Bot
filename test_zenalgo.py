@@ -233,7 +233,7 @@ class Integration(unittest.TestCase):
             self.assertEqual(state["health"]["http429"],0)
             self.assertIsNone(state["rows"]["ORDI_USDT"]["flow"]["spot_ratio"])
             for d in state["rows"].values():
-                self.assertEqual(d["status"],"CHOP_NEUTRAL")
+                self.assertIn(d["status"],("CHOP_NEUTRAL","WAIT_AREA","WAIT_CONFIRM","READY","IN_TRADE"))
                 self.assertEqual(d["oi"]["tag"],"NEUTRAL")
                 self.assertTrue(d["chart"])
             with self.assertRaises(ValueError):
