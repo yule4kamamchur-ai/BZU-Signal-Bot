@@ -10,6 +10,7 @@ from zenalgo_delta import Bar
 from zenalgo_market import Market
 from zenalgo_engine import analyze, manage, size, exit_value
 from zenalgo_trend import macro
+from zenalgo_frames import frames,spot as spot_bars
 
 
 SCHEMA = "zenalgo-paper-1"
@@ -37,7 +38,7 @@ def stats(state):
 
 def snapshot(d):
     return {key:d.get(key) for key in ("trend","macro","flow","oi","channel","zone",
-                                       "proof","price","near","daily","bar","status")}
+                                       "proof","system","family","engine","abc","target_source","net_rr","price","near","daily","bar","status")}
 
 
 def advance(p,k,q,feed,trail,manual):
@@ -75,6 +76,7 @@ def cycle(state, feed, manual=None):
     for k in ("BTC_USDT","ETH_USDT"):
         data[k] = feed.bars(k,count=C.MACRO_LOOKBACK+1)
     market = macro({k:[x.c for x in bars[-C.MACRO_LOOKBACK-1:]] for k,bars in data.items()})
+    stable=spot_bars(feed,"USDC_USDT").get(feed.now//60*60-60)
     quotes = feed.quotes()
     rows = {}
     for k in C.SYMBOLS:
@@ -86,8 +88,16 @@ def cycle(state, feed, manual=None):
         else:
             spot,tape = feed.optional(k,bars[-1],q["contract"])
             state["optional"][k] = dict(bar=bars[-1].t,spot=spot,tape=tape)
-        d = analyze(bars,q,state["prior"].get(k),market,state["profiles"].setdefault(k,{}),spot,tape)
-        state["prior"][k] = dict(price=q["price"],oi=q["oi"])
+        try:
+            frame=frames(feed,k,q["contract"],state.setdefault("calendar",{}).setdefault(k,{}))
+        except (OSError,ValueError,KeyError,IndexError,TypeError):
+            if feed.limited:
+                raise
+            feed.fallback.append(k+":M1_unavailable")
+            frame=dict(m1=[],m15=[],now=feed.now)
+        frame["stable"]=stable.c if stable else None
+        d = analyze(bars,q,state["prior"].get(k),market,state["profiles"].setdefault(k,{}),spot,tape,frame)
+        state["prior"][k] = dict(price=q["price"],oi=q["oi"],ts=feed.now)
         d["quote"] = q
         vw,profile = d["vwap"],d["profile"]
         d["daily"] = dict(open=vw["daily_open"],monday=vw["monday"],pct=profile["daily_pct"])
@@ -107,13 +117,17 @@ def cycle(state, feed, manual=None):
         if advance(p,k,quotes[k],feed,trail,manual==k):
             state["closed"].append(positions.pop(k))
             closed.add(k)
-    for k,d in rows.items():
+    def readiness(pair):
+        engine=pair[1].get("engine",{})
+        return max(engine.get("long",0),engine.get("short",0))
+    for k,d in sorted(rows.items(),key=readiness,reverse=True):
+        trigger=d.get("trigger_bar",d["bar"])
         if k in positions:
             d.update(status="IN_TRADE")
         elif d["status"]=="READY":
-            if k in closed or state["used"].get(k)==d["bar"]:
+            if k in closed or state["used"].get(k)==trigger:
                 d.update(status="WAIT_CONFIRM",reason="USED")
-            elif feed.now-d["bar"]-C.BAR_SECONDS>C.SIGNAL_AGE:
+            elif feed.now-trigger-(60 if "trigger_bar" in d else C.BAR_SECONDS)>(C.CYCLE_SECONDS if "trigger_bar" in d else C.SIGNAL_AGE):
                 d.update(status="WAIT_CONFIRM",reason="STALE_SIGNAL")
             elif len(positions)>=C.SLOTS:
                 d.update(status="WAIT_CONFIRM",reason="SLOTS")
@@ -123,7 +137,7 @@ def cycle(state, feed, manual=None):
                     p.update(symbol=k,opened=feed.now,checked=feed.now,signal=snapshot(d))
                     p["unrealized"] = exit_value(p,(quotes[k]["ask"]+quotes[k]["bid"])/2,quotes[k])[2]
                     positions[k] = p
-                    state["used"][k] = d["bar"]
+                    state["used"][k] = trigger
                     d["status"] = "IN_TRADE"
                 else:
                     d.update(status="WAIT_CONFIRM",reason=d.get("reject","SIZE_OR_COST"))

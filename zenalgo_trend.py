@@ -60,4 +60,5 @@ def macro(series):
         tag = "ALT_STRONG"
     else:
         tag = "MIXED"
-    return dict(tag=tag, btc=btc, eth=eth, sol=sol, ethbtc=ratio, breadth=up)
+    return dict(tag=tag, btc=btc, eth=eth, sol=sol, ethbtc=ratio, breadth=up,down_breadth=down,
+                btc_return=series["BTC_USDT"][-1]/series["BTC_USDT"][0]-1)

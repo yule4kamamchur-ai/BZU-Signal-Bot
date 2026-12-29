@@ -60,7 +60,10 @@ def levels(profile, vw, ch, fvgs, side):
     return zones,targets
 
 
-def decision(bars, data, previous, price):
+def decision(bars, data, previous, price, frames=None):
+    if frames is not None:
+        from zenalgo_systems import evaluate
+        return evaluate(bars,data,frames)
     tr,flow,ch = data["trend"],data["flow"],data["channel"]
     vw,profile = data["vwap"],data["profile"]
     a,b = bars[-2:]
@@ -108,13 +111,17 @@ def decision(bars, data, previous, price):
     return dict(plan,status="READY",proof=proof,sl=stop,tp=min(ahead,key=lambda x:abs(x-price)))
 
 
-def analyze(bars, quote, prior, macro, cache, spot=None, tape=()):
+def analyze(bars, quote, prior, macro, cache, spot=None, tape=(), frames=None):
     flow = delta(bars,tape,spot)
     oi = classify(quote["price"],quote["oi"],prior,flow)
     data = dict(trend=trend(bars),macro=macro,flow=flow,oi=oi,atr=atr(bars),
                 channel=channel(bars),fvg=gaps(bars),vwap=vwap(bars),
                 profile=controls(bars,cache),price=quote["price"],bar=bars[-1].t)
-    data.update(decision(bars,data,vwap(bars[:-1]),quote["price"]))
+    if frames is not None:
+        from zenalgo_systems import aligned_oi
+        data["oi"]=aligned_oi(quote,prior,frames)
+        data["quote_tick"]=quote["tick"]
+    data.update(decision(bars,data,None if frames else vwap(bars[:-1]),quote["price"],frames))
     data["events"] = {u:{k:interaction(x,bars[-2].c,bars[-1]) for k,x in
                          data["profile"][u]["prev"].items() if isinstance(x,(float,int))}
                       for u in "WM" if data["profile"][u]["prev"]}
@@ -147,7 +154,12 @@ def size(plan, q, free):
         plan["reject"] = ("SYMBOL" if not q.get("enabled",True) else "MARGIN" if free<=0 or leverage<=0
                           else "SL" if loss<=0 or (mid-stop)*s<=0 else "COST_R" if cost/loss>C.MAX_COST_R else "NET_TP")
         return None
-    units = min(C.RISK_TARGET/loss, C.RISK_MAX/loss, C.RISK_CAP/loss,
+    reward = s*(exit_at(target)-entry)-fee*(entry+exit_at(target))
+    plan["net_rr"]=reward/loss
+    if plan["net_rr"]<C.MIN_NET_RR:
+        plan["reject"]="NET_RR"
+        return None
+    units = min(plan.get("risk_target",C.RISK_TARGET)/loss, C.RISK_MAX/loss, C.RISK_CAP/loss,
                 free/(entry/leverage+entry*fee))
     contracts = grid(min(units/q["contract"],q["max_qty"]),q["step"])
     qty = contracts*q["contract"]
@@ -155,7 +167,7 @@ def size(plan, q, free):
     if contracts<q["min_qty"] or not C.RISK_MIN<=risk<=C.RISK_CAP:
         plan["reject"]="SIZE"
         return None
-    return dict(side=s,contracts=contracts,qty=qty,entry=entry,sl=stop,initial_sl=stop,
+    return dict(side=s,net_rr=plan["net_rr"],contracts=contracts,qty=qty,entry=entry,sl=stop,initial_sl=stop,
                 tp=target,risk=risk,margin=qty*entry/leverage,leverage=leverage,
                 cost_r=cost/loss,entry_fee=fee*entry*qty,spread_cost=spread*qty,
                 slippage_cost=(s*(entry-mid)-spread)*qty,fee_rate=fee,

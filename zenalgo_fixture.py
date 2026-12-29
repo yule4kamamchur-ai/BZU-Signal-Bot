@@ -23,13 +23,17 @@ class Fixture(Market):
         elif path=="klines":
             if args["symbol"][0]=="ORDIUSDT":
                 return []
+            if args["interval"][0]=="1m":
+                end=(int(args["endTime"][0])+1)//1000
+                c=1 if args["symbol"][0]=="USDCUSDT" else 100
+                return [[t*1000,c,c,c,c,25] for t in range(end-60*int(args["limit"][0]),end,60)]
             return [[int(args["endTime"][0])+1-C.BAR_SECONDS*1000,100,101,99,100,25]]
         elif "/deals/" in u.path:
             data = []
         elif path=="history":
             data = dict(resultList=[dict(settleTime=(self.now-86400)*1000,fundingRate=.001)])
         else:
-            step = int(args["interval"][0][3:])*60
+            step = 86400 if args["interval"][0]=="Day1" else int(args["interval"][0][3:])*60
             ts = list(range(int(args["start"][0]),int(args["end"][0])+1,step))
             xs = [100+math.sin(t/20000)+2*math.cos(t/90000) for t in ts]
             data = dict(time=ts,open=xs,high=[x+.4 for x in xs],low=[x-.4 for x in xs],
