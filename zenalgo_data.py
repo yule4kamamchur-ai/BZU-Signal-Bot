@@ -1,0 +1,123 @@
+"""Time-aligned observations. HA is isolated from prices used for PAPER fills."""
+from zenalgo_delta import Bar,split
+from zenalgo_frames import roll
+import zenalgo_config as C
+from statistics import mean,pstdev
+import math
+
+def heikin(rows):
+    out=[]
+    for b in rows:
+        c=(b.o+b.h+b.l+b.c)/4
+        o=(out[-1].o+out[-1].c)/2 if out else (b.o+b.c)/2
+        out.append(Bar(b.t,o,max(o,b.h,c),min(o,b.l,c),c,b.v))
+    return out
+
+def intervals(m,h):
+    d=roll(h,86400,3600)
+    return dict(M1=m,M3=roll(m,180),M5=roll(m,300),M15=roll(m,900),M30=roll(m,1800),
+                H1=h,H4=roll(h,14400,3600),D1=d,W1=roll(d,604800,86400,offset=-259200))
+
+def by_frame(m,h,now):
+    out={}
+    for key,seq in intervals(m,h).items():
+        step=int(key[1:])*dict(M=60,H=3600,D=86400,W=604800)[key[0]]
+        closed=[b for b in seq if b.t+step<=now]
+        if not closed:continue
+        b=closed[-1];tail=closed[-C.DELTA_LENGTH:]
+        valid=now-b.t-step<step and all(y.t-x.t==step for x,y in zip(tail,tail[1:]))
+        def side(x):return int(x.c>x.o)-int(x.c<x.o)
+        out[key]=dict(asof=b.t+step,valid=valid,bars=len(closed),ohlc=side(b),ha=side(heikin(closed)[-1]),
+                      proxy_delta=sum(a-z for a,z,_ in map(split,tail)) if valid and len(tail)==C.DELTA_LENGTH else None)
+    return out
+
+def observed_flow(deals,bar,contract):
+    # Never infer missing aggressor trades from price movement.
+    unique={}
+    for x in deals:
+        try:
+            t,side,qty,ident=int(x["t"]),int(x["T"]),float(x["v"])*contract,str(x["i"])
+            if not (bar.t*1000<=t<(bar.t+60)*1000 and ident and side in (1,2)
+                    and math.isfinite(qty) and qty>0):continue
+            if ident in unique and unique[ident]!=(side,qty):return None
+            unique[ident]=(side,qty)
+        except (TypeError,KeyError,ValueError):continue
+    buy=sum(q for s,q in unique.values() if s==1)
+    sell=sum(q for s,q in unique.values() if s==2)
+    coverage=(buy+sell)/bar.v if bar.v else 0
+    valid=len(unique)>=C.TAPE_MIN_TRADES and C.TAPE_COVERAGE<=coverage<=1/C.TAPE_COVERAGE
+    return dict(at=bar.t+60,trades=len(unique),buy=buy,sell=sell,coverage=coverage,
+                delta=buy-sell if valid else None,valid=valid)
+
+def enrich(state,k,d,f,h,q,feed):
+    if not d.get("suite"):return
+    suite=d["suite"];modules=suite["modules"];e=d["engine"];m=f['m1']
+    suite["mtf"]=by_frame(m,h,feed.now)
+    history=state.setdefault("measurements",{}).setdefault(k,[])
+    raw=feed.cache.get('https://api.mexc.com/api/v1/contract/deals/'+k+'?limit=1000',[])
+    if (not raw and C.USE_TAPE and not feed.limited and
+            (not history or history[-1]['at']!=m[-1].t+60) and
+            not any('/deals/' in u and k in u for u in feed.cache)):
+        try:raw=feed.get("deals/"+k,limit=1000)
+        except (OSError,KeyError,TypeError,ValueError):
+            feed.fallback.append(k+":tape")
+    hist={x['at']:x for x in history}
+    flow={}
+    for b in m[-3:]:
+        rec=observed_flow(raw or [],b,q["contract"])
+        for w in state.get('watch',{}).get('tape',[]):
+            if w['src']!='perp' or w['at']!=b.t or w['k']!=k or not b.v:continue
+            buy,sell=w['buy']*q['contract'],w['sell']*q['contract']
+            coverage=(buy+sell)/b.v
+            if w['n']>=C.TAPE_MIN_TRADES and C.TAPE_COVERAGE<=coverage<=1/C.TAPE_COVERAGE:
+                rec=dict(at=b.t+60,trades=w['n'],buy=buy,sell=sell,coverage=coverage,delta=buy-sell,valid=True,via='WS')
+        if not rec:continue
+        old=hist.get(rec['at'],{})
+        if not old.get('valid') or rec['valid']:old.update(rec)
+        hist[rec['at']]=old
+    current=hist.setdefault(m[-1].t+60,dict(at=m[-1].t+60,valid=False,delta=None))
+    current.update(oi=q["oi"],quote_time=feed.now,spread=q["ask"]-q["bid"],
+                   funding=q.get("funding_rate"),basis=e["flow"]["basis"],volume=m[-1].v,
+                   proxy=e['flow']['delta'],stable=e['stable'])
+    history[:]=[hist[t] for t in sorted(hist)[-C.OBSERVATIONS:]]
+    prev=total=None;curves=[];run=0
+    for r in history:
+        if not r['valid']:
+            total=None;run=0;curves=[];continue
+        if prev!=r['at']-60 or total is None:total=0.;run=0;curves=[]
+        total+=r['delta'];prev=r['at'];run+=1;curves.append([prev,total])
+    flow=dict(current,cvd=total,minutes=run,source='DEALS' if current['valid'] else 'OHLCV_PROXY')
+    suite["tape"]=flow
+    suite["curves"]["CVD"]=curves
+    modules["Delta"]["metrics"].update(aggressor=current.get('delta'),cvd=total,coverage=current.get("coverage"))
+    modules["Advanced Open Interest"]["metrics"]["history_samples"]=sum('oi' in i for i in history)
+    # Never substitute the proxy into an actual-flow z-score.
+    zs={}
+    for field in ('delta','volume','oi','basis','stable'):
+        sample=[r[field] for r in history[:-1] if r.get(field) is not None][-C.BASIS_WINDOW:]
+        v=current.get(field)
+        sd=pstdev(sample) if len(sample)>=C.MIN_BASIS_SAMPLES else None
+        zs[field]=(v-mean(sample))/sd if sd and v is not None else None
+    modules["Five Elements"]["metrics"]["z"]=zs
+    suite['curves']['OI']=[[x['quote_time'],x['oi']] for x in history if 'oi' in x and x['quote_time']<=feed.now]
+    suite['curves']['Basis']=[[x['at'],100*x['basis']] for x in history if x.get("basis") is not None]
+    current['z']=e['flow']['z']
+    suite['curves']['Squeeze']=[[x['at'],x['z']] for x in history if x.get('z') is not None]
+    for name,mod in modules.items():
+        mod['asof']=feed.now
+        mod['quality']='MISSING' if not mod['available'] else 'PARTIAL' if mod['partial'] else 'ADAPTED'
+    modules["Avenger"]["metrics"].update(avg=d["trend"]["avg"],poc=f["profile"]["POC"])
+    modules["Haze"]["metrics"]["strong"]=bool(modules["Haze"]["side"] and
+        all((d["price"]-x)*modules["Haze"]["side"]>0 for x in modules["Haze"]["metrics"]["cloud"]))
+    modules['Zen']['metrics'].update(gravity=e['vein'],anchor=e['anchors']['D'],orbit=e['ranger'])
+
+def load_watch(root,state):
+    import json
+    path=root/'.watch'
+    state.pop('watch',None)
+    if not path.exists():return
+    try:
+        data=json.loads(path.read_text())
+        if data.get('parent')==state["updated"] and isinstance(data.get("tape"),list):
+            state['watch']=data
+    except (ValueError,TypeError,OSError,AttributeError):pass

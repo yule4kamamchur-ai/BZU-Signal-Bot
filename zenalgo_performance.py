@@ -1,5 +1,6 @@
 """Single-owner attribution, no simulated duplicate trades and no history reset."""
 from zenalgo_suite import SYSTEMS
+from zenalgo_audit import summary
 
 def performance(state):
     track=state.setdefault("attribution",{})
@@ -26,5 +27,6 @@ def performance(state):
                               wr=100*sum(x>0 for x in nets)/len(nets) if nets else None,
                               pf=win/loss if loss else "∞" if win else None,net=pnl,
                               equity_pnl=mark,mdd=cache["mdd"],realized_mdd=drawdown)
+            result[name].update(summary(trades))
         return result
     return dict(systems=group(SYSTEMS,0),families=group(("TV","CV","PBV"),1),asof=state["updated"])

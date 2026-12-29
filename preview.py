@@ -12,8 +12,8 @@ def preview(path):
     html = Path("index.html").read_text()
     css = Path("live_terminal.css").read_text()
     js = Path("multi_scanner.js").read_text().replace("fetch(","offline(")
-    html = html.replace('<link rel="stylesheet" href="live_terminal.css?v=z20">',"<style>"+css+"</style>")
-    html = html.replace('<script defer src="multi_scanner.js?v=z20"></script>',"")
+    html = html.replace('<link rel="stylesheet" href="live_terminal.css?v=v2a">',"<style>"+css+"</style>")
+    html = html.replace('<script defer src="multi_scanner.js?v=v2a"></script>',"")
     html = html.replace("MEXC · PAPER","MEXC · PAPER · ЗНІМОК")
     return html.replace("</body>","<script>window.BZU_STATIC="+payload+";"+js+"</script></body>")
 

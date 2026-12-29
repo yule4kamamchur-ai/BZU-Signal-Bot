@@ -54,7 +54,13 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
  assert.equal(await page.locator('#family-performance tbody tr').count(),3);
  await page.click('#suite-catalog summary');
  assert.equal(await page.locator('#suite-indicators tbody tr').count(),35);
+ assert.equal(await page.locator('#v2-frames span').count(),9);
+ assert.equal(await page.locator('#v2-research tbody tr').count(),10);
  await page.click('#ms-tf-5m');
+ await page.waitForFunction(()=>document.querySelector('#ohlc').textContent.includes('Київ'));
+ await page.click('#ha-switch');
+ assert.match(await page.locator('#ohlc').innerText(),/HA ·/);
+ await page.click('#ha-switch');
  await page.selectOption('#indicator-select','Waves');
  assert.match(await page.locator('#indicator-caption').innerText(),/Waves/);
  assert.ok(await page.locator('#ms-chart canvas').count()>=4);

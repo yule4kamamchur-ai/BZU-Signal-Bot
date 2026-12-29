@@ -1,4 +1,4 @@
-/* Atlas · Live WebSocket MEXC Prices + Entry-Levels Chart */
+/* BZU · Live WebSocket MEXC Prices + Entry-Levels Chart */
 (function () {
   'use strict';
 
@@ -237,7 +237,7 @@
     const keep=$('details')?.open,keepSystems=$('systems')?.open;
     renderHighlight(chosen,decision);
     const row=latestData.zen.rows[chosen.symbol],e=row.engine;
-    renderSuiteCatalog(row);
+    renderSuiteCatalog(row);renderEvidence(row);
     if(e){
       const side=row.side||(e.long>=e.short?1:-1),x=e.sides[String(side)],a=x.evidence;
       const signal=latestData.zen.positions[chosen.symbol]?.signal||row;
@@ -321,7 +321,40 @@
       $('ms-chart-panel').scrollIntoView({block:'nearest'});
     });
   }
+  const localReason={MARKET_DATA:'Бракує даних',NO_TAPE:'Неповна стрічка угод',NO_STRUCTURE:'Немає структури',
+    DUPLICATE:'Позиція вже відкрита',NET_RR:'Чистий RR нижче 1,20',COST_R:'Високі витрати',SIZE:'Недостатній обсяг',
+    NET_TP:'Ціль не покриває витрат',SL:'Непридатний стоп',MARGIN:'Бракує маржі',SYMBOL:'Пара недоступна'};
+  function renderEvidence(d){
+    const s=latestData.zen,t=d.suite?.tape,e=d.engine;
+    const signal=t?.valid?'Угоди MEXC · Δ '+fmt(t.delta,3)+' · CVD '+fmt(t.cvd,3)+' за '+t.minutes+' хв':'Оцінка Δ зі свічок · неповна стрічка';
+    $('v2-symbol').textContent=(selectedSymbol||'').replace('_',' / ')+' · '+signal;
+    $('v2-frames').innerHTML=Object.entries(d.suite?.mtf||{}).map(([k,x])=>
+       '<span class="suite-'+(x.valid&&x.ohlc>0?'long':x.valid&&x.ohlc<0?'short':'flat')+'" title="Закриття '+esc(date(x.asof))+' · HA '+(x.ha>0?'↑':x.ha<0?'↓':'→')+'">'+esc(k)+' '+(x.valid?(x.ohlc>0?'↑':x.ohlc<0?'↓':'→'):'—')+'</span>').join('');
+    const watch=s.watch?.stats;
+    $('v2-health').textContent=[
+      'Збір MEXC · '+s.health.requests+' запитів · 429 × '+s.health.http429,
+      'Стрічка M1 · '+(t?.trades||0)+' угод · покриття '+fmt(100*(t?.coverage||0),1)+'%',
+      'Базис · '+(e?.flow?.basis_samples??0)+' синхронних хвилин · Z '+fmt(e?.flow?.z,2),
+      'Спред '+fmt(t?.spread)+' · Фандинг '+(t?.funding==null?'—':fmt(t.funding*100,5)+'%'),
+      watch?'Спостереження між циклами · '+watch.samples+' перевірок · макс. пауза '+fmt(watch.maxGap/1000,2)+' с · помилок '+(watch.errors+(watch.restErrors||0))+' · 429 × '+watch.http429:'Між циклами немає вимірювань',
+      'Ревізія PAPER '+(s.revision_sha?.slice(0,10)||'—')
+    ].join('  /  ');
+    const ideas=(s.research?.recent||[]).filter(x=>x.symbol===selectedSymbol).reverse();
+    $('v2-ideas').innerHTML=ideas.length?suiteTable(['Київ','Система','Сигнал','Вхід','SL','TP','Net RR','На момент оцінки'],
+      ideas.map(x=>[esc(date(x.at)),esc(x.system),esc(x.family+' · '+direction(x.side)),fmt(x.entry),fmt(x.sl),fmt(x.tp),fmt(x.net_rr,2),
+      x.reason?esc(localReason[x.reason]||'Відхилено'):'Пройшов модельний відбір'])):'Для цієї пари ще немає зафіксованих сетапів.';
+  }
   function renderPerformance(s){
+    $('v2-budget').textContent='Ризик '+amt(s.stats.risk)+' / '+amt(s.limits?.cap)+' · Маржа '+amt(s.stats.margin)+' · Вільно '+amt(s.stats.free)+' USDT';
+    const profile=s.system_stats?.groups||{};
+    const captions={asset:'Актив',side:'Напрямок',session:'Сесія',regime:'Режим'};
+    const labels={ALIGNED:'За трендом',DEFENSIVE:'Захисний',OTHER:'Поза сесіями',ASIA:'Азія',EU:'Європа',US:'США'};
+    $('v2-groups').innerHTML=Object.entries({systems:s.system_stats?.systems||{},...profile}).map(([key,obj])=>
+      suiteTable([captions[key]||'Система','Угод','Валовий','Витрати','Чистий','На угоду','Сер. R','MAE','MFE','Хв','Серії + / −'],
+      Object.entries(obj).map(([k,v])=>[esc(labels[k]||k),v.trades,amt(v.gross),amt(v.costs),amt(v.net),amt(v.expectancy),fmt(v.avg_r,2),amt(v.mae),amt(v.mfe),v.duration==null?'—':fmt(v.duration/60,1),(v.best_streak||0)+' / '+(v.worst_streak||0)]))).join('');
+    $('v2-research').innerHTML=suiteTable(['Система','Виявлено','Підтв.','Відмови','Відкрито всього','Закрито','WR','PF','Чистий','Просадка¹','Неповні'],
+      Object.entries(s.research?.stats||{}).map(([k,v])=>[esc(k),v.detected||0,v.confirmed||0,v.rejected||0,v.opened||0,v.trades,v.wr==null?'—':fmt(v.wr,1)+'%',v.pf==='∞'?'∞':fmt(v.pf,2),amt(v.net),amt(v.realized_mdd),v.incomplete||0]))+'<small>¹ За закритими угодами. Неповні спостереження виключено.</small>';
+
     for(const [id,key] of [['system-performance','systems'],['family-performance','families']]){
       const el=$(id);if(!el)continue;
       const rows=s.system_stats?.[key];
@@ -1110,6 +1143,9 @@
 
 
   function init(){
+    $('ha-switch').onclick=()=>{
+      useHA=!useHA;$('ha-switch').setAttribute('aria-pressed',String(useHA));hover=null;paint(true);
+    };
     wireSoundButton();wireNotificationCenter();wireHistoryModal();wireChartFullscreen();
     for(const [id,key] of [['1m','M1'],['5m','M5'],['15m','M15'],['4h','H4']]){
       $('ms-tf-'+id).onclick=()=>{
@@ -1170,7 +1206,7 @@ function explain(d) {
   const reasons={READINESS:'Недостатня перевага одного напрямку',REGIME:'Ринок проти цього напрямку',
     OI_WARMUP:'Очікуємо суміжні зрізи OI',LOW_VOLUME:'Замалий обсяг M1',WARMUP:'Бракує закритих свічок',
     BASIS:'Завелика різниця між спотом і ф’ючерсом',STABLE:'Відхилення USDC/USDT',
-    DRIFT:'Ціна відійшла від сигналу',NET_RR:'Чистий RR нижче 1,5',NET_TP:'Ціль не покриває витрат',COST_R:'Витрати понад 0,20R',SIZE:'Обсяг поза лімітом ризику',SL:'Непридатний стоп',MARGIN:'Недостатня маржа',SLOTS:'Обидві позиції зайняті',USED:'Цей сигнал уже використано',STALE_SIGNAL:'Сигнал застарів',SIZE_OR_COST:'Ризик або витрати завеликі',NO_STRUCTURE:'Немає надійної цілі чи стопа'};
+    DRIFT:'Ціна відійшла від сигналу',NET_RR:'Чистий RR нижче 1,20',NET_TP:'Ціль не покриває витрат',COST_R:'Витрати понад 0,20R',SIZE:'Обсяг поза лімітом ризику',SL:'Непридатний стоп',MARGIN:'Недостатня маржа',RISK_CAP:'Сукупний ризик перевищить 5 USDT',SLOTS:'Обидві позиції зайняті',USED:'Цей сигнал уже використано',STALE_SIGNAL:'Сигнал застарів',SIZE_OR_COST:'Ризик або витрати завеликі',NO_STRUCTURE:'Немає надійної цілі чи стопа'};
   if(d.status==='IN_TRADE') return ['У позиції','Бот супроводжує угоду'];
   if(d.status==='READY') return ['Готово до входу','Сигнал підтверджено'];
   if(d.reason) return ['Не входимо',reasons[d.reason]||'Умови входу не виконані'];
@@ -1179,6 +1215,7 @@ function explain(d) {
   return ['Не входимо',d.oi.oi_pct==null?'Чекаємо другий зріз відкритого інтересу':d.oi.tag==='NEUTRAL'?'Відкритий інтерес не підтверджує напрямок':'Тренд і напрямок сигналу не узгоджені'];
 }
 
+let useHA=false,realPriceLine=null;
 let tf='M15', bars=[], liveKey='', socket, epoch=0, lastTick=0, lastMessage=0;
 const times={M1:['Min1',60],M5:['Min5',300],M15:['Min15',900],H4:['Hour4',14400]};
 const zoneNames={'D VWAP':'денного VWAP','W VWAP':'тижневого VWAP','M VWAP':'місячного VWAP',
@@ -1296,7 +1333,7 @@ function refreshOscillators(d){
   for(const x of oscillators)chart.removeSeries(x);
   oscillators=[];
   const curves=d.suite?.curves;
-  const map={'Delta':['Delta'],'Advanced RSI':['Advanced RSI','RSI MA'],'Q':['Q RSI','Q'],
+  const map={'Squeeze':['Squeeze'],'Advanced Open Interest':['OI'],'Five Elements':['Basis'],'Delta':curves.CVD?.length>1?['CVD']:['Delta'],'Advanced RSI':['Advanced RSI','RSI MA'],'Q':['Q RSI','Q'],
     'Waves':['Waves','Wave signal'],'Mars':['Mars','Mars signal'],'ADX':['ADX','+DI','-DI'],
     'Bender':['Bender'],'Ultimate':['Ultimate'],'Detector':['Delta'],'Heavy Delta':['Delta']};
   if(!curves||!map[indicatorChoice]||tf==='H4')return;
@@ -1351,7 +1388,7 @@ function drawSuite(ctx,size){
   const recent=bars[Math.max(0,bars.length-40)][0];
   const chosen=chartPlan(d,visualPosition),m=s.modules[indicatorChoice];
   if(layers.has('trade')&&chosen){
-    const begin=visualPosition?.opened||chosen.trigger_bar||s.chart_asof;
+    const begin=visualPosition?.opened||(chosen.trigger_bar+60)||s.chart_asof;
     box(begin,future,chosen.entry,chosen.tp,'#10b981','TP','18');
     box(begin,future,chosen.entry,chosen.sl,'#e11d48','SL','18');
     segment(begin,chosen.entry,future,chosen.entry,'#f0b429',false);
@@ -1464,7 +1501,7 @@ const kyivDay=new Intl.DateTimeFormat('uk-UA',{timeZone:'Europe/Kyiv',day:'2-dig
 let paintedMarkerState,paintedTrade,paintedBar,markers,chart,series,drawnKey,drawnState,priceLines=[],rangeLevels=[],lastBar,hover,hasHistory=false;
 const candle=([time,open,high,low,close])=>({time,open,high,low,close});
 function info(b){
-  if(b)$('ohlc').textContent=date(b.time)+' Київ · O '+b.open+' H '+b.high+' L '+b.low+' C '+b.close;
+  if(b)$('ohlc').textContent=(useHA?'HA · ':'')+date(b.time)+' Київ · O '+b.open+' H '+b.high+' L '+b.low+' C '+b.close;
 }
 function home(){
   if(!chart)return;
@@ -1526,11 +1563,11 @@ function paint(history=false){
     const note=$('setup-caption');
     const candidate=chartPlan(d,p);
     if(note)note.textContent=layers.has('trade')&&candidate?[
-      p?'Активна угода':d.status==='READY'?'Підтверджений план':'Кандидат · вхід не виконано',
+      state.positions[selected]?'Активна угода':d.status==='READY'?'Підтверджений план':'Кандидат · вхід не виконано',
       candidate.system||candidate.signal?.system||'',direction(candidate.side),
       candidate.family||candidate.signal?.family||'', 'Вхід '+fmt(candidate.entry),
       'SL '+fmt(candidate.sl),'TP '+fmt(candidate.tp),candidate.net_rr!=null?'RR '+fmt(candidate.net_rr,2):'',
-      candidate.reward_usdt!=null?'План +'+fmt(candidate.reward_usdt,2)+' USDT':'',!p&&d.reason?explain(d)[1]:''].filter(Boolean).join(' · '):'';
+      'Ризик '+amt(candidate.risk_usdt??candidate.risk)+' USDT',candidate.reward_usdt!=null?'План +'+fmt(candidate.reward_usdt,2)+' USDT':'',!p&&d.reason?explain(d)[1]:''].filter(Boolean).join(' · '):'';
     const cap=$('indicator-caption'),m=d.suite?.modules?.[indicatorChoice];
     if(cap)cap.textContent=m?indicatorChoice+' · '+m.role+' · '+(m.available?(m.side?direction(m.side):'Нейтрально'):'Бракує даних')+' · '+Object.entries(m.metrics).filter(([k,v])=>v!=null).slice(0,6).map(([k,v])=>k+' '+(typeof v==='number'?fmt(v,3):typeof v==='object'?JSON.stringify(v).slice(0,220):String(v))).join(' · '):'';
 
@@ -1546,9 +1583,22 @@ function paint(history=false){
 
   }
   if(changed){hover=null;hasHistory=false;}
-  lastBar=candle(bars.at(-1));
+  let shown=bars.map(candle);
+  if(useHA){
+    let prior;
+    shown=shown.map(b=>{
+      const open=prior?(prior.open+prior.close)/2:(b.open+b.close)/2;
+      return prior={time:b.time,open,close:(b.open+b.high+b.low+b.close)/4,high:Math.max(open,b.high),low:Math.min(open,b.low)};
+    });
+  }
+  lastBar=shown.at(-1);
+  series.applyOptions({priceLineVisible:!useHA,lastValueVisible:!useHA});
+  if(useHA){
+    const opts={price:bars.at(-1)[4],title:'Ринок',color:'#ffe27d',axisLabelVisible:true,lineWidth:1,lineStyle:LightweightCharts.LineStyle.Dotted};
+    if(realPriceLine)realPriceLine.applyOptions(opts);else realPriceLine=series.createPriceLine(opts);
+  }else if(realPriceLine){series.removePriceLine(realPriceLine);realPriceLine=null;}
   series.applyOptions({priceLineColor:'#e2e8f0',priceLineStyle:LightweightCharts.LineStyle.Dashed});
-  if(changed||history===true)series.setData(bars.map(candle));
+  if(changed||history===true)series.setData(shown);
   else series.update(lastBar);
   if(refresh||history===true)refreshOscillators(d);
   if(changed||(!hasHistory&&bars.length>1))home();
@@ -1557,11 +1607,19 @@ function paint(history=false){
     const p=state.positions[selected];
     const setup=!p?d.suite?.candidates?.[0]:null;
     if(!markers)markers=LightweightCharts.createSeriesMarkers(series,[]);
-    const marker=p||setup,at=p?.opened||setup?.trigger_bar;
+    const marker=p||setup,at=p?.opened||(setup?.trigger_bar+60);
     const t=marker&&bars.findLast(b=>b[0]<=at&&at<b[0]+times[tf][1]);
-    markers.setMarkers(t&&layers.has('trade')?[{time:t[0],position:marker.side>0?'belowBar':'aboveBar',
+    const marks=t&&layers.has('trade')?[{time:t[0],position:marker.side>0?'belowBar':'aboveBar',
       shape:marker.side>0?'arrowUp':'arrowDown',color:marker.side>0?'#4dcba5':'#eb788a',
-      text:direction(marker.side)+' '+(p?.signal?.family||setup?.family||'')+(p?'':' · план')}]:[]);
+      text:direction(marker.side)+' '+(p?.signal?.family||setup?.family||'')+(p?'':' · план')}]:[];
+    if(layers.has('trade'))for(const item of state.exits||[]){
+      if(item.symbol!==selected)continue;
+      for(const [stamp,label] of [[item.opened,direction(item.side)+' '+(item.family||'')],[item.closed,'× '+amt(item.net)]]){
+        const row=bars.findLast(b=>b[0]<=stamp&&stamp<b[0]+times[tf][1]);
+        if(row)marks.push({time:row[0],text:label,position:stamp===item.closed?'aboveBar':'belowBar',shape:stamp===item.closed?'circle':'square',color:item.net>=0?'#20ce9e':'#f05778'});
+      }
+    }
+    markers.setMarkers(marks.sort((a,b)=>a.time-b.time));
   }
   hasHistory=bars.length>1;
   info(hover||lastBar);
@@ -1582,7 +1640,9 @@ let pollTimer,restController,cooldown=0,source='',lastWs=0,received=[],restHost=
 function feedStatus(){
   const now=Date.now(),feedEl=$('feed');
   if(feedEl)feedEl.hidden=true;
-  if($('freshness'))$('freshness').textContent=lastTick?source+' · '+((now-lastTick)/1000).toFixed(0)+' с тому':'Підключення…';
+  const fresh=lastTick&&now-lastTick<=POLL&&lastMessage&&now-lastMessage<=POLL;
+  $('freshness').className=fresh?'up':'down';
+  $('freshness').textContent=(fresh?'● LIVE · 2с':'ОФЛАЙН')+(lastTick?' · '+source+' · '+((now-lastTick)/1000).toFixed(1)+' с':'');
   const gaps=received.slice(1).map((x,i)=>x-received[i]);
   $('freshness').title='Оновлень: '+received.length+' · найбільша пауза: '+Math.max(0,...gaps)+' мс · '+wsInfo+' · '+restInfo;
 }
@@ -1700,7 +1760,11 @@ function connect(force=false){
         }
       }
     };
-    ws.onclose=()=>{if(active()&&socket===ws){lastWs=0;schedule(1);setTimeout(open,4000);}};
+    const ping=setInterval(()=>{
+      if(!active()||socket!==ws||ws.readyState===3){globalThis.clearInterval?.(ping);return;}
+      if(ws.readyState===1)ws.send(JSON.stringify({method:'ping'}));
+    },15000);
+    ws.onclose=()=>{globalThis.clearInterval?.(ping);if(active()&&socket===ws){lastWs=0;schedule(1);setTimeout(open,4000);}};
     ws.onerror=()=>{if(active()&&socket===ws)ws.close();};
   }
   open();

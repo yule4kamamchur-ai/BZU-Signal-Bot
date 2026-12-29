@@ -1,0 +1,117 @@
+// Read-only MEXC observer between scans. No account keys or exchange orders.
+'use strict';
+const fs=require('node:fs');
+function decode(buf){
+  const fields={};let i=0;
+  function integer(){
+    let n=0,j=1;
+    for(let k=0;k<10&&i<buf.length;k++){
+      const byte=buf[i++];n+=(byte&127)*j;
+      if(byte<128)return n;j*=128;
+    }
+    throw Error("invalid varint");
+  }
+  while(i<buf.length){
+    const key=integer(),id=Math.floor(key/8),wire=key%8;
+    let v;if(wire===0)v=integer();
+    else if([1,2,5].includes(wire)){
+      const n=wire===2?integer():wire===1?8:4;
+      if(n>buf.length-i)throw Error('truncated protobuf');
+      v=buf.subarray(i,i+n);i+=n;
+    }else throw Error('unknown type');
+    (fields[id]??=[]).push(v);
+  }
+  return fields;
+}
+function spotTrades(buf){
+  const m=decode(buf),k=String(m[3]?.[0]).replace(/USDT$/,'_USDT');
+  if(!m[314])return [];
+  return (decode(m[314][0])[1]||[]).map(x=>{
+    const f=decode(x);
+    return {k,p:Number(f[1]?.[0]),v:Number(f[2]?.[0]),T:f[3]?.[0],t:f[4]?.[0],i:f[5]?.[0]?.toString()};
+  });
+}
+function recorder(state){
+  const latest={},tape={},seen=new Set(),events={},stats={start:Date.now(),reconnects:0,errors:0,duplicate:0,stale:0,rest:0,http429:0,samples:0,maxGap:0};
+  const plans={};
+  for(const [k,d] of Object.entries(state.rows)){
+    plans[k]=state.positions[k]?[state.positions[k]]:d.suite?.candidates?.filter(p=>!p.reject)||[];
+  }
+  function accept(k,x,t,src){
+    const age=Date.now()-t;
+    if(!state.rows[k]||!Number.isFinite(t)||!Number.isFinite(x)||x<=0||age>2000||age< -1000||t<(latest[k]?.t||0)){stats.stale++;return;}
+    if(latest[k])stats.maxGap=Math.max(stats.maxGap,t-latest[k].t);
+    latest[k]={x,t,src};
+    for(const p of plans[k]){
+      const id=k+'/'+(p.opened||[p.system,p.family,p.side,p.trigger_bar].join('/'));
+      const status=p.side*(x-p.sl)<=0?'STOP_TOUCH':p.side*(x-p.tp)>=0?'TARGET_TOUCH':
+         p.zone&&p.zone.lo<=x&&x<=p.zone.hi?'ZONE_TOUCH':null;
+      if(status&&!events[id+'/'+status])events[id+'/'+status]={k,status,t,x,src};
+    }
+  }
+  function trade(src,{k,t,i,v,p,T}){
+    if(!state.rows[k]||!i||![1,2].includes(T)||!Number.isSafeInteger(t)||!(v>0&&Number.isFinite(v)&&p>0&&Number.isFinite(p)))return;
+    if(t<stats.start||t>Date.now()+1000)return;
+    const key=src+k+i;
+    if(seen.has(key)){stats.duplicate++;return;}
+    seen.add(key);
+    const at=Math.floor(t/60000)*60;
+    const row=tape[src+k+at]??={k,at,src,buy:0,sell:0,n:0};
+    row[T===1?'buy':'sell']+=v;row.n++;
+    if(src==='perp')accept(k,p,t,'deal');
+  }
+  return {stats,latest,plans,tape,events,trade,accept};
+}
+function observe(state,until,path){
+  if(state.mode!=='PAPER'||until<=Date.now())return;
+  const symbols=Object.keys(state.rows),{stats,latest,plans,tape,events,trade,accept}=recorder(state);
+  function stream(spot){
+    if(Date.now()>=until)return;
+    const ws=new WebSocket(spot?'wss://wbs-api.mexc.com/ws':'wss://contract.mexc.com/edge');
+    ws.binaryType='arraybuffer';
+    const send=obj=>ws.send(JSON.stringify(obj));
+    const ping=setInterval(()=>{if(ws.readyState===1)send({method:spot?'PING':'ping'});},15000);
+    ws.onopen=()=>{
+      if(spot)send({method:'SUBSCRIPTION',params:symbols.map(k=>'spot@public.aggre.deals.v3.api.pb@100ms@'+k.replace('_',''))});
+      else for(const symbol of symbols){
+        send({method:'sub.deal',param:{symbol,compress:false},gzip:false});
+        send({method:'sub.ticker',param:{symbol},gzip:false});
+      }
+    };
+    ws.onmessage=e=>{
+      try{
+        if(spot){if(typeof e.data!=='string')for(const t of spotTrades(Buffer.from(e.data)))trade('spot',t);return;}
+        const m=JSON.parse(e.data),d=m.data,k=m.symbol||d?.symbol;
+        if(m.channel==='push.deal')for(const t of Array.isArray(d)?d:[d])trade('perp',{...t,k});
+        if(m.channel==='push.ticker')accept(k,+d.lastPrice,+(d.timestamp||m.ts),'ticker');
+      }catch{stats.errors++;}
+    };
+    ws.onclose=()=>{clearInterval(ping);stats.reconnects++;setTimeout(()=>stream(spot),2500);};
+    ws.onerror=()=>{stats.errors++;ws.close();};
+  }
+  stream(false);stream(true);
+  let next=0,busy=false;
+  setInterval(async()=>{
+    const now=Date.now();stats.samples++;
+    if(busy||now<next||!symbols.some(k=>plans[k].length&&now-(latest[k]?.t||0)>1800))return;
+    busy=true;next=now+2000;stats.rest++;
+    try{
+      const r=await fetch('https://api.mexc.com/api/v1/contract/ticker',{signal:AbortSignal.timeout(4000)});
+      if(r.status===429){stats.http429++;next=until;return;}
+      const j=await r.json();
+      if(+j.code===429){stats.http429++;next=until;return;}
+      for(const d of j.data)if(plans[d.symbol]?.length)accept(d.symbol,+d.lastPrice,+d.timestamp,'REST');
+    }catch{stats.restErrors=(stats.restErrors||0)+1;}finally{busy=false;}
+  },1000);
+  setTimeout(()=>{
+    const result={parent:state.updated,stats:{...stats,end:Date.now()},latest,events:Object.values(events),tape:Object.values(tape)};
+    fs.writeFileSync(path+'.tmp',JSON.stringify(result));fs.renameSync(path+'.tmp',path);
+    console.log('PAPER observer',result.stats,'symbols',Object.keys(latest).length,'buckets',result.tape.length);
+    process.exit(0);
+  },Math.max(1,until-Date.now()));
+}
+module.exports={recorder,spotTrades,observe};
+if(require.main===module){
+  const state=JSON.parse(fs.readFileSync(process.argv[2]));
+  observe(state,Math.min(Date.now()+120000,(state.updated+state.interval-3)*1000),process.argv[3]);
+}

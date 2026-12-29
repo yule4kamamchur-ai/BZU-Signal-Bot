@@ -9,9 +9,9 @@ from zenalgo_vwap import weighted
 import zenalgo_config as C
 
 
-def roll(bars, seconds, source=60):
+def roll(bars, seconds, source=60, offset=0):
     out=[]
-    for start,group in groupby(bars,lambda b:b.t//seconds*seconds):
+    for start,group in groupby(bars,lambda b:(b.t-offset)//seconds*seconds+offset):
         g=list(group)
         if len(g)*source==seconds and all(b.t==start+i*source for i,b in enumerate(g)):
             out.append(Bar(start,g[0].o,max(x.h for x in g),min(x.l for x in g),
