@@ -48,7 +48,7 @@ def features(bars,ha):
                     out.append((i+1,s,family,anchor[i],target[i],atr[i],strength[i],vol[i]))
     return out,vw.to_numpy(),atr.to_numpy()
 
-def main(root):
+def main(root, forward_only=False):
     meta=json.loads((root/'manifest-60.json').read_text())
     specs=json.loads(Path('docs/modernization/specs.json').read_text())
     data={};events={};fund={};features_cache={}
@@ -87,6 +87,24 @@ def main(root):
         return b
     def score(b):return b.cash-C.START-b.mdd if len(b.closed)>=30 else -1e9
     configs=[(ha,a,C.ATR_BUFFER) for ha in (False,True) for a in (0,15,20,25)]
+    if forward_only:
+        # Expansion and refit are confined to the development portion.
+        # No final holdout trades or their outcomes are read for selection.
+        folds=[];aggregate=[];baseline=[]
+        for left,right in zip((int(n*.4),int(n*.5),train,int(n*.7)),(int(n*.5),train,int(n*.7),test)):
+            fitted={p:run(200,left,p) for p in configs}
+            chosen=max(fitted,key=lambda p:score(fitted[p]))
+            if score(fitted[chosen])<=-1e9:raise ValueError("insufficient training events")
+            v=run(left,right,chosen)
+            ref=run(left,right,(False,C.SUITE_ADX_MIN,C.ATR_BUFFER))
+            aggregate.extend(v.closed);baseline.extend(ref.closed)
+            folds.append(dict(train=[200,left],validation=[left+1,right],chosen=chosen,
+                              training_trades=len(fitted[chosen].closed),model=v.stats(),reference=ref.stats()))
+        from zenalgo_audit import summary
+        result=dict(scope="H1 only. Expanding development folds. Positions do not cross fold boundaries. Open PnL excluded and reported separately. No holdout retuning.",
+                    folds=folds,closed_model=summary(aggregate),closed_reference=summary(baseline))
+        Path("docs/modernization/WALK_FORWARD.json").write_text(json.dumps(result,indent=2,allow_nan=False))
+        return
     train_runs={p:run(200,train,p) for p in configs}
     ha,a,_=max(train_runs,key=lambda p:score(train_runs[p]))
     for p in [(ha,max(0,a+j),b) for j in (-2,0,2) for b in (.45,.55,.65)]:
@@ -115,4 +133,4 @@ def main(root):
                 selection='train net minus MDD, >=30 closes. Frozen forward validation over two time blocks. Final OOS not used for tuning.',
                 reference=outcomes(base),selected=outcomes(winner),activation=False)
     Path('docs/modernization/H1.json').write_text(json.dumps(result,indent=2,allow_nan=False))
-if __name__=='__main__':main(Path(sys.argv[1]))
+if __name__=='__main__':main(Path(sys.argv[1]),"--forward-only" in sys.argv)

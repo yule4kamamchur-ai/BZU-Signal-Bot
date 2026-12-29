@@ -27,6 +27,7 @@ git fetch --depth=194 origin dfc3d9fe4ed8ce02c488876bbeca2b52a453bac6
 python3 -m research.snapshots dfc3d9fe4ed8ce02c488876bbeca2b52a453bac6 ../mexc/snapshots.gz
 python3 -m research.replay ../mexc
 python3 -m research.hourly ../mexc
+python3 -m research.hourly ../mexc --forward-only
 ```
 
 Для H1 використано NumPy 2.0.2 та Pandas 2.3.3. Джерела й контрольні суми містяться у manifest-60.json, funding.json та REPLAY.json. У MEXC нові сторінки фандингу зміщують старі. Зіставляти за settleTime. Стан біржових специфікацій узято зі зрізу e417669. Під час CI історія повторно не завантажується.
