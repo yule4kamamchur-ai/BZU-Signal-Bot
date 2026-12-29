@@ -1,5 +1,7 @@
 """One atomic, restartable PAPER cycle. No account, keys or order API."""
-import argparse
+import argparse, os
+from zenalgo_data import enrich, load_watch
+from zenalgo_audit import research, mark_excursions, dimensions
 from dataclasses import replace, astuple
 import json
 from pathlib import Path
@@ -62,6 +64,7 @@ def advance(p,k,q,feed,trail,manual):
         if manage(p,q,b,trail if last_close else None,manual and current,
                   protect=not current):
             return True
+        mark_excursions(p,b)
     p["checked"] = feed.now
     return False
 
@@ -79,6 +82,7 @@ def cycle(state, feed, manual=None):
     stable=spot_bars(feed,"USDC_USDT").get(feed.now//60*60-60)
     quotes = feed.quotes()
     rows = {}
+    candles = {}
     returns={k:100*(v[-1].c/v[-C.MACRO_LOOKBACK-1].c-1) for k,v in data.items()}
     moni={}
     for k in C.SYMBOLS:
@@ -112,6 +116,8 @@ def cycle(state, feed, manual=None):
         d = analyze(bars,q,state["prior"].get(k),market,state["profiles"].setdefault(k,{}),spot,tape,frame)
         state["prior"][k] = dict(price=q["price"],oi=q["oi"],ts=feed.now)
         d["quote"] = q
+        candles[k]=frame["m1"]
+        enrich(state,k,d,frame,bars,q,feed)
         for candidate in d.get("suite",{}).get("candidates",[]):
             plan=dict(candidate,risk_target=C.RISK_TARGET)
             projected=size(plan,q,C.START)
@@ -167,18 +173,31 @@ def cycle(state, feed, manual=None):
                             setup=d.get("setup_bar",trigger)
                             break
 
+                if p and sum(a["risk"] for a in positions.values())+p["risk"]>C.RISK_CAP+1e-10:
+                    d.update(status="WAIT_CONFIRM",reason="RISK_CAP")
+                    continue
                 if p:
                     p.update(symbol=k,opened=feed.now,checked=feed.now,signal=snapshot(d))
+                    e=d.get('engine',{})
+                    p["signal"].update(regime=e.get("sides",{}).get(str(p["side"]),{}).get("regime",{}).get("mode"),
+                                       session="+".join(e.get("sessions",{})) or "OTHER")
                     p["unrealized"] = exit_value(p,(quotes[k]["ask"]+quotes[k]["bid"])/2,quotes[k])[2]
                     positions[k] = p
                     state["used"][k] = setup
                     d["status"] = "IN_TRADE"
                 else:
                     d.update(status="WAIT_CONFIRM",reason=d.get("reject","SIZE_OR_COST"))
+    research(state,rows,candles,feed)
+    state["revision_sha"]=os.environ.get("GITHUB_SHA")
+    state["limits"]=dict(rr=C.MIN_NET_RR,cap=C.RISK_CAP,target=C.RISK_TARGET,leverage=C.LEVERAGE,
+                         readiness=C.READY_SCORE,gap=C.DIRECTION_GAP)
     state.update(expected=len(C.SYMBOLS),slots=C.SLOTS,interval=C.CYCLE_SECONDS,updated=feed.now,rows=rows,stats=stats(state),
                  health=dict(requests=feed.calls,http429=feed.limited,fallback=feed.fallback))
     from zenalgo_performance import performance
     state["system_stats"]=performance(state)
+    state["system_stats"]["groups"]=dimensions(state["closed"])
+    state["stats"]["risk"]=sum(a["risk"] for a in positions.values())
+    state["stats"]["margin"]=sum(a["margin"] for a in positions.values())
     return state
 
 
@@ -204,13 +223,12 @@ def run(root, smoke=False, manual=None):
         if not smoke and state.get("mode","PAPER")!="PAPER":
             raise ValueError("fixture is not a PAPER ledger")
         if state.get("ledger") != C.LEDGER:
-            if state.get("ledger") is not None or state.get("schema") != SCHEMA:
-                raise ValueError("unexpected ledger")
-            state = fresh()
+            raise ValueError("unexpected ledger, preserving existing history")
         cooldown = root/".cooldown"
         if not smoke and cooldown.exists() and time.time()<float(cooldown.read_text()):
             raise RuntimeError("429 cooldown")
         try:
+            load_watch(root,state)
             cycle(state,feed,manual)
         finally:
             if feed.limited:

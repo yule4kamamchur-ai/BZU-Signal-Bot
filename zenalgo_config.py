@@ -76,3 +76,11 @@ SUITE_SEASON_SAMPLES = 8
 SUITE_SERIES_LENGTH = 96
 SUITE_MOMENTUM_UP, SUITE_MOMENTUM_DOWN = 70, 30
 SUITE_CONFIRMATION = 2
+
+# Observation only. No permission to trade or change thresholds.
+OBSERVATIONS = 120
+RESEARCH_HISTORY = 64
+WATCH_MAX_AGE_MS = 2000
+WATCH_SAMPLE_MS = 1000
+if not (RISK_MIN >= 2 and RISK_MAX <= 3 and MIN_NET_RR >= 1.20 and BE_R == 1):
+    raise ValueError("invalid BZU financial limits")

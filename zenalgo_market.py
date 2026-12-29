@@ -66,7 +66,9 @@ class Market:
             fee = a.get("takerFeeRate")
             if fee is None:
                 self.fallback.append(k+":fee")
-            result[k] = dict(enabled=int(a.get("state",0))==0,price=positive(t["lastPrice"]),bid=bid,ask=ask,
+            result[k] = dict(asof=float(t["timestamp"])/1000,
+                             funding_rate=float(t["fundingRate"]) if t.get("fundingRate") is not None else None,
+                             enabled=int(a.get("state",0))==0,price=positive(t["lastPrice"]),bid=bid,ask=ask,
                              oi=positive(t["holdVol"]),tick=positive(a["priceUnit"]),
                              contract=positive(a["contractSize"]),step=positive(a["volUnit"]),
                              min_qty=positive(a["minVol"]),max_qty=positive(a["maxVol"]),
@@ -104,7 +106,7 @@ class Market:
                 self.fallback.append(k+":spot")
         if C.USE_TAPE:
             try:
-                tape = [(int(d["T"]),float(d["v"])*contract) for d in self.get("deals/"+k)
+                tape = [(int(d["T"]),float(d["v"])*contract) for d in self.get("deals/"+k,limit=1000)
                         if bar.t<=int(d["t"])//1000<bar.t+C.BAR_SECONDS]
             except (OSError,ValueError,KeyError,IndexError,TypeError):
                 self.fallback.append(k+":deals")

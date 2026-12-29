@@ -1,0 +1,10 @@
+const assert=require('node:assert/strict'),{recorder,spotTrades}=require('./zenalgo_watch.cjs');
+const k='SOL_USDT',r=recorder({rows:{[k]:{}},positions:{[k]:{side:1,sl:90,tp:115,opened:1}}});
+let t=Date.now();
+const x={k,t,p:89,i:'1',v:6,T:2};
+r.trade('perp',x);r.trade('perp',x);
+assert.equal(r.stats.duplicate,1);assert.equal(Object.values(r.tape)[0].sell,6);
+assert.equal(Object.values(r.events)[0].status,'STOP_TOUCH');
+r.accept(k,116,t-3000,'ticker');assert.equal(Object.values(r.events).length,1);
+assert.throws(()=>spotTrades(Buffer.from([10,50,1])));
+console.log('Observer OK');
