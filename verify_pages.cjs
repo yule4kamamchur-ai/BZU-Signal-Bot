@@ -16,7 +16,9 @@ const assert=require('node:assert/strict');
   await page.goto(process.env.PAGE+'?v='+Date.now());
   await page.waitForSelector('#ms-chart canvas');
   assert.equal(await page.locator('.ms-row').count(),7);
-  console.log(await page.locator('#ms-updated').innerText());
+  const initial=await page.locator('#ms-updated').innerText();
+  console.log(initial);
+  const initialTime=initial.split(' Київ')[0];
   await page.click('#ms-chart-fullscreen');
   for(const k of ['base','vein','profile','channel','trade','fvg']){
     const l=page.locator('[data-layer="'+k+'"]'),prev=await l.getAttribute('aria-pressed');
@@ -35,6 +37,10 @@ const assert=require('node:assert/strict');
     prices.add((await page.locator('#ohlc').innerText()).split(' C ').pop());
   }
   console.log('Pages sample',JSON.stringify({live,counts,prices:[...prices],timing:await page.locator('#freshness').getAttribute('title'),errors}));
+  await page.waitForFunction(old=>!document.getElementById('ms-updated').innerText.startsWith(old),initialTime,{timeout:170000});
+  const newer=await page.locator('#ms-updated').innerText();
+  console.log('Next analysis without reload',newer);
+  assert.match(newer,/Вік зрізу [012] хв/);
   assert.deepEqual(errors,[]);
   if(!live)console.log('::warning::No live update observed in this browser');
  }finally{await browser.close()}
