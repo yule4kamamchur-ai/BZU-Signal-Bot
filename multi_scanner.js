@@ -258,7 +258,7 @@
         view.push(['Стан гіпотези',healthUA[pos.health]||'Бракує даних'],['Підстава входу',[pos.signal?.system,pos.signal?.family,pos.entry_thesis?.entry_zone?.name].filter(Boolean).join(' · ')],
           ['Результат',fmt(pos.unrealized,3)+' USDT · '+fmt(pos.unrealized/pos.risk,2)+' R']);
         if(pos.health_reasons?.length)view.push(['Причини',pos.health_reasons.map(k=>why[k]||k).join(' · ')]);
-      }else view.push(['Виконання',row.reason||row.status]);
+      }else view.push(['Виконання',explain(row).filter(Boolean).join(' · ')]);
       $('ms-highlight').insertAdjacentHTML('beforeend','<section id="moon-thesis">'+fields(view)+'</section>');
     }
     if(e){
@@ -1158,7 +1158,7 @@ function verdict(d,p){
   return [direction(side)+' · '+action+target,reason];
 }
 function explain(d) {
-  const reasons={READINESS:'Недостатня перевага одного напрямку',REGIME:'Ринок проти цього напрямку',
+  const reasons={ZONE_SIDE:d.side>0?'Чекаємо повернення вище нижньої межі зони':'Чекаємо повернення нижче верхньої межі зони',DATA_QUALITY:'Перевіряємо свіжість котирувань і свічок',READINESS:'Недостатня перевага одного напрямку',REGIME:'Ринок проти цього напрямку',
     OI_WARMUP:'Очікуємо суміжні зрізи OI',LOW_VOLUME:'Замалий обсяг M1',WARMUP:'Бракує закритих свічок',
     BASIS:'Завелика різниця між спотом і ф’ючерсом',STABLE:'Відхилення USDC/USDT',
     DRIFT:'Ціна відійшла від сигналу',NET_RR:'Чистий RR нижче 1,20',NET_TP:'Ціль не покриває витрат',COST_R:'Витрати понад 0,20R',SIZE:'Обсяг поза лімітом ризику',SL:'Непридатний стоп',MARGIN:'Недостатня маржа',RISK_CAP:'Сукупний ризик перевищить 5 USDT',SLOTS:'Обидві позиції зайняті',USED:'Цей сигнал уже використано',STALE_SIGNAL:'Сигнал застарів',SIZE_OR_COST:'Ризик або витрати завеликі',NO_STRUCTURE:'Немає надійної цілі чи стопа'};
@@ -1752,7 +1752,7 @@ function mergeBars(data){
   if(bars.length)paint(true);
 }
 const POLL=2000, restCache=new Map();
-let pollTimer,restController,cooldown=0,source='',lastWs=0,received=[],restHost="contract",restInfo="",wsInfo="";
+let pollTimer,restController,cooldown=0,unreachable=0,source='',lastWs=0,received=[],restHost="contract",restInfo="",wsInfo="";
 function feedStatus(){
   const now=Date.now(),feedEl=$('feed');
   if(feedEl)feedEl.hidden=true;
@@ -1826,6 +1826,7 @@ function connect(force=false){
     restCache.set(key,{start});
     try{
       const r=await fetch(url,{signal:controller.signal,cache:'no-store'});
+      unreachable=0;
       restInfo='REST '+restHost+' '+r.status+' · '+(Date.now()-start)+' мс';
       if(r.status===429){cooldown=Date.now()+Math.max(60,Number(r.headers.get('Retry-After'))||0)*1000;return;}
       if(!r.ok)throw Error('HTTP '+r.status);
@@ -1841,6 +1842,14 @@ function connect(force=false){
       if(active()){
         restInfo='REST '+restHost+' '+err.message;
         restHost=restHost==='contract'?'api':'contract';
+        // A browser may not have cross-origin access to either public endpoint.
+        // Do not hammer both hosts. WS and versioned PAPER snapshots stay active.
+        if(err.name==='TypeError'&&++unreachable>=2){
+          cooldown=Date.now()+60000;
+          unreachable=0;
+          restInfo='Прямий REST недоступний · повтор через хвилину';
+          feedStatus();
+        }
       }
     }finally{
       clearTimeout(timeout);

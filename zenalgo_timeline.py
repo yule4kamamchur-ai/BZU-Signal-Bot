@@ -1,6 +1,6 @@
 """Causal close-by-close diagnostics. Never backdate a PAPER fill."""
 from zenalgo_frames import roll
-from zenalgo_systems import evaluate
+from zenalgo_systems import evaluate,missing_plan
 import zenalgo_config as C
 
 def between(h1,d,frame,last):
@@ -48,7 +48,9 @@ def account(state,rows,now):
                 p=state['positions'].get(k)
                 owned=not attributed and p and p.get("entry_cycle",p["opened"])==now and p['signal']['system']==name and p['side']==int(side) and p['signal']['family']==family
                 if owned:stage,reason,attributed='EXECUTED',None,True
-                elif not idea:stage,reason='GEOMETRY','NO_STRUCTURE'
+                elif not idea:
+                    reason=missing_plan(d,z,int(side))
+                    stage='LOCATION' if reason=='ZONE_SIDE' else 'GEOMETRY'
                 elif idea.get('reject'):stage,reason='ECONOMICS',idea['reject']
                 elif d.get('reason'):stage,reason='RISK' if d['reason'] in ('SLOTS','RISK_CAP','MARGIN','USED') else 'CONFIRMATION',d['reason']
                 elif p:stage,reason='RISK','OCCUPIED' if p.get('entry_cycle',p['opened'])!=now else 'RANK'

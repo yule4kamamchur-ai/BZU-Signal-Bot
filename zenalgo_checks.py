@@ -1,5 +1,6 @@
 """Pre-geometry diagnostics. A branch is one route in one direction on one M1."""
 LABELS={
+ 'zone_side':'Повернення ціни на потрібний бік рівня',
  'trend':'Тренд не узгоджений','breakout':'Немає пробою M5','vector':'Вектор не підтверджено',
  'pressure':'Дельта не підтримує напрямок','reverse':'Немає реакції на край діапазону',
  'div':'Немає дивергенції','slope':'Крутий зустрічний нахил','stack':'Бракує узгоджених VWAP',

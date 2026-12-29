@@ -114,5 +114,15 @@ setImmediate(async()=>{
   await elapse(900);
   push('push.deal',[{t:now,p:12},{t:now-1,p:8}]);
   assert.equal(vm.runInContext('bars.at(-1).slice(1).join()',sandbox),'10,13,8,12');
+  let denied=0;
+  sandbox.fetch=async()=>{denied++;throw new TypeError('Failed to fetch');};
+  await elapse(12000);
+  assert.equal(denied,2);
+  assert.match(nodes.freshness.title,/повтор через хвилину/);
+  push('push.ticker',{lastPrice:11.5});
+  assert.equal(vm.runInContext('bars.at(-1)[4]',sandbox),11.5);
+  sandbox.fetch=c.fetch;
+  await elapse(60000);
+  assert.ok(calls.length>3);
   console.log('REST 2s failover, selected pair and WS recovery OK');
 });

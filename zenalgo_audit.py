@@ -4,6 +4,7 @@ from statistics import mean
 import zenalgo_config as C
 from zenalgo_engine import manage, size, exit_value
 from zenalgo_suite import SYSTEMS
+from zenalgo_systems import missing_plan
 
 def lifecycle(d,k,now):
     suite=d.get("suite",{})
@@ -13,8 +14,8 @@ def lifecycle(d,k,now):
         for name,family,z in x["choices"]:
             c=next((a for a in suite.get("candidates",[]) if a["side"]==s and
                     a["system"]==name and a["family"]==family and a["zone"]==z),None)
-            reason="NO_STRUCTURE" if not c else c.get('reject')
-            stage="GEOMETRY" if not c else "ECONOMICS" if reason else "RISK"
+            reason=missing_plan(d,z,s) if not c else c.get('reject')
+            stage="LOCATION" if reason=="ZONE_SIDE" else "GEOMETRY" if not c else "ECONOMICS" if reason else "RISK"
             if name=="Orderflow":
                 tape=suite.get("tape",{})
                 if not tape.get("valid"):
