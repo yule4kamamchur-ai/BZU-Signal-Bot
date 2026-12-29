@@ -41,6 +41,10 @@ const fs=require('node:fs'),assert=require('node:assert/strict'),{chromium}=requ
  report.source=data.zen.revision_sha||'FIXTURE';
  const select=k=>page.selectOption('#indicator-select',k);
  const symbols=Object.keys(data.zen.rows);
+ const started=Date.now();
+ const perf=await page.context().newCDPSession(page);
+ await perf.send('HeapProfiler.collectGarbage');
+ report.initialHeap=(await perf.send('Runtime.getHeapUsage')).usedSize;
  const names=Object.keys(data.zen.rows[symbols[0]].suite.modules);
  assert.equal(names.length,35);
  for(const k of symbols){
@@ -65,6 +69,19 @@ const fs=require('node:fs'),assert=require('node:assert/strict'),{chromium}=requ
      await select('');
    }
  }
+ report.switchDurationMs=Date.now()-started;
+ await perf.send('HeapProfiler.collectGarbage');
+ report.afterMatrixHeap=(await perf.send('Runtime.getHeapUsage')).usedSize;
+ const samples=[];
+ for(let i=0;i<4;i++){
+   for(const key of ['Waves','ADX','Advanced RSI','Mars','Haze',''])await select(key);
+   await perf.send('HeapProfiler.collectGarbage');
+   const bytes=(await perf.send('Runtime.getHeapUsage')).usedSize;
+   samples.push({bytes,canvases:await page.locator('#ms-chart canvas').count()});
+ }
+ report.cleanup=samples;
+ assert.equal(samples.at(-1).canvases,samples[0].canvases);
+ assert.ok(samples.at(-1).bytes<samples[0].bytes+4000000,'unbounded heap growth during pane changes');
  await page.click('#ms-tf-15m');
  for(const k of ['trade','base'])if(await page.locator('[data-layer="'+k+'"]').getAttribute('aria-pressed')==='true')await page.click('[data-layer="'+k+'"]');
  const best=symbols.find(k=>data.zen.rows[k].suite.visual.channel)||symbols[0];
@@ -80,7 +97,13 @@ const fs=require('node:fs'),assert=require('node:assert/strict'),{chromium}=requ
  }
  await select('ADX');await page.click('#pin-pane');await select('Waves');
  assert.equal((await page.evaluate(()=>audit())).panes,3);
- await page.mouse.move(400,500);await page.mouse.wheel(0,-150);
+ await page.locator('#ms-chart').scrollIntoViewIfNeeded();
+ const rect=await page.locator('#ms-chart').boundingBox();
+ const cx=rect.x+rect.width/2,cy=rect.y+rect.height/4;
+ await page.mouse.move(cx,cy);await page.mouse.wheel(0,-150);
+ await page.mouse.down();await page.mouse.move(cx+86,cy,{steps:8});await page.mouse.up();
+ await page.mouse.move(rect.x+rect.width-35,cy);await page.mouse.down();
+ await page.mouse.move(rect.x+rect.width-35,cy+60,{steps:8});await page.mouse.up();
  await page.click('#ms-chart-fullscreen');await page.waitForTimeout(200);await page.click('#ms-chart-fullscreen');
  await page.reload();await page.waitForSelector('#ms-chart canvas');
  assert.equal((await page.evaluate(()=>audit())).panes,3);
@@ -95,6 +118,7 @@ const fs=require('node:fs'),assert=require('node:assert/strict'),{chromium}=requ
  await page.click('[data-layer="trade"]');
  await page.click('[data-layer="base"]');
  await page.setViewportSize({width:390,height:844});await page.evaluate(()=>window.scrollTo(0,0));await shot('02-mobile');
+ report.mobileWidth=await page.evaluate(()=>document.documentElement.scrollWidth);
  assert.deepEqual(errors,[]);
  console.log('MOON chart audit 7 × 4 × 35 OK');
  }finally{

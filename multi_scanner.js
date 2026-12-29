@@ -1240,7 +1240,10 @@ function levelSet(d,p){
     const m=module.metrics;
     if(indicatorChoice==='Golden Vein'){line(m.value,'Vein','#d9bc70');for(const [i,v] of m.bands.entries())line(v,(i%2?'+':'−')+(1+Math.floor(i/2))+'σ VWAP','#b9a46c');}
     if(indicatorChoice==='Multiverse')for(const [k,v] of Object.entries(m.anchors))line(v,k+' VWAP','#9b9ad0');
-    if(indicatorChoice==='Levels')for(const [k,v] of Object.entries(d.vwap.anchors))line(v,k+' VWAP','#9b9ad0');
+    if(indicatorChoice==='Levels'){
+      for(const [k,v] of Object.entries(d.vwap.anchors))line(v,k+' VWAP','#9b9ad0');
+      for(const old of d.vwap.history.filter(v=>v.touch_count===0).slice(-3))line(old.price,'VWAP · свіжий','#799eba');
+    }
     if(indicatorChoice==='Control'||indicatorChoice==='Swing Volume Profile'){
       const pr=indicatorChoice==='Control'?m.levels?.[period]:m;
       for(const k of ['POC','VAH','VAL'])line(pr?.[k],k,'#7faccc');
@@ -1437,13 +1440,16 @@ function drawSuite(ctx,size){
     ctx.beginPath();ctx.arc(q,r,2.3,0,2*Math.PI);ctx.fillStyle=color;ctx.fill();
     ctx.fillText(hidden?'Прихована':'Дивергенція',q+5,r-6);
   }
-  const history=visual.anchors||[];
+  // H1 values are known only at the hourly close. Never place one at
+  // the opening minute of that hour on an intraday chart.
+  const stamp=t=>Math.floor((t-1)/seconds)*seconds;
+  const history=[...new Map((visual.anchors||[]).map(a=>[stamp(a[0]),a])).values()];
   function curve(col,color){
     for(let i=1;i<history.length;i++){
       const a=history[i-1],b=history[i];
       if(!valid(a[col],b[col]))continue;
       if(col===1&&Math.floor((a[0]-1)/86400)!==Math.floor((b[0]-1)/86400))continue;
-      segment(a[0]-3600,a[col],b[0]-3600,b[col],color);
+      segment(stamp(a[0]),a[col],stamp(b[0]),b[col],color);
     }
   }
   if(layers.has('base')||['Levels','Avenger','Multiverse'].includes(indicatorChoice))curve(1,'#c8a9e4');
@@ -1452,7 +1458,7 @@ function drawSuite(ctx,size){
     curve(2,'#a398cf');curve(3,'#9588ba');curve(5,'#ebc782');
     for(let i=1;i<history.length;i++){
       const a=history[i-1],b=history[i];if(!valid(a[5],b[5],a[6],b[6]))continue;
-      ribbon(a[0]-3600,b[0]-3600,[a[5]-a[6],b[5]-b[6]],[a[5]+a[6],b[5]+b[6]],'#e4bf7016');
+      ribbon(stamp(a[0]),stamp(b[0]),[a[5]-a[6],b[5]-b[6]],[a[5]+a[6],b[5]+b[6]],'#e4bf7016');
     }
   }
   if(indicatorChoice==='Doji'&&m?.metrics?.active){
@@ -1463,7 +1469,7 @@ function drawSuite(ctx,size){
   if(layers.has('blocks')||['Heavy Delta','Platinum'].includes(indicatorChoice))for(const z of visual.blocks||[])box(z.start,future,z.lo,z.hi,z.side>0?'#38bdf8':'#f43f5e','OB');
   if(layers.has('sessions')||indicatorChoice==='Sessions'){
     for(const [k,t] of Object.entries(s.session_bounds||{})){
-      const v=d.engine.sessions[k];
+      const v=d.engine?.sessions?.[k];
       const l=x(t[0]),r=x(t[1]);if(valid(l,r)){ctx.fillStyle='#91a5bd0c';ctx.fillRect(l,0,r-l,size.height);}
       if(v)box(t[0],t[1],v[0],v[4],{ASIA:'#85a9ed',EU:'#b9a4ec',US:'#f0be83'}[k],k);
     }
@@ -1485,7 +1491,7 @@ function drawSuite(ctx,size){
     for(const [t,v] of raw||[])if(Number.isFinite(t)&&Number.isFinite(v))m.set(Math.floor((t-1)/seconds)*seconds,v);
     return [...m].sort((a,b)=>a[0]-b[0]);
   };
-  if(indicatorChoice==='Haze'&&m?.available){
+  if(indicatorChoice==='Haze'&&m?.available&&s.curves){
     const ca=snapCurve(s.curves['Haze Cloud A']),cb=snapCurve(s.curves['Haze Cloud B']),offset=(m.metrics.shift||0)*300;
     const n=Math.min(ca.length,cb.length);
     for(let i=1;i<n;i++){
@@ -1499,7 +1505,7 @@ function drawSuite(ctx,size){
       const c=snapCurve(s.curves[name]);for(let i=1;i<c.length;i++)segment(c[i-1][0],c[i-1][1],c[i][0],c[i][1],color);
     }
   }
-  if(indicatorChoice==='Avenger'){
+  if(indicatorChoice==='Avenger'&&s.curves){
     for(const [name,color] of [['Avenger швидка','#76d2bc'],['Avenger повільна','#d9b479']]){
       const c=snapCurve(s.curves[name]);for(let i=1;i<c.length;i++)segment(c[i-1][0],c[i-1][1],c[i][0],c[i][1],color);
     }
@@ -1634,7 +1640,13 @@ function paint(history=false){
         'M15 · межі за тінями · VA 70% · LOC '+fmt(ch.LOC)+' · пунктир від кінця вибірки · '+({INSIDE:'у зоні',CONFIRMED:'пробій підтверджено',CANCEL:'пробій скасовано',POTENTIAL:'можливий пробій'}[ch.breakout]||''):
         'M15 · немає підтвердженої пари опор');
       if(['Grid','ABC'].includes(indicatorChoice)&&!candidate?.geometry)caption.push('немає підтвердженої геометрії');
+      if(indicatorChoice==='Channel'&&d.suite?.channel?.Ditch)caption.push('Ditch '+d.suite.channel.Ditch.map(x=>fmt(x)).join('–'));
+      if(indicatorChoice==='Haze')caption.push('хмара +30 M5');
+      if(indicatorChoice==='Golden Vein')caption.push('композит за H1 · ±1σ');
       if(indicatorChoice==='Doji')caption.push(m?.metrics?.active?'підтверджено M5':'немає активного Doji M5');
+      if(indicatorChoice==='Squeeze'&&m)caption.push(({ACTIVE:'стиснення',WARNING:'звуження',RELEASE:'розширення'})[m.metrics.state]||'');
+      if(indicatorChoice==='Ultimate'&&m?.metrics.mtf)caption.push(Object.entries(m.metrics.mtf).map(([k,v])=>k+' '+fmt(v,2)).join(' / '));
+      if(indicatorChoice==='Five Elements'&&d.engine)caption.push('LONG '+d.engine.long+'% · SHORT '+d.engine.short+'%');
       if(indicatorChoice==='Control')caption.push('Попередній період '+period);
       if(['ADX','Mars','Waves','Advanced RSI','Q','Ultimate','Bender','Haze','Avenger'].includes(indicatorChoice))caption.push('закриті M5');
       if(['Heavy Delta','Bender','Ultimate','Delta'].includes(indicatorChoice))caption.push('свічкова оцінка');
