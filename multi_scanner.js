@@ -240,11 +240,11 @@
     const pos=latestData.zen.positions[chosen.symbol],a=pos?.scenario||row.scenario;
     const regimesUA={TREND_UP:'Висхідний',TREND_DOWN:'Низхідний',RANGE:'Діапазон',TRANSITION:'Перехід',SQUEEZE:'Стиснення',EXPANSION:'Розширення',EXHAUSTION:'Виснаження',UNKNOWN:'Недостатньо даних'};
     const healthUA={STRONG:'Посилюється',VALID:'Чинна',WEAKENING:'Слабшає',AT_RISK:'Під ризиком',INVALIDATED:'Зруйнована',UNKNOWN:'Бракує даних'};
-    const why={ZONE:'втрата зони',STRUCTURE:'структура проти',REGIME:'режим змінився',DIRECTION:'напрямок проти',DELTA:'потік проти',OI:'OI проти',DIVERGENCE:'дивергенція',OPPOSITE:'зустрічний сетап',TARGET:'ціна біля цілі',INVALIDATION:'порушено межу',MISSING:'неповні дані'};
+    const why={ABSORPTION:'зустрічне поглинання',REGIME_CHANGE:'зміна контексту',ZONE:'втрата зони',STRUCTURE:'структура проти',REGIME:'режим змінився',DIRECTION:'напрямок проти',DELTA:'потік проти',OI:'OI проти',DIVERGENCE:'дивергенція',OPPOSITE:'зустрічний сетап',TARGET:'ціна біля цілі',INVALIDATION:'порушено межу',MISSING:'неповні дані'};
     const stageUA={ZONE_IDENTIFIED:'Чекаємо ціну в зоні',ZONE_REACHED:'Чекаємо реакцію',REACTION_DETECTED:'Є реакція',CONFIRMATION_PENDING:'Чекаємо підтвердження',READY:'Перевірка умов',STRONG:'Посилене підтвердження',MANAGING:'Супровід'};
     if(row.market_state){
       const view=[['Ринок',regimesUA[row.market_state]]];
-      if(a){
+      if(a&&(!pos||pos.scenario)){
         const marks=a.confirmation_timestamps;
         view.push([a.strategy_id+' · '+a.signal_family+' · '+(a.direction>0?'LONG':'SHORT'),stageUA[a.current_state]||a.current_state],
           [a.zone.name,fmt(a.zone.lo)+(a.zone.hi!==a.zone.lo?' – '+fmt(a.zone.hi):'')],
@@ -1277,10 +1277,11 @@ function levelSet(d,p){
 function levels(d,p){return levelSet(d,p).lines;}
 function chartPlan(d,p){
   if(p)return {...p,geometry:p.geometry||p.signal?.geometry,zone:p.zone||p.signal?.zone,system:p.system||p.signal?.system,family:p.family||p.signal?.family};
+  if(d.scenario)return d.suite?.candidates?.find(c=>c.system===d.scenario.strategy_id&&c.family===d.scenario.signal_family&&c.side===d.scenario.direction)||null;
   return d.suite?.candidates?.[0]||null;
 }
 const paneMap={
-  'Advanced RSI':['Advanced RSI','RSI MA'],Q:['Q RSI','Q'],Waves:['Waves','Wave signal'],
+  'Advanced RSI':['Advanced RSI','RSI MA','MFI'],Q:['Q RSI','Q'],Waves:['Waves','Wave signal'],
   Mars:['Mars','Mars signal'],ADX:['ADX','+DI','-DI'],Squeeze:['Squeeze'],
   'Advanced Open Interest':['OI'],Bender:['Bender'],Ultimate:['Ultimate'],
   'Heavy Delta':['M5 proxy'],Delta:['M1 proxy14'],Detector:['Perp','Spot'],
@@ -1493,7 +1494,7 @@ function drawSuite(ctx,size){
     const t=s.chart_asof-300,bar=visual.tail?.M5?.find(v=>v[0]===t);
     if(bar&&valid(x(t),y(bar[2]))){ctx.fillStyle='#d8e6ff';ctx.fillText('◆ Doji',x(t),y(bar[2])-8);}
   }
-  if(layers.has('fvg')||indicatorChoice==='Avenger')for(const z of visual.gaps||[])box(z.start,future,z.lo,z.hi,z.side>0?'#0ea5e9':'#a855f7','FVG');
+  if(layers.has('fvg')||indicatorChoice==='Avenger')for(const z of visual.gaps||[])box(z.start,future,z.remaining_lo??z.lo,z.remaining_hi??z.hi,z.side>0?'#0ea5e9':'#a855f7','FVG'+(z.mitigation?' '+Math.round(100*z.mitigation)+'%':''));
   if(layers.has('blocks')||['Heavy Delta','Platinum'].includes(indicatorChoice))for(const z of visual.blocks||[])box(z.start,future,z.lo,z.hi,z.side>0?'#38bdf8':'#f43f5e','OB');
   if(layers.has('sessions')||indicatorChoice==='Sessions'){
     for(const [k,t] of Object.entries(s.session_bounds||{})){
@@ -1718,7 +1719,7 @@ function paint(history=false){
   if(LightweightCharts.createSeriesMarkers&&(changed||history||paintedMarkerState!==state||paintedTrade!==layers.has('trade')||paintedBar!==lastBar.time)){
     paintedMarkerState=state;paintedTrade=layers.has('trade');paintedBar=lastBar.time;
     const p=state.positions[selected];
-    const setup=!p?d.suite?.candidates?.[0]:null;
+    const setup=!p?chartPlan(d,null):null;
     if(!markers)markers=LightweightCharts.createSeriesMarkers(series,[]);
     const marker=p||setup,at=p?.opened||(setup?.trigger_bar+60);
     const t=marker&&bars.findLast(b=>b[0]<=at&&at<b[0]+times[tf][1]);

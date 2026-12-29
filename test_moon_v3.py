@@ -9,6 +9,34 @@ from zenalgo_fixture import Fixture
 
 
 class MoonV3(unittest.TestCase):
+    def test_event_math(self):
+        from zenalgo_events import money_flow,residual,oi_changes,momentum
+        bars=[Bar(i*300,v,v,v,v,1) for i,v in enumerate((10,11,12,11))]
+        self.assertEqual(money_flow(bars,2)[0],[900,100])
+        self.assertAlmostEqual(money_flow(bars,2)[1][1],1200/23)
+        self.assertIsNone(money_flow([bars[0]]*3,2)[0][1])
+        gap=residual(bars,dict(start=900,lo=8,hi=12,side=1))
+        self.assertEqual((gap['remaining_hi'],gap['mitigation']),(11,.25))
+        h=[dict(exchange_time=t,oi=v) for t,v in ((1,100),(121,105),(241,1000))]
+        self.assertEqual(oi_changes(h,122)['120']['change'],5)
+        self.assertFalse(oi_changes(h,240))
+        for s in (1,-1):
+            seq={}
+            momentum(seq,300,s,0,-55*s,0,0,0,40,40,3)
+            momentum(seq,600,s,0,-52*s,s,0,0,40+s,40,3)
+            momentum(seq,900,s,0,-40*s,0,s,s,40+s,40,3)
+            self.assertEqual(seq['timing'],900)
+            momentum(seq,1500,s,0,0,0,0,0,None,None,3)
+            self.assertNotIn('timing',seq)
+
+    def test_separate_entry_clock(self):
+        from zenalgo_timeline import account
+        p=dict(entry_cycle=100,opened=111,side=1,signal=dict(system='Starter',family='PBV'))
+        state={'positions':{'X':p}}
+        x=dict(choices=[('Starter','PBV',{})])
+        account(state,{'X':dict(bar=0,trigger_bar=0,suite=dict(candidates=[]),engine=dict(sides={'1':x}))},100)
+        self.assertEqual(state['execution_audit']['counts']['Starter']['executed'],1)
+
     def test_sequence_reset_and_ttl(self):
         for side in (-1,1):
             d=dict(market_state="RANGE",data_quality={'quality':'OK'})

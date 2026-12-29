@@ -46,12 +46,12 @@ def account(state,rows,now):
                 idea=next((i for i in d['suite']['candidates'] if i['system']==name and
                            i['family']==family and i['side']==int(side) and i['zone']==z),None)
                 p=state['positions'].get(k)
-                owned=not attributed and p and p["opened"]==now and p['signal']['system']==name and p['side']==int(side) and p['signal']['family']==family
+                owned=not attributed and p and p.get("entry_cycle",p["opened"])==now and p['signal']['system']==name and p['side']==int(side) and p['signal']['family']==family
                 if owned:stage,reason,attributed='EXECUTED',None,True
                 elif not idea:stage,reason='GEOMETRY','NO_STRUCTURE'
                 elif idea.get('reject'):stage,reason='ECONOMICS',idea['reject']
                 elif d.get('reason'):stage,reason='RISK' if d['reason'] in ('SLOTS','RISK_CAP','MARGIN','USED') else 'CONFIRMATION',d['reason']
-                elif p:stage,reason='RISK','OCCUPIED' if p['opened']!=now else 'RANK'
+                elif p:stage,reason='RISK','OCCUPIED' if p.get('entry_cycle',p['opened'])!=now else 'RANK'
                 else:stage,reason='CONFIRMATION','SIDE'
                 count=book['counts'].setdefault(name,dict(detected=0,confirmed=0,executed=0,rejected=0,reasons={}))
                 count['detected']+=1;count['confirmed']+=int(bool(idea))

@@ -156,6 +156,9 @@ def cycle(state, feed, manual=None):
                                  risk_usdt=projected["risk"],reward_usdt=exit_value(projected,projected["tp"],q)[2])
 
         decision=time.time() if type(feed) is Market else feed.now
+        if d.get('suite'):
+            from zenalgo_events import journal as record_events
+            record_events(state,k,d,frame,decision)
         observe(state,k,d,frame,decision)
         if d.get('suite'):
             tape=d['suite']['tape']
@@ -222,7 +225,7 @@ def cycle(state, feed, manual=None):
                     continue
                 if p:
                     if type(feed) is Market:d['data_quality']=quality(d,at)
-                    p.update(symbol=k,opened=ceil(at),checked=feed.now,signal=snapshot(d))
+                    p.update(symbol=k,opened=ceil(at),entry_cycle=feed.now,checked=feed.now,signal=snapshot(d))
                     e=d.get('engine',{})
                     p["signal"].update(regime=e.get("sides",{}).get(str(p["side"]),{}).get("regime",{}).get("mode"),
                                        session="+".join(e.get("sessions",{})) or "OTHER")
@@ -234,6 +237,8 @@ def cycle(state, feed, manual=None):
                 else:
                     d.update(status="WAIT_CONFIRM",reason=d.get("reject","SIZE_OR_COST"))
     from zenalgo_checks import record
+    from zenalgo_v3 import count_funnel
+    count_funnel(state,rows,feed.now)
     record(state,rows,feed.now)
     account(state,rows,feed.now)
     research(state,rows,candles,feed)

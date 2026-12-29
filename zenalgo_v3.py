@@ -86,6 +86,8 @@ def advance_setup(a,at,bar,px,hit,reaction,flow,oi,missing,ready,strong):
         transition(a,'ZONE_REACHED',at)
     if hit:a['inside']=True
     elif px<a['zone']['lo']-a['buffer'] or px>a['zone']['hi']+a['buffer']:a['inside']=False
+    if 'touch' in marks and at-marks['touch']>300:
+        marks.clear()
     if 'touch' in marks and reaction:
         if 'reaction' not in marks:transition(a,'REACTION_DETECTED',at)
         marks.setdefault('reaction',at)
@@ -94,6 +96,7 @@ def advance_setup(a,at,bar,px,hit,reaction,flow,oi,missing,ready,strong):
             if v is True:marks.setdefault(k,at)
             elif v is False:marks.pop(k,None)
     a.update(confirmed_conditions=sorted(marks),pending_conditions=list(missing))
+    a['sequence_confirmed']=all(k in marks for k in ('touch','reaction','flow','oi'))
     if 'reaction' not in marks:
         transition(a,'ZONE_REACHED' if 'touch' in marks else 'ZONE_IDENTIFIED',at)
     elif not ready or missing or 'flow' not in marks:
@@ -204,6 +207,10 @@ def manage_thesis(p,d,now):
         broken=zone and (px-zone['lo' if s>0 else 'hi'])*s<0
         against=opp['score']>=C.TIER_A and bool(opp['choices'])
         if broken:reasons.append('ZONE')
+        if old.get('entry_market_regime') in ('TREND_UP','TREND_DOWN') and d['market_state']!=old['entry_market_regime']:
+            reasons.append('REGIME_CHANGE')
+        absorption=d['suite']['modules']['Heavy Delta']['metrics'].get('research_v2',{}).get('absorption')
+        if absorption==-s:reasons.append('ABSORPTION')
         if opp['votes']['structure']:reasons.append('STRUCTURE')
         if not own['regime']['allowed']:reasons.append('REGIME')
         if own['score']<opp['score']:reasons.append('DIRECTION')
@@ -241,3 +248,30 @@ def link(state,k,p,d,now):
         p['scenario']=a
         d['scenario']=deepcopy(a)
     manage_thesis(p,d,now)
+
+
+def count_funnel(state,rows,now):
+    log=state.setdefault('funnel_v3',dict(since=now,last={},systems={}))
+    for k,d in rows.items():
+        bar=d.get('trigger_bar')
+        if bar is None or log['last'].get(k,-1)>=bar:continue
+        log['last'][k]=bar
+        book=state.get('scenarios',{}).get(k,{})
+        p=state['positions'].get(k)
+        filled=p and p.get('entry_cycle')==now
+        for side,x in d['engine']['sides'].items():
+            for n,branches in x['checks'].items():
+                for b in branches:
+                    f=b['family'];id_=f'{n}/{f}/{side}'
+                    row=log['systems'].setdefault(id_,{})
+                    owned=filled and p['side']==int(side) and p['signal']['system']==n and p['signal']['family']==f
+                    a=(p.get('scenario') if owned else book.get(id_)) or {}
+                    marks=a.get('confirmation_timestamps',{})
+                    c=next((v for v in d['suite']['candidates'] if v['system']==n and v['family']==f and v['side']==int(side)),None)
+                    good=d.get('data_quality',{}).get('quality')=='OK'
+                    flags=dict(scanned=True,valid=good,direction=good and x['score']>=C.READY_SCORE and
+                        x['score']-d['engine']['sides'][str(-int(side))]['score']>=C.DIRECTION_GAP,
+                        zone=bool(a),touch='touch' in marks,reaction='reaction' in marks,
+                        sequence=a.get('sequence_confirmed'),native=not b['missing'],
+                        geometry=bool(c),economic=c and not c.get('reject'),executed=owned)
+                    for key,value in flags.items():row[key]=row.get(key,0)+int(bool(value))
