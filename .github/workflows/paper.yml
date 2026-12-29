@@ -2,7 +2,7 @@ name: ZenAlgo PAPER
 on:
   push:
     branches: [main]
-    paths: ['zenalgo*.py']
+    paths: ['zenalgo*.py', '.github/workflows/paper.yml', 'persist.sh']
   workflow_dispatch:
     inputs:
       close:
@@ -10,7 +10,7 @@ on:
         type: string
         required: false
   schedule:
-    - cron: '*/5 * * * *'
+    - cron: '17 * * * *'
 concurrency:
   group: zenalgo-paper-ledger
   cancel-in-progress: false
@@ -36,6 +36,17 @@ jobs:
             git show FETCH_HEAD:zenalgo_state.json > runtime/zenalgo_state.json
             git rev-parse FETCH_HEAD > runtime/parent
           fi
+      - name: Preserve pre-reset code and PAPER history
+        run: |
+          set -eu
+          tag=rollback-bzu-20261229
+          if [ -z "$(git ls-remote origin refs/tags/$tag)" ]; then
+            git fetch --depth=1 origin 9ff57557dc63f719262c7606bfb33194710d39ad
+            git push origin "9ff57557dc63f719262c7606bfb33194710d39ad:refs/tags/$tag"
+          fi
+          if [ -z "$(git ls-remote origin refs/tags/$tag-state)" ]; then
+            git push origin "$(cat runtime/parent):refs/tags/$tag-state"
+          fi
       - name: Simulate one cycle
         env:
           CLOSE: ${{ inputs.close }}
@@ -53,16 +64,9 @@ jobs:
       - name: Persist snapshot without modifying the source branch
         run: |
           set -eu
-          git config user.name 'github-actions[bot]'
-          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-          blob=$(git hash-object -w runtime/zenalgo_state.json)
-          tree=$(printf '100644 blob %s\tzenalgo_state.json\n' "$blob" | git mktree)
-          args=()
-          if [ -f runtime/parent ]; then args+=(-p "$(cat runtime/parent)"); fi
-          next=$(git commit-tree "$tree" "${args[@]}" -m "ZenAlgo PAPER cycle [skip ci]")
-          git push origin "$next:refs/heads/zenalgo-state"
+          bash persist.sh
           mkdir site
-          cp index.html live_terminal.css multi_scanner.js runtime/zenalgo_state.json site/
+          cp index.html live_terminal.css multi_scanner.js runtime/*.json site/
       - run: python3 chart_history.py
       - name: Package local Lightweight Charts fallback
         run: |
@@ -111,7 +115,7 @@ jobs:
 
   continue-paper:
     needs: scan
-    if: github.event_name != 'workflow_dispatch'
+    if: inputs.close == '' && vars.ZENALGO_PAPER != 'OFF'
     runs-on: ubuntu-latest
     timeout-minutes: 345
     permissions:
@@ -138,14 +142,20 @@ jobs:
           prev=json.load(open('runtime/zenalgo_state.json'))['updated']
           time.sleep(max(0,prev+CYCLE_SECONDS-time.time()))
           PY
-            python3 zenalgo.py
-            git config user.name 'github-actions[bot]'
-            git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
-            blob=$(git hash-object -w runtime/zenalgo_state.json)
-            tree=$(printf '100644 blob %s\tzenalgo_state.json\n' "$blob" | git mktree)
-            args=()
-            if [ -f runtime/parent ]; then args+=(-p "$(cat runtime/parent)"); fi
-            next=$(git commit-tree "$tree" "${args[@]}" -m "ZenAlgo PAPER cycle [skip ci]")
-            git push origin "$next:refs/heads/zenalgo-state"
-            echo "$next" > runtime/parent
+            if [ "$(git ls-remote origin refs/heads/main | cut -f1)" != "$GITHUB_SHA" ]; then
+              echo "New main revision; handing off to the current code"
+              break
+            fi
+            python3 zenalgo.py || { sleep 15; python3 zenalgo.py; }
+            bash persist.sh
           done
+  handoff:
+    needs: continue-paper
+    if: always() && needs.continue-paper.result == 'success' && vars.ZENALGO_PAPER != 'OFF'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run paper.yml --repo "$GITHUB_REPOSITORY" --ref main

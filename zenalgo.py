@@ -16,7 +16,7 @@ SCHEMA = "zenalgo-paper-1"
 
 
 def fresh():
-    return dict(schema=SCHEMA,start=C.START,positions={},closed=[],prior={},profiles={},
+    return dict(ledger=C.LEDGER,schema=SCHEMA,start=C.START,positions={},closed=[],prior={},profiles={},
                 used={},peak=C.START,mdd=0.,updated=0)
 
 
@@ -126,7 +126,7 @@ def cycle(state, feed, manual=None):
                     state["used"][k] = d["bar"]
                     d["status"] = "IN_TRADE"
                 else:
-                    d.update(status="WAIT_CONFIRM",reason="SIZE_OR_COST")
+                    d.update(status="WAIT_CONFIRM",reason=d.get("reject","SIZE_OR_COST"))
     state.update(expected=len(C.SYMBOLS),slots=C.SLOTS,interval=C.CYCLE_SECONDS,updated=feed.now,rows=rows,stats=stats(state),
                  health=dict(requests=feed.calls,http429=feed.limited,fallback=feed.fallback))
     return state
@@ -153,6 +153,10 @@ def run(root, smoke=False, manual=None):
         state = json.loads(file.read_text()) if file.exists() else fresh()
         if not smoke and state.get("mode","PAPER")!="PAPER":
             raise ValueError("fixture is not a PAPER ledger")
+        if state.get("ledger") != C.LEDGER:
+            if state.get("ledger") is not None or state.get("schema") != SCHEMA:
+                raise ValueError("unexpected ledger")
+            state = fresh()
         cooldown = root/".cooldown"
         if not smoke and cooldown.exists() and time.time()<float(cooldown.read_text()):
             raise RuntimeError("429 cooldown")
@@ -162,6 +166,10 @@ def run(root, smoke=False, manual=None):
             if feed.limited:
                 cooldown.write_text(str(time.time()+C.COOL_OFF))
         state["mode"] = "FIXTURE" if smoke else "PAPER"
+        from zenalgo_adapter import export
+        display, events = export(state)
+        dump(root/"multi_scanner_state.json",display)
+        dump(root/"multi_scanner_events.json",events)
         dump(file,state)
         print(json.dumps(dict(mode=state["mode"],assets=len(state["rows"]),**state["stats"],
                               **state["health"]),ensure_ascii=False))
