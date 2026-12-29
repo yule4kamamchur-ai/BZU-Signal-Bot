@@ -1338,12 +1338,12 @@ function drawSuite(ctx,size){
     ctx.strokeStyle=color;ctx.lineWidth=.8;ctx.setLineDash(dash?[3,4]:[]);
     ctx.beginPath();ctx.moveTo(a,b);ctx.lineTo(c,e);ctx.stroke();ctx.setLineDash([]);
   }
-  function box(t1,t2,lo,hi,color,caption){
+  function box(t1,t2,lo,hi,color,caption,fillAlpha='16'){
     const a=x(t1),b=x(t2),c=y(lo),e=y(hi);if(!valid(a,b,c,e))return;
     const left=Math.max(0,Math.min(a,b)),right=Math.min(size.width,Math.max(a,b));
     const top=Math.max(0,Math.min(c,e)),bottom=Math.min(size.height,Math.max(c,e));
     if(right<=left||bottom<=top)return;
-    ctx.fillStyle=color+'16';ctx.strokeStyle=color+'68';ctx.lineWidth=.8;
+    ctx.fillStyle=color+fillAlpha;ctx.strokeStyle=color+'70';ctx.lineWidth=.8;
     ctx.fillRect(left,top,right-left,Math.max(1,bottom-top));ctx.strokeRect(left+.5,top+.5,right-left-1,Math.max(1,bottom-top)-1);
     if(caption&&right-left>45){ctx.fillStyle=color;ctx.font='10px sans-serif';ctx.fillText(caption,left+4,top+12);}
   }
@@ -1352,8 +1352,9 @@ function drawSuite(ctx,size){
   const chosen=chartPlan(d,visualPosition),m=s.modules[indicatorChoice];
   if(layers.has('trade')&&chosen){
     const begin=visualPosition?.opened||chosen.trigger_bar||s.chart_asof;
-    box(begin,future,chosen.entry,chosen.tp,'#10b981','TP');
-    box(begin,future,chosen.entry,chosen.sl,'#e11d48','SL');
+    box(begin,future,chosen.entry,chosen.tp,'#10b981','TP','18');
+    box(begin,future,chosen.entry,chosen.sl,'#e11d48','SL','18');
+    segment(begin,chosen.entry,future,chosen.entry,'#f0b429',false);
   }
   if((layers.has('structure')||['Grid','ABC','Engine','Zen'].includes(indicatorChoice)||layers.has('trade'))&&chosen?.geometry){
     const g=chosen.geometry,pts=g.points||[];
@@ -1362,9 +1363,7 @@ function drawSuite(ctx,size){
     for(const [t,v,k] of pts){const a=x(t),b=y(v);if(valid(a,b)){ctx.fillStyle=shade;ctx.font='11px sans-serif';ctx.fillText(k,a+4,b-5);}}
     if(g.grid?.length&&pts.length>=2){
       const pocket=g.grid.slice(1),pivotTime=pts[1][0],targetTime=(pts[2]||pts[1])[0];
-      box(pivotTime,future,Math.min(...pocket),Math.max(...pocket),'#3b82f6','Зона відкату');
-      for(const v of g.grid)segment(pivotTime,v,future,v,'#60a5fa',true);
-      for(const v of g.targets||[])segment(targetTime,v,future,v,shade,true);
+      box(pivotTime,future,Math.min(...pocket),Math.max(...pocket),'#3b82f6','Зона відкату','2e');
     }
   }
   if((layers.has('channel')||indicatorChoice==='Channel')&&s.channel&&Number.isFinite(s.channel_start)&&Number.isFinite(s.channel_end)&&s.channel_end>s.channel_start){
@@ -1536,10 +1535,13 @@ function paint(history=false){
     if(cap)cap.textContent=m?indicatorChoice+' · '+m.role+' · '+(m.available?(m.side?direction(m.side):'Нейтрально'):'Бракує даних')+' · '+Object.entries(m.metrics).filter(([k,v])=>v!=null).slice(0,6).map(([k,v])=>k+' '+(typeof v==='number'?fmt(v,3):typeof v==='object'?JSON.stringify(v).slice(0,220):String(v))).join(' · '):'';
 
     priceLines.forEach(l=>series.removePriceLine(l));
-    priceLines=list.map(([price,title,color])=>series.createPriceLine({
-      price,title,color,axisLabelVisible:true,axisLabelColor:color,axisLabelTextColor:'#101321',
-      lineWidth:1,lineStyle:LightweightCharts.LineStyle.Dotted
-    }));
+    priceLines=list.map(([price,title,color])=>{
+      const isTrade=/^(ВХІД|SL|TP|План )/.test(title||'');
+      return series.createPriceLine({
+        price,title,color,axisLabelVisible:true,axisLabelColor:color,axisLabelTextColor:'#101321',
+        lineVisible:!isTrade,lineWidth:1,lineStyle:LightweightCharts.LineStyle.Dotted
+      });
+    });
     drawnState=state;drawnKey=key;
 
   }
