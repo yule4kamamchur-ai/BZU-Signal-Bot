@@ -1253,21 +1253,21 @@ function levelSet(d,p){
   if(layers.has('range'))for(const [k,x] of Object.entries(d.profile.daily_range))line(x,k+'R','#85b8e4');
   if(layers.has('avg'))line(d.trend.avg,'AVG 100','#b5d5a2');
   if(layers.has('channel')&&ch){
-    line(ch.VAH,'Верх каналу · VAH','#54c9ff');
-    line(ch.LOC,'LOC','#6ed8ea');
-    line(ch.VAL,'Низ каналу · VAL','#48d5b8');
+    line(ch.VAH,'Верх каналу · VAH','#3b82f6');
+    line(ch.LOC,'LOC','#60a5fa');
+    line(ch.VAL,'Низ каналу · VAL','#3b82f6');
     area(ch.Ditch,'Канал Ditch','#5fd5bd');
   }
   if(layers.has('fvg'))d.fvg.forEach(([lo,hi,s],i)=>area([lo,hi],'FVG '+(i+1)+(s>0?' LONG':' SHORT'),s>0?'#43d4a6':'#ff7895'));
   if(layers.has('trade')){
     if(p){
       const lock={BE_STOP:'BE',PROFIT_LOCK_STOP:'Profit Lock'}[p.stop_reason];
-      line(p.entry,'ВХІД'+(p.side?' '+direction(p.side):''),'#ffcf61');
-      line(p.sl,lock?'SL · '+lock:'SL','#ff5977');line(p.tp,'TP','#39e68b');
+      line(p.entry,'ВХІД'+(p.side?' '+direction(p.side):''),'#f0b429');
+      line(p.sl,lock?'SL · '+lock:'SL','#e11d48');line(p.tp,'TP','#10b981');
     }else{
       const plan=d.suite?.candidates?.[0];
       if(plan){
-        line(plan.entry,'План '+direction(plan.side),'#c7ae72');line(plan.sl,'План SL','#dc8493');line(plan.tp,'План TP','#63c6a6');
+        line(plan.entry,'План '+direction(plan.side),'#d4a72c');line(plan.sl,'План SL','#be123c');line(plan.tp,'План TP','#059669');
       }
       const zone=reaction(d);
       if(zone&&d.side)line(zone.price,direction(d.side)+' · Реакція','#ffdb48');
@@ -1343,7 +1343,7 @@ function drawSuite(ctx,size){
     const left=Math.max(0,Math.min(a,b)),right=Math.min(size.width,Math.max(a,b));
     const top=Math.max(0,Math.min(c,e)),bottom=Math.min(size.height,Math.max(c,e));
     if(right<=left||bottom<=top)return;
-    ctx.fillStyle=color+'18';ctx.strokeStyle=color+'77';ctx.lineWidth=.7;
+    ctx.fillStyle=color+'16';ctx.strokeStyle=color+'68';ctx.lineWidth=.8;
     ctx.fillRect(left,top,right-left,Math.max(1,bottom-top));ctx.strokeRect(left+.5,top+.5,right-left-1,Math.max(1,bottom-top)-1);
     if(caption&&right-left>45){ctx.fillStyle=color;ctx.font='10px sans-serif';ctx.fillText(caption,left+4,top+12);}
   }
@@ -1352,18 +1352,18 @@ function drawSuite(ctx,size){
   const chosen=chartPlan(d,visualPosition),m=s.modules[indicatorChoice];
   if(layers.has('trade')&&chosen){
     const begin=visualPosition?.opened||chosen.trigger_bar||s.chart_asof;
-    box(begin,future,chosen.entry,chosen.tp,'#4fc5a1','TP');
-    box(begin,future,chosen.entry,chosen.sl,'#ed7388','SL');
+    box(begin,future,chosen.entry,chosen.tp,'#10b981','TP');
+    box(begin,future,chosen.entry,chosen.sl,'#e11d48','SL');
   }
   if((layers.has('structure')||['Grid','ABC','Engine','Zen'].includes(indicatorChoice)||layers.has('trade'))&&chosen?.geometry){
     const g=chosen.geometry,pts=g.points||[];
-    const shade=chosen.side>0?'#5bceb0':'#e78294';
+    const shade='#60a5fa';
     for(let i=1;i<pts.length;i++)segment(pts[i-1][0],pts[i-1][1],pts[i][0],pts[i][1],shade);
     for(const [t,v,k] of pts){const a=x(t),b=y(v);if(valid(a,b)){ctx.fillStyle=shade;ctx.font='11px sans-serif';ctx.fillText(k,a+4,b-5);}}
     if(g.grid?.length&&pts.length>=2){
       const pocket=g.grid.slice(1),pivotTime=pts[1][0],targetTime=(pts[2]||pts[1])[0];
-      box(pivotTime,future,Math.min(...pocket),Math.max(...pocket),'#d7af63','Зона відкату');
-      for(const v of g.grid)segment(pivotTime,v,future,v,'#cbb27d',true);
+      box(pivotTime,future,Math.min(...pocket),Math.max(...pocket),'#3b82f6','Зона відкату');
+      for(const v of g.grid)segment(pivotTime,v,future,v,'#60a5fa',true);
       for(const v of g.targets||[])segment(targetTime,v,future,v,shade,true);
     }
   }
@@ -1371,12 +1371,12 @@ function drawSuite(ctx,size){
     const ch=s.channel,a=s.channel_start,b=s.channel_end,step=s.channel_step||900;
     for(const key of ['VAH','LOC','VAL']){
       const v=ch[key];if(!Number.isFinite(v))continue;
-      segment(a,v-(b-a)/step*ch.slope,b,v,'#72bdcf',key==='LOC');
-      segment(b,v,future,v+(future-b)/step*ch.slope,'#72bdcf',true);
+      segment(a,v-(b-a)/step*ch.slope,b,v,'#3b82f6',key==='LOC');
+      segment(b,v,future,v+(future-b)/step*ch.slope,'#60a5fa',true);
     }
   }
-  if(layers.has('fvg')||indicatorChoice==='Avenger')for(const z of s.fvg||[])box(z.start,future,z.lo,z.hi,z.side>0?'#51c8a9':'#f07589','FVG');
-  if(layers.has('blocks')||['Heavy Delta','Platinum'].includes(indicatorChoice))for(const z of s.blocks||[])box(z.start,future,z.lo,z.hi,z.side>0?'#51c8a9':'#f07589','OB');
+  if(layers.has('fvg')||indicatorChoice==='Avenger')for(const z of s.fvg||[])box(z.start,future,z.lo,z.hi,z.side>0?'#0ea5e9':'#a855f7','FVG');
+  if(layers.has('blocks')||['Heavy Delta','Platinum'].includes(indicatorChoice))for(const z of s.blocks||[])box(z.start,future,z.lo,z.hi,z.side>0?'#38bdf8':'#f43f5e','OB');
   if(layers.has('sessions')||indicatorChoice==='Sessions'){
     for(const [k,t] of Object.entries(s.session_bounds||{})){
       const v=d.engine.sessions[k];if(v)box(t[0],t[1],v[0],v[4],{ASIA:'#85a9ed',EU:'#b9a4ec',US:'#f0be83'}[k],k);
@@ -1489,7 +1489,7 @@ function mount(){
   });
   series=chart.addSeries(L.CandlestickSeries,{
     upColor:'#20ce9e',downColor:'#f05778',wickUpColor:'#20ce9e',wickDownColor:'#f05778',borderVisible:false,
-    lastValueVisible:true,priceLineVisible:true,priceLineWidth:1,priceLineColor:'#20ce9e',
+    lastValueVisible:true,priceLineVisible:true,priceLineWidth:1,priceLineColor:'#e2e8f0',
     priceLineStyle:L.LineStyle.Dashed,priceLineSource:L.PriceLineSource.LastBar,
     autoscaleInfoProvider:base=>{
       const original=base();
@@ -1545,7 +1545,7 @@ function paint(history=false){
   }
   if(changed){hover=null;hasHistory=false;}
   lastBar=candle(bars.at(-1));
-  series.applyOptions({priceLineColor:lastBar.close>=lastBar.open?'#20ce9e':'#f05778'});
+  series.applyOptions({priceLineColor:'#e2e8f0',priceLineStyle:LightweightCharts.LineStyle.Dashed});
   if(changed||history===true)series.setData(bars.map(candle));
   else series.update(lastBar);
   if(refresh||history===true)refreshOscillators(d);
