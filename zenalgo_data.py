@@ -73,7 +73,8 @@ def enrich(state,k,d,f,h,q,feed):
                 rec=dict(at=b.t+60,trades=w['n'],buy=buy,sell=sell,coverage=coverage,delta=buy-sell,valid=True,via='WS')
         if not rec:continue
         old=hist.get(rec['at'],{})
-        if not old.get('valid') or rec['valid']:old.update(rec)
+        if old.get('valid') and not rec['valid']:continue
+        old.update(rec)
         hist[rec['at']]=old
     current=hist.setdefault(m[-1].t+60,dict(at=m[-1].t+60,valid=False,delta=None))
     current.update(oi=q["oi"],quote_time=feed.now,spread=q["ask"]-q["bid"],
@@ -87,6 +88,14 @@ def enrich(state,k,d,f,h,q,feed):
         if prev!=r['at']-60 or total is None:total=0.;run=0;curves=[]
         total+=r['delta'];prev=r['at'];run+=1;curves.append([prev,total])
     flow=dict(current,cvd=total,minutes=run,source='DEALS' if current['valid'] else 'OHLCV_PROXY')
+    spot=next((i for i in state.get('watch',{}).get('tape',[]) if i['k']==k and
+               i['src']=='spot' and i['at']==m[-1].t),None)
+    cash=f.get('spot',{}).get(m[-1].t)
+    if spot and cash and cash.v:
+        ratio=(spot['buy']+spot['sell'])/cash.v
+        flow["spot_coverage"]=ratio
+        if spot['n']>=C.TAPE_MIN_TRADES and C.TAPE_COVERAGE<=ratio<=1/C.TAPE_COVERAGE:
+            flow["spot_delta"]=spot['buy']-spot['sell']
     suite["tape"]=flow
     suite["curves"]["CVD"]=curves
     modules["Delta"]["metrics"].update(aggressor=current.get('delta'),cvd=total,coverage=current.get("coverage"))

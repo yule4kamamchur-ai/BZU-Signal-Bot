@@ -1,0 +1,898 @@
+{
+  "reference": "https://zenalgo.com/explore",
+  "catalog": "https://wiki.zenalgo.com/docs/indicators",
+  "numeric_reference": "UNAVAILABLE",
+  "indicators": [
+    {
+      "name": "Five Elements",
+      "status": "PARTIAL",
+      "timeframe": "M1 + зрізи",
+      "purpose": "Обсяг, Δ, OI, базис, стейблкоїни",
+      "method": "Зважені голоси плюс діагностика Z",
+      "limitation": "USDC як проксі, немає домінування стейблкоїнів",
+      "role": "готовність",
+      "inputs": [
+        "delta",
+        "vol",
+        "oi",
+        "basis",
+        "stable",
+        "LONG",
+        "SHORT",
+        "z"
+      ],
+      "routes": [
+        "Five Elements"
+      ],
+      "parity": null,
+      "reference": "https://wiki.zenalgo.com/docs/indicators"
+    },
+    {
+      "name": "Engine",
+      "status": "PARTIAL",
+      "timeframe": "M1–H4",
+      "purpose": "Готовність і напрямок",
+      "method": "Сума голосів, 50 і 8, TV/CV/PBV",
+      "limitation": "Ваги локальні, Vector Boost не відтворено",
+      "role": "вибір сетапу",
+      "inputs": [
+        "LONG",
+        "SHORT"
+      ],
+      "routes": [
+        "Five Elements"
+      ],
+      "parity": null,
+      "reference": "https://wiki.zenalgo.com/docs/indicators"
+    },
+    {
+      "name": "Avenger",
+      "status": "PARTIAL",
+      "timeframe": "M5 H1",
+      "purpose": "Стрічки й зони вартості",
+      "method": "EMA 13/56, AVG 100, профіль, FVG",
+      "limitation": "Адаптивність стрічки та дивергенції",
+      "role": "тренд і відкат",
+      "inputs": [
+        "fast",
+        "slow",
+        "avg",
+        "poc"
+      ],
+      "routes": [
+        "Avenger Flow",
+        "Trend Rider"
+      ],
+      "parity": null,
+      "reference": "https://wiki.zenalgo.com/docs/indicators"
+    },
+    {
+      "name": "Boxer",
+      "status": "ADAPTED",
+      "timeframe": "W M",
+      "purpose": "Зони вартості",
+      "method": "VWAP ± σ",
+      "limitation": "Зіставити з пресетами діапазонів",
+      "role": "межі вартості",
+      "inputs": [
+        "W",
+        "M",
+        "Q"
+      ],
+      "routes": [
+        "Breakout Expansion",
+        "Swing Map"
+      ],
+      "parity": null,
+      "reference": "https://wiki.zenalgo.com/docs/indicators"
+    },
+    {
+      "name": "Delta",
+      "status": "PARTIAL",
+      "timeframe": "M1 M5 H1",
+      "purpose": "Сторона агресора, накопичення",
+      "method": "Дедуплікація T=1/2, CVD за суміжні хвилини, модель тіла",
+      "limitation": "Входи ще використовують переважно OHLCV",
+      "role": "підтвердження потоку",
+      "inputs": [
+        "delta",
+        "cumulative",
+        "aggressor",
+        "cvd",
+        "coverage"
+      ],
+      "routes": [
+        "Five Elements",
+        "Avenger Flow",
+        "Orderflow"
+      ],
+      "parity": null,
+      "reference": "https://wiki.zenalgo.com/docs/indicators"
+    },
+    {
+      "name": "Channel",
+      "status": "ADAPTED",
+      "timeframe": "M15 H1",
+      "purpose": "Похилий профіль",
+      "method": "Підтверджені свінги, VA70, дві свічки, проєкції",
+      "limitation": "Перевірити вибір опор",
+      "role": "локація / тренд",
+      "inputs": [],
+      "routes": [
+        "Breakout Expansion",
+        "Starter",
+        "Trend Rider"
+      ],
+      "parity": null,
+      "reference": "https://wiki.zenalgo.com/docs/indicators"
+    },
+    {
+      "name": "Grid",
+      "status": "ADAPTED",
+      "timeframe": "M15",
+      "purpose": "Зона Фібоначчі",
+      "method": "0.382/0.5/0.618 між X та A",
+      "limitation": "Межі кишені локальні",
+      "role": "геометрія",
+      "inputs": [
+        "pivots"
+      ],
+      "routes": [
+        "Starter",
+        "Swing Map"
+      ],
+      "parity": null,
+      "reference": "https://wiki.zenalgo.com/docs/indicators"
+    },
+    {
+      "name": "ABC",
+      "status": "ADAPTED",
+      "timeframe": "M5 M15",
+      "purpose": "Структурні цілі",
+      "method": "B + (A−X) × 1/1.272/1.618",
+      "limitation": "Еталон проєкцій відсутній",
+      "role": "ціль / стоп",
+      "inputs": [
+        "pivots"
+      ],
+      "routes": [
+        "Starter",
+        "Swing Map"
+      ],
+      "parity": null,
+      "reference": "https://wiki.zenalgo.com/docs/indicators"
+    },
+    {
+      "name": "Squeeze",
+      "status": "PARTIAL",
+      "timeframe": "M1 M5 H1",
+      "purpose": "Стиснення та розширення",
+      "method": "Ширина, ROC, базис Z за 30 хв",
+      "limitation": "Z не обов’язковий у чинному маршруті",
+      "role": "пробій",
+      "inputs": [
+        "state",
+        "basis_z",
+        "samples",
+        "required"
+      ],
+      "routes": [
+        "Breakout Expansion"
+      ],
+      "parity": null,
+      "reference": "https://wiki.zenalgo.com/docs/indicators"
+    },
+    {
+      "name": "Bender",
+      "status": "PARTIAL",
+      "timeframe": "M1 M5",
+      "purpose": "Імпульс потоку",
+      "method": "PVSRA і EMA тиску",
+      "limitation": "Розділити фактичний та оцінний імпульс",
+      "role": "імпульс",
+      "inputs": [
+        "pressure",
+        "vector",
+        "divergence"
+      ],
+      "routes": [
+        "Avenger Flow",
+        "Sniper Entry"
+      ],
+      "parity": null,
+      "reference": "https://wiki.zenalgo.com/docs/indicators"
+    },
+    {
+      "name": "Multiverse",
+      "status": "ADAPTED",
+      "timeframe": "D W M Q S Y",
+      "purpose": "Матриця вартості",
+      "method": "Зважена типова ціна за період",
+      "limitation": "Доступність довгих якорів",
+      "role": "узгодженість VWAP",
+      "inputs": [
+        "anchors",
+        "stack"
+      ],
+      "routes": [
+        "Avenger Flow"
+      ],
+      "parity": null,
+      "reference": "https://wiki.zenalgo.com/docs/indicators"
+    },
+    {
+      "name": "Ranger",
+      "status": "ADAPTED",
+      "timeframe": "D W",
+      "purpose": "Діапазон вартості",
+      "method": "VWAP ± зважене σ",
+      "limitation": "Перевірити часові межі",
+      "role": "межі дня / тижня",
+      "inputs": [
+        "D",
+        "W"
+      ],
+      "routes": [
+        "Trend Rider"
+      ],
+      "parity": null,
+      "reference": "https://wiki.zenalgo.com/docs/indicators"
+    },
+    {
+      "name": "Golden Vein",
+      "status": "ADAPTED",
+      "timeframe": "D–Y",
+      "purpose": "Композитна вартість",
+      "method": "Середнє доступних VWAP, ±1/2/3σ",
+      "limitation": "Базовий DWM відрізняється від композитного",
+      "role": "режим",
+      "inputs": [
+        "value",
+        "bands",
+        "dispersion"
+      ],
+      "routes": [
+        "Avenger Flow",
+        "Market Regime"
+      ],
+      "parity": null,
+      "reference": "https://wiki.zenalgo.com/docs/indicators"
+    },
+    {
+      "name": "Q",
+      "status": "PARTIAL",
+      "timeframe": "M5",
+      "purpose": "QQE",
+      "method": "RSI, подвійне згладження ширини, trail",
+      "limitation": "Порівняти дивергенції",
+      "role": "моментум",
+      "inputs": [
+        "rsi",
+        "trail"
+      ],
+      "routes": [
+        "Momentum Scalp"
+      ],
+      "parity": null,
+      "reference": "https://wiki.zenalgo.com/docs/indicators"
+    },
+    {
+      "name": "Control",
+      "status": "ADAPTED",
+      "timeframe": "D–Y",
+      "purpose": "POC і межі VA",
+      "method": "48 бінів, VA 0.68, розподіл за довжиною",
+      "limitation": "Обмежена точність OHLCV",
+      "role": "рівні",
+      "inputs": [
+        "levels"
+      ],
+      "routes": [
+        "Breakout Expansion",
+        "Swing Map"
+      ],
+      "parity": null,
+      "reference": "https://wiki.zenalgo.com/docs/indicators"
+    },
+    {
+      "name": "Coin X",
+      "status": "PARTIAL",
+      "timeframe": "H1",
+      "purpose": "Домінування",
+      "method": "Відносна до BTC дохідність",
+      "limitation": "Індекс капіталізації відсутній",
+      "role": "сила відносно BTC",
+      "inputs": [
+        "relative_pct",
+        "stable",
+        "breadth"
+      ],
+      "routes": [
+        "Market Regime"
+      ],
+      "parity": null,
+      "reference": "https://wiki.zenalgo.com/docs/indicators"
+    },
+    {
+      "name": "Dominator",
+      "status": "PARTIAL",
+      "timeframe": "H1",
+      "purpose": "Лідери ринку",
+      "method": "Кошик дохідностей",
+      "limitation": "Голос збігається з Coin X",
+      "role": "відносна сила",
+      "inputs": [
+        "returns",
+        "relative_pct"
+      ],
+      "routes": [
+        "Market Regime"
+      ],
+      "parity": null,
+      "reference": "https://wiki.zenalgo.com/docs/indicators"
+    },
+    {
+      "name": "Advanced RSI",
+      "status": "PARTIAL",
+      "timeframe": "M5",
+      "purpose": "RSI",
+      "method": "RSI, EMA, дивергенції",
+      "limitation": "Неповні шари",
+      "role": "моментум",
+      "inputs": [
+        "rsi",
+        "ma",
+        "hist",
+        "divergence"
+      ],
+      "routes": [
+        "Momentum Scalp"
+      ],
+      "parity": null,
+      "reference": "https://wiki.zenalgo.com/docs/indicators"
+    },
+    {
+      "name": "Heavy Delta",
+      "status": "PARTIAL",
+      "timeframe": "M5",
+      "purpose": "Поглинання",
+      "method": "Об’ємні блоки, дивергенції",
+      "limitation": "Немає повної історії агресорів",
+      "role": "зона / поглинання",
+      "inputs": [
+        "block",
+        "divergence",
+        "delta"
+      ],
+      "routes": [
+        "Orderflow"
+      ],
+      "parity": null,
+      "reference": "https://wiki.zenalgo.com/docs/indicators"
+    },
+    {
+      "name": "Crypto Trend",
+      "status": "ADAPTED",
+      "timeframe": "H1",
+      "purpose": "Режим крипторинку",
+      "method": "BTC ETH SOL ETHBTC, ширина 7 активів",
+      "limitation": "Один майданчик",
+      "role": "режим",
+      "inputs": [
+        "tag",
+        "btc",
+        "eth",
+        "sol",
+        "ethbtc",
+        "breadth",
+        "down_breadth",
+        "btc_return"
+      ],
+      "routes": [
+        "Market Regime",
+        "Orderflow"
+      ],
+      "parity": null,
+      "reference": "https://wiki.zenalgo.com/docs/indicators"
+    },
+    {
+      "name": "Sessions",
+      "status": "ADAPTED",
+      "timeframe": "M1",
+      "purpose": "Сесійні рівні",
+      "method": "Локальні часові зони, квартилі",
+      "limitation": "Розширити сесійну Δ",
+      "role": "сесійна реакція",
+      "inputs": [
+        "EU"
+      ],
+      "routes": [
+        "Sniper Entry"
+      ],
+      "parity": null,
+      "reference": "https://wiki.zenalgo.com/docs/indicators"
+    },
+    {
+      "name": "Advanced Open Interest",
+      "status": "PARTIAL",
+      "timeframe": "зрізи",
+      "purpose": "Позиціонування",
+      "method": "Зміна OI між знімками, знак ціни і Δ",
+      "limitation": "Короткий ряд, Δ оцінна",
+      "role": "позиціонування",
+      "inputs": [
+        "previous_oi",
+        "tag",
+        "price",
+        "oi",
+        "price_pct",
+        "oi_pct",
+        "up",
+        "down",
+        "delta",
+        "valid",
+        "bars",
+        "history_samples"
+      ],
+      "routes": [
+        "Five Elements",
+        "Orderflow"
+      ],
+      "parity": null,
+      "reference": "https://wiki.zenalgo.com/docs/indicators"
+    },
+    {
+      "name": "Haze",
+      "status": "ADAPTED",
+      "timeframe": "M5",
+      "purpose": "Хмара",
+      "method": "Середини 20/60/120, зсув 30",
+      "limitation": "Зіставити силу режимів",
+      "role": "напрямок",
+      "inputs": [
+        "con",
+        "mean",
+        "cloud",
+        "shift",
+        "strong"
+      ],
+      "routes": [
+        "Trend Rider"
+      ],
+      "parity": null,
+      "reference": "https://wiki.zenalgo.com/docs/indicators"
+    },
+    {
+      "name": "Ultimate",
+      "status": "PARTIAL",
+      "timeframe": "M1–H4",
+      "purpose": "Багатоперіодний потік",
+      "method": "Знаки дельти за 14 барів",
+      "limitation": "Потік оцінний",
+      "role": "MTF потік",
+      "inputs": [
+        "delta",
+        "divergence",
+        "mtf"
+      ],
+      "routes": [
+        "Orderflow"
+      ],
+      "parity": null,
+      "reference": "https://wiki.zenalgo.com/docs/indicators"
+    },
+    {
+      "name": "Waves",
+      "status": "PARTIAL",
+      "timeframe": "M5",
+      "purpose": "Осцилятор і потік",
+      "method": "EMA 10/21, сигнал 4, money flow",
+      "limitation": "Розширити MTF",
+      "role": "розворот / імпульс",
+      "inputs": [
+        "wave",
+        "signal",
+        "cross",
+        "money",
+        "extreme",
+        "low",
+        "high",
+        "divergence"
+      ],
+      "routes": [
+        "Momentum Scalp"
+      ],
+      "parity": null,
+      "reference": "https://wiki.zenalgo.com/docs/indicators"
+    },
+    {
+      "name": "Detector",
+      "status": "PARTIAL",
+      "timeframe": "M1",
+      "purpose": "Зміни потоку",
+      "method": "Дельта та обсяг, узгоджений спот",
+      "limitation": "Немає повної класифікації переходів",
+      "role": "потік Spot/Perp",
+      "inputs": [
+        "spot",
+        "volume",
+        "spike"
+      ],
+      "routes": [
+        "Sniper Entry",
+        "Orderflow"
+      ],
+      "parity": null,
+      "reference": "https://wiki.zenalgo.com/docs/indicators"
+    },
+    {
+      "name": "Mars",
+      "status": "PARTIAL",
+      "timeframe": "M5",
+      "purpose": "Моментум",
+      "method": "Перетин згладжених RSI",
+      "limitation": "Відсутній оригінальний MTF",
+      "role": "поворот моментуму",
+      "inputs": [
+        "ma",
+        "signal",
+        "cross",
+        "divergence"
+      ],
+      "routes": [
+        "Momentum Scalp"
+      ],
+      "parity": null,
+      "reference": "https://wiki.zenalgo.com/docs/indicators"
+    },
+    {
+      "name": "Levels",
+      "status": "ADAPTED",
+      "timeframe": "D W M",
+      "purpose": "Свіжість рівня",
+      "method": "Вихід на 0.25 ATR, повторний вхід",
+      "limitation": "Точність обмежена H1",
+      "role": "свіжі рівні",
+      "inputs": [
+        "fresh"
+      ],
+      "routes": [
+        "Sniper Entry",
+        "Starter"
+      ],
+      "parity": null,
+      "reference": "https://wiki.zenalgo.com/docs/indicators"
+    },
+    {
+      "name": "ADX",
+      "status": "ADAPTED",
+      "timeframe": "M5",
+      "purpose": "Сила і напрямок",
+      "method": "Wilder 14, поріг 15",
+      "limitation": "Перевірити ініціалізацію за еталоном",
+      "role": "сила тренду",
+      "inputs": [
+        "adx",
+        "plus",
+        "minus",
+        "rising",
+        "strong"
+      ],
+      "routes": [
+        "Starter",
+        "Trend Rider",
+        "Swing Map"
+      ],
+      "parity": null,
+      "reference": "https://wiki.zenalgo.com/docs/indicators"
+    },
+    {
+      "name": "Platinum",
+      "status": "PARTIAL",
+      "timeframe": "M1–H1",
+      "purpose": "Сукупне підтвердження",
+      "method": "Сума семи знаків",
+      "limitation": "Корельовані голоси",
+      "role": "конфлюенція",
+      "inputs": [
+        "votes"
+      ],
+      "routes": [
+        "Breakout Expansion"
+      ],
+      "parity": null,
+      "reference": "https://wiki.zenalgo.com/docs/indicators"
+    },
+    {
+      "name": "Seasonality Match",
+      "status": "PARTIAL",
+      "timeframe": "H1",
+      "purpose": "Сезонність",
+      "method": "Київський час і день тижня",
+      "limitation": "Обмежений ряд, немає перевірки значущості",
+      "role": "ранжування часу",
+      "inputs": [
+        "bias",
+        "samples",
+        "mean_pct",
+        "week_pct",
+        "method"
+      ],
+      "routes": [
+        "Market Regime"
+      ],
+      "parity": null,
+      "reference": "https://wiki.zenalgo.com/docs/indicators"
+    },
+    {
+      "name": "Doji",
+      "status": "PARTIAL",
+      "timeframe": "M5",
+      "purpose": "Невизначеність",
+      "method": "Тіло до 12%, обсяг 1.3x",
+      "limitation": "Потрібне фактичне підтвердження потоку",
+      "role": "реакція",
+      "inputs": [
+        "active"
+      ],
+      "routes": [
+        "Sniper Entry",
+        "Momentum Scalp"
+      ],
+      "parity": null,
+      "reference": "https://wiki.zenalgo.com/docs/indicators"
+    },
+    {
+      "name": "MoniThor",
+      "status": "PARTIAL",
+      "timeframe": "H1 + зрізи",
+      "purpose": "Зіставлення активів",
+      "method": "Відносний обсяг і ΔOI",
+      "limitation": "Нормалізація в часі неповна",
+      "role": "порівняння OI / обсягу",
+      "inputs": [
+        "markets"
+      ],
+      "routes": [
+        "Market Regime"
+      ],
+      "parity": null,
+      "reference": "https://wiki.zenalgo.com/docs/indicators"
+    },
+    {
+      "name": "Swing Volume Profile",
+      "status": "ADAPTED",
+      "timeframe": "M5",
+      "purpose": "Свінговий профіль",
+      "method": "48 бінів від опорного свінгу",
+      "limitation": "Дельта оцінна",
+      "role": "структурна зона",
+      "inputs": [
+        "POC",
+        "VAL",
+        "VAH",
+        "midpoint",
+        "+DPOC",
+        "-DPOC",
+        "Ditch"
+      ],
+      "routes": [
+        "Swing Map"
+      ],
+      "parity": null,
+      "reference": "https://wiki.zenalgo.com/docs/indicators"
+    },
+    {
+      "name": "Zen",
+      "status": "PARTIAL",
+      "timeframe": "M1–H1",
+      "purpose": "Режим і орієнтири",
+      "method": "Знаки тренду, потоку, Haze, якір і межі",
+      "limitation": "Gravity/Orbit локальні проксі",
+      "role": "дозвіл напрямку",
+      "inputs": [
+        "trend",
+        "flow",
+        "haze",
+        "gravity",
+        "anchor",
+        "orbit"
+      ],
+      "routes": [
+        "Five Elements"
+      ],
+      "parity": null,
+      "reference": "https://wiki.zenalgo.com/docs/indicators"
+    }
+  ],
+  "systems": [
+    {
+      "name": "Five Elements",
+      "source": "https://zenalgo.com/trading-systems/system/five-elements",
+      "status": "PARTIAL",
+      "rule": "TV/CV · прорив із вектором або розворот із дивергенцією",
+      "modules": [
+        "Five Elements",
+        "Engine",
+        "Delta",
+        "Advanced Open Interest",
+        "Zen"
+      ],
+      "candles": "OHLC",
+      "trigger": "M1",
+      "common": "zenalgo_systems.evaluate + geometry, zenalgo_engine.size",
+      "candidates": 6,
+      "parity": null
+    },
+    {
+      "name": "Avenger Flow",
+      "source": "https://zenalgo.com/trading-systems/system/avenger-flow",
+      "status": "ADAPTED",
+      "rule": "PBV · відкат у вартість і відновлення потоку",
+      "modules": [
+        "Avenger",
+        "Multiverse",
+        "Delta",
+        "Bender",
+        "Golden Vein"
+      ],
+      "candles": "OHLC",
+      "trigger": "M1",
+      "common": "zenalgo_systems.evaluate + geometry, zenalgo_engine.size",
+      "candidates": 15,
+      "parity": null
+    },
+    {
+      "name": "Sniper Entry",
+      "source": "https://zenalgo.com/trading-systems/system/sniper-entry",
+      "status": "ADAPTED",
+      "rule": "PBV/CV · EU/US, повернення рівня і обсяг",
+      "modules": [
+        "Sessions",
+        "Detector",
+        "Bender",
+        "Doji",
+        "Levels"
+      ],
+      "candles": "OHLC",
+      "trigger": "M1",
+      "common": "zenalgo_systems.evaluate + geometry, zenalgo_engine.size",
+      "candidates": 7,
+      "parity": null
+    },
+    {
+      "name": "Breakout Expansion",
+      "source": "https://zenalgo.com/trading-systems/system/breakout-expansion",
+      "status": "ADAPTED",
+      "rule": "TV/CV · вихід за M5 після стиснення",
+      "modules": [
+        "Squeeze",
+        "Control",
+        "Platinum",
+        "Boxer",
+        "Channel"
+      ],
+      "candles": "OHLC",
+      "trigger": "M1",
+      "common": "zenalgo_systems.evaluate + geometry, zenalgo_engine.size",
+      "candidates": 1,
+      "parity": null
+    },
+    {
+      "name": "Market Regime",
+      "source": "https://zenalgo.com/trading-systems/system/market-regime",
+      "status": "PARTIAL",
+      "rule": "PBV · узгоджений режим і відносна сила",
+      "modules": [
+        "Coin X",
+        "Dominator",
+        "Crypto Trend",
+        "Golden Vein",
+        "MoniThor",
+        "Seasonality Match"
+      ],
+      "candles": "OHLC",
+      "trigger": "M1",
+      "common": "zenalgo_systems.evaluate + geometry, zenalgo_engine.size",
+      "candidates": 0,
+      "parity": null
+    },
+    {
+      "name": "Starter",
+      "source": "https://zenalgo.com/trading-systems/system/clean-starter",
+      "status": "ADAPTED",
+      "rule": "PBV · рівень, DI і зростання ADX",
+      "modules": [
+        "Levels",
+        "ADX",
+        "Channel",
+        "Grid",
+        "ABC"
+      ],
+      "candles": "OHLC",
+      "trigger": "M1",
+      "common": "zenalgo_systems.evaluate + geometry, zenalgo_engine.size",
+      "candidates": 12,
+      "parity": null
+    },
+    {
+      "name": "Trend Rider",
+      "source": "https://zenalgo.com/trading-systems/system/trend-rider",
+      "status": "ADAPTED",
+      "rule": "PBV · Haze, ADX, Avenger",
+      "modules": [
+        "Haze",
+        "ADX",
+        "Ranger",
+        "Avenger",
+        "Channel"
+      ],
+      "candles": "OHLC",
+      "trigger": "M1",
+      "common": "zenalgo_systems.evaluate + geometry, zenalgo_engine.size",
+      "candidates": 5,
+      "parity": null
+    },
+    {
+      "name": "Momentum Scalp",
+      "source": "https://zenalgo.com/trading-systems/system/momentum-scalp",
+      "status": "ADAPTED",
+      "rule": "CV · Waves з екстремуму, Mars, RSI і Q",
+      "modules": [
+        "Waves",
+        "Mars",
+        "Advanced RSI",
+        "Q",
+        "Doji"
+      ],
+      "candles": "OHLC",
+      "trigger": "M1",
+      "common": "zenalgo_systems.evaluate + geometry, zenalgo_engine.size",
+      "candidates": 0,
+      "parity": null
+    },
+    {
+      "name": "Swing Map",
+      "source": "https://zenalgo.com/trading-systems/system/swing-map",
+      "status": "ADAPTED",
+      "rule": "PBV/CV · структурна зона й ADX",
+      "modules": [
+        "Boxer",
+        "Control",
+        "ADX",
+        "Swing Volume Profile",
+        "Grid",
+        "ABC"
+      ],
+      "candles": "OHLC",
+      "trigger": "M1",
+      "common": "zenalgo_systems.evaluate + geometry, zenalgo_engine.size",
+      "candidates": 3,
+      "parity": null
+    },
+    {
+      "name": "Orderflow",
+      "source": "https://zenalgo.com/trading-systems/system/orderflow-system",
+      "status": "PARTIAL",
+      "rule": "PBV/CV · блок або POC, OI й дельта",
+      "modules": [
+        "Heavy Delta",
+        "Ultimate",
+        "Advanced Open Interest",
+        "Delta",
+        "Detector",
+        "Crypto Trend"
+      ],
+      "candles": "OHLC",
+      "trigger": "M1",
+      "common": "zenalgo_systems.evaluate + geometry, zenalgo_engine.size",
+      "candidates": 10,
+      "parity": null
+    }
+  ],
+  "vectors": {
+    "TV": "ADAPTED",
+    "CV": "ADAPTED",
+    "PBV": "ADAPTED"
+  }
+}

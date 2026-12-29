@@ -1,0 +1,64 @@
+"""Causal close-by-close diagnostics. Never backdate a PAPER fill."""
+from zenalgo_frames import roll
+from zenalgo_systems import evaluate
+import zenalgo_config as C
+
+def between(h1,d,frame,last):
+    # Rebuild missed confirmations from the prefix only. No prior snapshot is
+    # reconstructed from a later quote, OI, USDC, or a later hourly close.
+    if not last or not d.get('engine') or not frame.get("m1"):return []
+    seq=frame['m1'];seen=[]
+    for i in range(max(1,len(seq)-1-C.CATCHUP_BARS),len(seq)-1):
+        b=seq[i];cut=b.t+60
+        if cut<=last:continue
+        if h1[-1].t+3600>cut or cut//86400!=frame['now']//86400:
+            seen.append(dict(close=cut,status='DATA_UNAVAILABLE',reason='ANCHOR_CHANGE'));continue
+        minute=seq[:i+1]
+        past=dict(m1=minute,m5=roll(minute,300),m15=roll(minute,900),now=cut,
+                  spot={t:v for t,v in frame['spot'].items() if t+60<=cut},
+                  calendar=frame['calendar'],symbol=frame['symbol'],stable=None,
+                  contract=frame['contract'],market_breadth=dict(returns=frame['market_breadth']['returns'],moni={}))
+        context={key:d[key] for key in ('trend','macro','vwap','channel','fvg','profile','quote_tick','atr','bar')}
+        context.update(price=b.c,oi=dict(valid=False,tag='NEUTRAL',oi_pct=None))
+        try:
+            obs=evaluate(h1,context,past)
+        except (ValueError,IndexError,ZeroDivisionError):
+            seen.append(dict(close=cut,status='DATA_UNAVAILABLE',reason='WARMUP'));continue
+        evidence=[dict(system=name,family=family,side=int(side),zone=z['name'])
+                  for side,x in obs.get('engine',{}).get('sides',{}).items() for name,family,z in x['choices']]
+        seen.append(dict(close=cut,price=b.c,observed=frame['now'],status='CONFIRMED' if evidence else 'WATCHING',
+                        signals=evidence,proxy=True))
+    return seen
+
+def account(state,rows,now):
+    book=state.setdefault('execution_audit',dict(since=now,counts={},latest={},recent=[],missed=0))
+    for k,d in rows.items():
+        events=d.get("suite",{}).get("intermediate",[])
+        book['missed']+=sum(len(x.get('signals',[])) for x in events)
+        current=d.get('trigger_bar',d['bar'])
+        if book['latest'].get(k)==current:continue
+        book['latest'][k]=current
+        e=d.get('engine')
+        if not e:continue
+        attributed=False
+        for side,x in e['sides'].items():
+            for name,family,z in x['choices']:
+                idea=next((i for i in d['suite']['candidates'] if i['system']==name and
+                           i['family']==family and i['side']==int(side) and i['zone']==z),None)
+                p=state['positions'].get(k)
+                owned=not attributed and p and p["opened"]==now and p['signal']['system']==name and p['side']==int(side) and p['signal']['family']==family
+                if owned:stage,reason,attributed='EXECUTED',None,True
+                elif not idea:stage,reason='GEOMETRY','NO_STRUCTURE'
+                elif idea.get('reject'):stage,reason='ECONOMICS',idea['reject']
+                elif d.get('reason'):stage,reason='RISK' if d['reason'] in ('SLOTS','RISK_CAP','MARGIN','USED') else 'CONFIRMATION',d['reason']
+                elif p:stage,reason='RISK','OCCUPIED' if p['opened']!=now else 'RANK'
+                else:stage,reason='CONFIRMATION','SIDE'
+                count=book['counts'].setdefault(name,dict(detected=0,confirmed=0,executed=0,rejected=0,reasons={}))
+                count['detected']+=1;count['confirmed']+=int(bool(idea))
+                if owned:count['executed']+=1
+                else:
+                    count['rejected']+=1
+                    count['reasons'][reason]=count['reasons'].get(reason,0)+1
+                book['recent'].append(dict(system=name,side=int(side),family=family,symbol=k,stage=stage,reason=reason,
+                                          at=now,trigger=current,lag=now-current-60))
+    book['recent']=book['recent'][-C.RESEARCH_HISTORY:]

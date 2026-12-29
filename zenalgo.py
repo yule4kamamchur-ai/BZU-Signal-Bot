@@ -1,6 +1,7 @@
 """One atomic, restartable PAPER cycle. No account, keys or order API."""
 import argparse, os
 from zenalgo_data import enrich, load_watch
+from zenalgo_timeline import between,account
 from zenalgo_audit import research, mark_excursions, dimensions
 from dataclasses import replace, astuple
 import json
@@ -118,6 +119,8 @@ def cycle(state, feed, manual=None):
         d["quote"] = q
         candles[k]=frame["m1"]
         enrich(state,k,d,frame,bars,q,feed)
+        if d.get("suite"):
+            d["suite"]["intermediate"]=between(bars,d,frame,state.get("updated"))
         for candidate in d.get("suite",{}).get("candidates",[]):
             plan=dict(candidate,risk_target=C.RISK_TARGET)
             projected=size(plan,q,C.START)
@@ -187,6 +190,7 @@ def cycle(state, feed, manual=None):
                     d["status"] = "IN_TRADE"
                 else:
                     d.update(status="WAIT_CONFIRM",reason=d.get("reject","SIZE_OR_COST"))
+    account(state,rows,feed.now)
     research(state,rows,candles,feed)
     state["revision_sha"]=os.environ.get("GITHUB_SHA")
     state["limits"]=dict(rr=C.MIN_NET_RR,cap=C.RISK_CAP,target=C.RISK_TARGET,leverage=C.LEVERAGE,

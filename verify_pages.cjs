@@ -20,10 +20,14 @@ const assert=require('node:assert/strict');
   console.log(initial);
   const initialTime=initial.split(' Київ')[0];
   await page.click('#ms-chart-fullscreen');
-  for(const k of ['base','vein','profile','channel','trade','fvg']){
+  for(const k of ['base','vein','profile','channel','trade','fvg','structure','avg','range','sessions','blocks','distribution']){
     const l=page.locator('[data-layer="'+k+'"]'),prev=await l.getAttribute('aria-pressed');
     await l.click();assert.notEqual(await l.getAttribute('aria-pressed'),prev);await l.click();
   }
+  await page.waitForFunction(()=>document.getElementById('ohlc').textContent.includes('Київ'));
+  await page.click('#ha-switch');
+  assert.match(await page.locator('#ohlc').innerText(),/HA ·/);
+  await page.click('#ha-switch');
   const box=await page.locator('#ms-chart').boundingBox();
   const x=box.x+box.width/2,y=box.y+box.height/2;
   await page.mouse.move(x,y);await page.mouse.wheel(0,-180);
@@ -33,7 +37,7 @@ const assert=require('node:assert/strict');
   for(let i=0;i<40;i++){
     await page.waitForTimeout(500);
     const label=await page.locator('#freshness').innerText();
-    if(/REST|WS/.test(label))live++;
+    if(/LIVE · 2с/.test(label))live++;
     prices.add((await page.locator('#ohlc').innerText()).split(' C ').pop());
   }
   console.log('Pages sample',JSON.stringify({live,counts,prices:[...prices],timing:await page.locator('#freshness').getAttribute('title'),errors}));
@@ -42,6 +46,6 @@ const assert=require('node:assert/strict');
   console.log('Next analysis without reload',newer);
   assert.match(newer,/Вік зрізу [012] хв/);
   assert.deepEqual(errors,[]);
-  if(!live)console.log('::warning::No live update observed in this browser');
+  assert.ok(live>0&&counts['push.kline']>0,'No fresh MEXC kline observed');
  }finally{await browser.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});
