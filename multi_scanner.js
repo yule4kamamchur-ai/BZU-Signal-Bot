@@ -321,13 +321,13 @@
       $('ms-chart-panel').scrollIntoView({block:'nearest'});
     });
   }
-  const localReason={MARKET_DATA:'Бракує даних',NO_TAPE:'Неповна стрічка угод',NO_STRUCTURE:'Немає структури',
+  const localReason={MARKET_DATA:'Бракує даних',FLOW_CONFLICT:'Фактична дельта не підтверджує напрямок',NO_TAPE:'Неповна стрічка угод',NO_STRUCTURE:'Немає структури',
     DUPLICATE:'Позиція вже відкрита',NET_RR:'Чистий RR нижче 1,20',COST_R:'Високі витрати',SIZE:'Недостатній обсяг',
     NET_TP:'Ціль не покриває витрат',SL:'Непридатний стоп',MARGIN:'Бракує маржі',SYMBOL:'Пара недоступна'};
   function renderEvidence(d){
     const s=latestData.zen,t=d.suite?.tape,e=d.engine;
-    const signal=t?.valid?'Угоди MEXC · Δ '+fmt(t.delta,3)+' · CVD '+fmt(t.cvd,3)+' за '+t.minutes+' хв':'Оцінка Δ зі свічок · неповна стрічка';
-    $('v2-symbol').textContent=(selectedSymbol||'').replace('_',' / ')+' · '+signal;
+    const signal=t?.valid?'Стрічка MEXC · Δ '+fmt(t.delta,3)+' · CVD '+fmt(t.cvd,3)+' за '+t.minutes+' хв':'Оцінка Δ зі свічок · неповна стрічка';
+    $('v2-symbol').textContent=(selectedSymbol||'').replace('_',' / ')+' · '+signal+' · Вхід PAPER оцінює потік зі свічок';
     $('v2-frames').innerHTML=Object.entries(d.suite?.mtf||{}).map(([k,x])=>
        '<span class="suite-'+(x.valid&&x.ohlc>0?'long':x.valid&&x.ohlc<0?'short':'flat')+'" title="Закриття '+esc(date(x.asof))+' · HA '+(x.ha>0?'↑':x.ha<0?'↓':'→')+'">'+esc(k)+' '+(x.valid?(x.ohlc>0?'↑':x.ohlc<0?'↓':'→'):'—')+'</span>').join('');
     const watch=s.watch?.stats;
@@ -339,6 +339,19 @@
       watch?'Спостереження між циклами · '+watch.samples+' перевірок · макс. пауза '+fmt(watch.maxGap/1000,2)+' с · помилок '+(watch.errors+(watch.restErrors||0))+' · 429 × '+watch.http429:'Між циклами немає вимірювань',
       'Ревізія PAPER '+(s.revision_sha?.slice(0,10)||'—')
     ].join('  /  ');
+    const prior=d.suite?.intermediate||[];
+    const observed=prior.filter(x=>x.status!=='DATA_UNAVAILABLE');
+    const audit=s.execution_audit?.counts||{};
+    $('v2-funnel').innerHTML=suiteTable(['Система','Виявлено','Із планом','Виконано','Відхилено','Основна причина'],
+      Object.keys(s.system_stats?.systems||{}).map(name=>{
+        const v=audit[name]||{},reason=Object.entries(v.reasons||{}).sort((a,b)=>b[1]-a[1])[0];
+        const more={RANK:'Пріоритет іншого плану',OCCUPIED:'Уже є угода',SIDE:'Інший напрямок'};
+        return [esc(name),v.detected||0,v.confirmed||0,v.executed||0,v.rejected||0,
+          reason?esc((more[reason[0]]||localReason[reason[0]]||explain({reason:reason[0]})[1])+' × '+reason[1]):'—'];
+      }));
+    $('v2-health').textContent+='  /  Проміжні M1 '+observed.length+' із '+prior.length+
+      ' · сигналів '+observed.reduce((n,r)=>n+(r.signals?.length||0),0)+' · лише аналіз закритих хвилин'+
+      '  /  Δ споту '+fmt(t?.spot_delta,3)+' · Δ ф’ючерсів '+fmt(t?.delta,3);
     const ideas=(s.research?.recent||[]).filter(x=>x.symbol===selectedSymbol).reverse();
     $('v2-ideas').innerHTML=ideas.length?suiteTable(['Київ','Система','Сигнал','Вхід','SL','TP','Net RR','На момент оцінки'],
       ideas.map(x=>[esc(date(x.at)),esc(x.system),esc(x.family+' · '+direction(x.side)),fmt(x.entry),fmt(x.sl),fmt(x.tp),fmt(x.net_rr,2),

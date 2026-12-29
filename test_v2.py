@@ -88,4 +88,61 @@ class V2(unittest.TestCase):
     def test_realized_attribution(self):
         r=summary([dict(net=x,risk=2,closed=i+1,opened=i,reason='STOP') for i,x in enumerate((1,2,-2,-1,2))])
         self.assertEqual((r['trades'],r['net'],r['wr'],r['realized_mdd'],r['best_streak'],r['worst_streak']),(5,2,60,3,2,2))
+
+class Runtime(unittest.TestCase):
+    def test_intermediate_no_future(self):
+        from zenalgo_timeline import between
+        from unittest.mock import patch
+        h=[Bar(0,1,2,1,1,1)]
+        d=dict(engine={"long":100},trend={},macro={},vwap={},channel=None,fvg=[],profile={},quote_tick=.01,atr=1,bar=0)
+        f=dict(m1=[Bar(t,1,2,1,t,1) for t in range(3600,3900,60)],now=3902,spot={},calendar={},
+               symbol="X",contract=1,market_breadth=dict(returns={}))
+        with patch('zenalgo_timeline.evaluate',return_value={}) as fn:
+            missed=between(h,d,f,3785)
+            self.assertEqual(len(missed),1)
+            _,context,frame=fn.call_args.args
+            self.assertEqual(frame['now'],3840)
+            self.assertEqual(context['price'],3780)
+            self.assertFalse(context['oi']['valid'])
+            self.assertTrue(all(b.t<3840 for b in frame['m1']))
+            self.assertFalse(between(h,d,f,3841))
+    def test_execution_attributed_once(self):
+        from zenalgo_timeline import account
+        z=dict(name='FVG',lo=1,hi=2)
+        x=dict(choices=[('Starter','PBV',z)]*2)
+        d=dict(bar=0,trigger_bar=60,engine=dict(sides={'1':x}),suite=dict(candidates=[]))
+        s=dict(positions={'X':dict(opened=123,side=1,signal=dict(system='Starter',family='PBV'))})
+        for _ in range(2):account(s,{'X':d},123)
+        self.assertEqual(s['execution_audit']['counts']['Starter']['executed'],1)
+        self.assertEqual(s['execution_audit']['recent'][0]['lag'],3)
+    def test_no_research_orderflow_when_delta_contradicts(self):
+        z=dict(name='Order Block',lo=99,hi=100)
+        d=dict(bar=0,engine=dict(sessions={},sides={'-1':dict(regime={'mode':'ALIGNED'},choices=[('Orderflow','CV',z)])}),
+               suite=dict(tape=dict(valid=True,delta=12),candidates=[]))
+        self.assertEqual(lifecycle(d,'X',120)[0]['reason'],'FLOW_CONFLICT')
+    def test_indicator_numeric_invariants(self):
+        s=cycle(fresh(),Fixture())
+        for k,d in s['rows'].items():
+            mods=d['suite']['modules'];m=lambda name:mods[name]['metrics']
+            self.assertEqual(len(mods),35)
+            for name,mod in mods.items():
+                if not mod['available']:
+                    self.assertEqual(mod['side'],0)
+                    continue
+                self.assertTrue(mod['metrics'],name)
+                self.assertTrue(-1<=mod['side']<=1)
+            for name,key in [('ADX','adx'),('Advanced RSI','rsi'),('Q','rsi'),('Mars','ma')]:
+                self.assertTrue(0<=m(name)[key]<=100)
+            for name in ['Ranger','Boxer']:
+                a,b,c=m(name)['W'];self.assertAlmostEqual(a+c,2*b)
+            self.assertAlmostEqual(m("Golden Vein")['value'],sum(m('Multiverse')['anchors'].values())/len(m('Multiverse')['anchors']))
+            self.assertEqual(m('Engine')['LONG'],m('Five Elements')['LONG'])
+            self.assertEqual(m('Zen')['anchor'],m('Multiverse')['anchors']['D'])
+            self.assertAlmostEqual(m('Avenger')['avg'],d['trend']['avg'])
+            self.assertEqual(m('ABC')['pivots'],m('Grid')['pivots'])
+            self.assertAlmostEqual(m('Waves')['money'],m('Heavy Delta')['delta'])
+            self.assertTrue(m('Swing Volume Profile')['VAL']<=m('Swing Volume Profile')['POC']<=m('Swing Volume Profile')['VAH'])
+            self.assertEqual(m('Ultimate')['mtf']['M1'],m('Delta')['cumulative'])
+            self.assertEqual(m('Dominator')['relative_pct'],m('Coin X')['relative_pct'])
+
 if __name__=='__main__':unittest.main()

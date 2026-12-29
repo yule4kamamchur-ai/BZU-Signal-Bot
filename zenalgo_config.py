@@ -84,3 +84,4 @@ WATCH_MAX_AGE_MS = 2000
 WATCH_SAMPLE_MS = 1000
 if not (RISK_MIN >= 2 and RISK_MAX <= 3 and MIN_NET_RR >= 1.20 and BE_R == 1):
     raise ValueError("invalid BZU financial limits")
+CATCHUP_BARS = 3  # bounded diagnostic replay, never replay stale entries

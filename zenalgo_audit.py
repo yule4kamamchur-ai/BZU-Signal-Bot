@@ -15,8 +15,12 @@ def lifecycle(d,k,now):
                     a["system"]==name and a["family"]==family and a["zone"]==z),None)
             reason="NO_STRUCTURE" if not c else c.get('reject')
             stage="GEOMETRY" if not c else "ECONOMICS" if reason else "RISK"
-            if name=="Orderflow" and not suite.get("tape",{}).get("valid"):
-                stage,reason="MARKET_DATA","NO_TAPE"
+            if name=="Orderflow":
+                tape=suite.get("tape",{})
+                if not tape.get("valid"):
+                    stage,reason="MARKET_DATA","NO_TAPE"
+                elif s*tape["delta"]<=0:
+                    stage,reason="CONFIRMATION","FLOW_CONFLICT"
             trigger=d.get("trigger_bar",d["bar"])
             idea=dict(symbol=k,system=name,family=family,side=s,zone=z,trigger=trigger,
                       at=now,stage=stage,reason=reason,regime=x["regime"]["mode"],
@@ -82,6 +86,11 @@ def research(state,rows,candles,feed):
                 audit["closed"].append(book.pop(key))
                 break
             mark_excursions(p,b)
+        # A settlement exactly on the new hour can follow the last closed
+        # candle. Do not lose it by advancing the settlement cursor.
+        if key in book:
+            for _,rate in charges:
+                p["funding"]+=rate*history[-1].c*p["side"]*p["qty"]
         p["checked"]=feed.now
     for k,d in rows.items():
         ideas=lifecycle(d,k,feed.now)
@@ -91,7 +100,7 @@ def research(state,rows,candles,feed):
             seen[a["id"]]=feed.now
             count=audit["counts"].setdefault(name,dict(detected=0,confirmed=0,opened=0,rejected=0,incomplete=0,reasons={}))
             count["detected"]+=1
-            if a["stage"]!='MARKET_DATA':count["confirmed"]+=1
+            if a["stage"] not in ("MARKET_DATA","CONFIRMATION"):count["confirmed"]+=1
             if not a["reason"] and key in book:a.update(reason="DUPLICATE",stage="RISK",status="BLOCKED")
             if not a["reason"]:
                 q=d["quote"];p=size(dict(a),q,C.START)
