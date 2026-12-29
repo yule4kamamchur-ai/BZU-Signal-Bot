@@ -1,5 +1,1065 @@
+/* Atlas · Live WebSocket MEXC Prices + Entry-Levels Chart */
+(function () {
+  'use strict';
+
+  const STATE_URL = './multi_scanner_state.json';
+  // Injected only into the GitHub Pages artifact. Worker stays same-origin.
+  const RAW_STATE_URL = document.querySelector('meta[name="bzu-state-source"]')?.content || '';
+  let snapshotSource = '';
+  let fetchDetails = '';
+  const snapshotClock = d => Math.max(Number(d?.updated_ts || 0), Number(d?.last_attempt_ts || 0));
+  const MEXC_WS_URL = 'wss://contract.mexc.com/edge';
+  const SYMBOLS = ['SOL_USDT', 'LINK_USDT', 'LTC_USDT', 'APT_USDT', 'ORDI_USDT', 'SUI_USDT', 'NEAR_USDT', 'BTC_USDT'];
+  let latestData = null;
+  let scannerFetchError = false;
+  let scanLoading = false;
+  let selectedSymbol = null;
+  let selectedTf = '15m';
+  let livePrices = {};
+  let livePriceTs = {};
+  let liveChanges = {};
+  const $ = (id) => document.getElementById(id);
+
+  function formatLeverage(v) { const n=Number(v); return Number.isInteger(n)?String(n):n.toFixed(2); }
+  function posNum(v) {
+    if (v === null || v === undefined || v === '') return null;
+    const n = Number(v);
+    return Number.isFinite(n) && n > 0 ? n : null;
+  }
+
+  function fmtPrice(v, tick) {
+    const num = posNum(v);
+    if (num === null) return '—';
+    let dec = 2;
+    if (tick && tick > 0 && tick < 1) {
+      dec = Math.min(6, Math.max(0, Math.round(-Math.log10(tick))));
+    } else if (num < 1) {
+      dec = 4;
+    } else if (num < 20) {
+      dec = 3;
+    }
+    return num.toFixed(dec);
+  }
+
+  const escapeHtml = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+  const dirText = (n) => n === 1 ? 'LONG ↑' : n === -1 ? 'SHORT ↓' : 'нейтрально';
+  function isSnapshotStale(data) {
+    if (!data) return true;
+    const ts = Number(data.updated_ts || 0), interval = Number(data.health?.expected_interval_sec || 300);
+    return !ts || Date.now() - ts > (interval + 60) * 1000 || scannerFetchError || ['FAILED_DATA','FAILED_CYCLE'].includes(data.health?.status);
+  }
+
+  let deliveryMetrics=null,eventSeen=null;
+  function displayedSizing(item){
+    const a=item.sizing;
+    if(!a)return null;
+    return {allocation:a.margin_usdt,notional:a.position_usdt.toFixed(2),effLev:a.leverage,
+      riskUsd:a.risk_usdt.toFixed(2),profitUsd:a.reward_usdt.toFixed(2),netTarget:true};
+  }
+  function decisionView(item,stale){
+    const d=latestData.zen.rows[item.symbol], open=item.status==='IN_TRADE', side=item.side;
+    const [action,reason]=explain(d);
+    return {direction:side?direction(side):'НЕ ВХОДИМО',directionSide:side,
+      showLevels:open||item.status==='READY', actionable:open,
+      label:stale?'Зріз застарів':!side?'НЕ ВХОДИМО':action,
+      reason:stale?'Очікуємо свіжий аналіз':reason,
+      cls:side>0?'ms-up':side<0?'ms-dn':'ms-flat'};
+  }
+  function relativeAlphaCell(item){return regimes[latestData.zen.rows[item.symbol].trend.regime]}
+  function openPositionClass(item){
+    if(item?.status!=='IN_TRADE'||item.phase==='PENDING_LIMIT')return '';
+    return Number(item.side)===1?'long':Number(item.side)===-1?'short':'';
+  }
+  // v17.1.6.1: one shared, display-only P&L for both position and signal row.
+  const finiteNumber = v => v !== null && v !== undefined && v !== '' && Number.isFinite(Number(v)) ? Number(v) : null;
+  function activePositionFor(item, data=latestData) {
+    if (!openPositionClass(item)) return null;
+    const slots=[data?.oil_slot,data?.cm_slot,data?.metal_slot];
+    const active=slots.flatMap(slot=>[...(slot?.active_positions||[]),slot?.active]).find(a=>
+      a && a.symbol===item.symbol && a.phase!=='PENDING_LIMIT' && Number(a.side)===Number(item.side) && Number(a.entry)===Number(item.entry));
+    return active || null;
+  }
+  function positionPnl(item, data=latestData, now=Date.now()) {
+    const act=activePositionFor(item,data);
+    const base=finiteNumber(act?.pnl_usd);
+    if (base===null) return {usd:null,tone:'neutral',source:'unavailable'};
+    let usd=base, source='snapshot';
+    const mark=posNum(act.current_price), quote=posNum(livePrices[item.symbol]);
+    const ts=Number(livePriceTs[item.symbol]||0);
+    const qty=posNum(act.sizing?.position_usdt) && posNum(act.entry) ? Number(act.sizing.position_usdt)/Number(act.entry) : null;
+    const pp=act.tp1_hit && posNum(act.tp1_fill_price) ? finiteNumber(act.partial_pct) : 0;
+    const outRate=Number(act.exit_fee_rate??act.fee_rate??0)+Number(act.exit_slip_rate??act.slippage_rate??0)+Number(act.spread_cost_rate??0);
+    // Preserve server mark (including settled funding/entry costs); update only the
+    // remaining exposure at a fresh, post-snapshot ticker. Never use candidate risk.
+    if (!isSnapshotStale(data) && mark && quote && qty && pp!==null && pp>=0 && pp<=1 && Number.isFinite(outRate) && outRate>=0 && ts>=Number(data?.updated_ts||0) && now-ts>=0 && now-ts<=60000) {
+      usd=base+qty*(1-pp)*(Number(act.side)-outRate)*(quote-mark);
+      source='live';
+    }
+    const cents=Math.round(usd*100)/100;
+    return {usd:cents,tone:cents>0?'profit':cents<0?'loss':'neutral',source:isSnapshotStale(data)?'stale':source};
+  }
+  function pnlLabel(pnl) {return 'В УГОДІ · '+(pnl.usd===null?'P&L —':(pnl.source==='live'?'≈ ':'')+fmtSigned(pnl.usd)+' USDT');}
+  function pnlTitle(pnl) {return pnl.source==='live'?'Поточна модельна оцінка за WS, з витратами останнього скану':pnl.source==='stale'?'Останній доступний P&L; аналіз застарів':pnl.source==='snapshot'?'Модельний чистий P&L за останнім сканом':'Немає підтвердженої оцінки P&L';}
+  function pnlBadge(item,pnl) {return `<span class="ms-pill ms-trade-pnl ms-pnl-${pnl.tone}" data-position-pnl="${escapeHtml(item.symbol)}" title="${escapeHtml(pnlTitle(pnl))}">${escapeHtml(pnlLabel(pnl))}</span>`;}
+  function patchPositionPnl(item) {
+    if (!openPositionClass(item)) return;
+    const pnl=positionPnl(item), tones=['profit','loss','neutral'];
+    const row=document.querySelector(`[data-symbol="${item.symbol}"]`);
+    if(row){row.classList.remove(...tones.map(t=>'ms-row-'+t));row.classList.add('ms-row-'+pnl.tone);}
+    const card=$('ms-highlight');
+    if(card && item.symbol===selectedSymbol){card.classList.remove(...tones.map(t=>'ms-highlight-'+t));card.classList.add('ms-highlight-'+pnl.tone);}
+    document.querySelectorAll(`[data-position-pnl="${item.symbol}"]`).forEach(el=>{
+      el.classList.remove(...tones.map(t=>'ms-pnl-'+t));el.classList.add('ms-pnl-'+pnl.tone);
+      const tab=el.closest?.('.atlas-position-tab');
+      if(tab)tab.dataset.tone=pnl.tone;
+      const text=tab?tabPnlLabel(pnl):pnlLabel(pnl);
+      if(el.textContent!==text)el.textContent=text;
+      const title=pnlTitle(pnl);if(el.title!==title)el.title=title;
+    });
+  }
+  function positionDirectionBadge(direction, openClass) {
+    if (!['long','short'].includes(openClass)) return escapeHtml(direction);
+    return `<span class="atlas-direction-badge atlas-direction-${openClass}">${openClass==='long'?'↗':'↘'} ${escapeHtml(direction)}</span>`;
+  }
+  function renderHighlight(item, decision = decisionView(item, isSnapshotStale(latestData))) {
+    const card = $('ms-highlight');
+    if (!card) return;
+    card.classList?.remove('ms-highlight-open','ms-highlight-long','ms-highlight-short','ms-highlight-profit','ms-highlight-loss','ms-highlight-neutral');
+    const openClass=openPositionClass(item);
+    const pnl=openClass?positionPnl(item):null;
+    if(openClass)card.classList?.add('ms-highlight-open','ms-highlight-'+pnl.tone);
+    if (!item) {
+      card.innerHTML = '<div class="ms-empty">Очікуємо перший цикл Atlas…</div>';
+      return;
+    }
+    const price = posNum(livePrices[item.symbol]) ?? item.price;
+    const sz = decision.showLevels ? displayedSizing(item) : null;
+    const sideCls = item.side === 1 ? 'ms-side-long' : item.side === -1 ? 'ms-side-short' : 'ms-side-flat';
+
+    const setup='',tp1Txt='';
+    card.innerHTML = `
+      ${openClass?'<div class="atlas-position-kicker">Відкрита угода</div>':''}
+      <div class="ms-hl-title-row">
+        <div>
+          <h3 class="ms-hl-sym">${escapeHtml(item.label)} <span class="ms-hl-price" id="ms-hl-live-price">${fmtPrice(price, item.tick)} USDT</span></h3>
+          <p class="ms-hl-sub"${openClass && item.setup_ua ? ` title="${escapeHtml(item.setup_ua)}"`:''}>${openClass?'':escapeHtml(item.cluster_ua || '')+' · '}${openClass?positionDirectionBadge(decision.direction,openClass):`<strong class="${sideCls}">${escapeHtml(decision.direction)}</strong>`}${openClass?'':setup}</p>
+        </div>
+        <div class="ms-hl-actions"><a class="ms-mexc-btn" href="${escapeHtml(item.mexc_url || 'https://www.mexc.com/futures/' + item.symbol)}" target="_blank" rel="noopener">MEXC ↗</a></div>
+      </div>
+      ${openClass ? `<div class="atlas-pnl-panel"><div><small>ПОТОЧНИЙ РЕЗУЛЬТАТ</small>${pnlBadge(item,pnl)}</div></div>` : ''}
+      ${openClass ? (isSnapshotStale(latestData)||item.quote_valid===false?'<p class="ms-position-stale">Останній стан позиції · дані несвіжі</p>':'') : `<div class="ms-decision ${decision.actionable?'ms-decision-active':''}">
+        <span class="ms-pill ${decision.cls}">${decision.label}</span>
+        <strong>${escapeHtml(decision.reason)}</strong>
+        ${decision.extra?`<small>${escapeHtml(decision.extra)}</small>`:''}
+      </div>`}
+
+      ${openClass?'<p class="ms-portfolio">'+({STOP:'Захист · початковий SL',BE_STOP:'BE · беззбиток',PROFIT_LOCK_STOP:'Profit Lock · захист прибутку'}[item.stop_reason])+'</p>':''}
+      ${decision.showLevels ? `
+      <div class="ms-hl-levels">
+        <div class="ms-lvl"><small>ВХІД</small><strong>${fmtPrice(item.entry, item.tick)}</strong></div>
+        <div class="ms-lvl"><small>СТОП-ЛОСС${Number(item.v168_locked_profit_usd)>0 ? ' (ПРИБУТОК)' : item.be_armed ? ' (ПЕРЕНЕСЕНО)' : item.stale_tightened ? ' (ТАЙМ-СТОП)' : ''}</small><strong class="${item.be_armed ? 'ms-up' : 'ms-dn'}">${fmtPrice(item.stop, item.tick)}</strong></div>
+        <div class="ms-lvl"><small>${item.v171_runner ? (item.v1713_runner_state?.initial_target_reached ? 'ПЕРШИЙ ОРІЄНТИР ✓' : 'ПЕРШИЙ ОРІЄНТИР') : tp1Txt ? 'TP2 · ' + tp1Txt : 'ТЕЙК-ПРОФІТ'}</small><strong class="ms-up">${fmtPrice(item.tp, item.tick)}</strong></div>
+        <div class="ms-lvl ms-rr"><small>R:R</small><strong>${item.rr != null && Number.isFinite(Number(item.rr)) ? Number(item.rr).toFixed(2) : '—'}</strong></div>
+      </div>` : ''}
+      ${sz ? `
+      <div class="ms-sizing-bar">
+        <div${sz.marginUsd!=null?` title="Маржа ${escapeHtml(sz.marginUsd)} USDT"`:''}><small>ПОЗИЦІЯ</small><strong>${sz.notional} USDT</strong></div>
+        <div${sz.contractLev?` title="Контрактне плече: ${escapeHtml(String(sz.contractLev))}×"`: ''}><small>ПЛЕЧЕ${sz.allocation>0?' / '+Number(sz.allocation).toFixed(0)+' USDT':''}</small><strong>${sz.effLev!=null?sz.effLev+'×':'—'}</strong>${sz.marginUsd!=null?`<small>Маржа: ${sz.marginUsd} USDT · ${sz.contractLev?'контракт '+sz.contractLev+'×':''}</small>`:''}</div>
+        <div><small>${sz.netTarget?'ПОЧ. РИЗИК З ВИТРАТАМИ':'ПОЧАТКОВИЙ РИЗИК'}</small><strong class="ms-dn">−${sz.riskUsd} USDT</strong></div>
+        <div><small>${sz.netTarget?'ЧИСТИЙ ПОТЕНЦІАЛ TP':'ВАЛОВИЙ TP'}</small><strong class="ms-up">+${sz.profitUsd} USDT</strong></div>
+      </div>` : ''}
+    `;
+  }
+  function renderTable(data, updateChart) {
+    const tbody = $('ms-rows');
+    if (!tbody) return;
+    const list = data.instruments || [];
+    if (!list.length) {
+      tbody.innerHTML = '<tr><td colspan="5" class="ms-empty">Дані Atlas ще не згенеровані.</td></tr>';
+      renderPositionTabs(data);
+      return;
+    }
+
+    const topSym = list.find(i=>openPositionClass(i))?.symbol || data.top_pick?.symbol || list[0].symbol;
+    if (!selectedSymbol || !list.some((x) => x.symbol === selectedSymbol)) {
+      selectedSymbol = topSym;
+    }
+
+    const stale = isSnapshotStale(data);
+    const decisions = new Map(list.map(item=>[item.symbol, decisionView(item, stale)]));
+    const summary = $('ms-signal-summary');
+    if (summary) {
+      const ready = list.filter(i=>i.status==='READY' && decisions.get(i.symbol).actionable).length;
+      const open = list.filter(i=>i.status==='IN_TRADE' && i.phase!=='PENDING_LIMIT').length;
+      const pending = list.filter(i=>i.status==='IN_TRADE' && i.phase==='PENDING_LIMIT').length;
+      summary.textContent = `${ready?'Готових входів: '+ready:'Готових входів немає'} · В угоді: ${open}${pending?' · Ліміток: '+pending:''}`;
+    }
+    tbody.innerHTML = list.map((item) => {
+      const price = posNum(livePrices[item.symbol]) ?? item.price;
+      const chg = liveChanges[item.symbol] !== undefined ? liveChanges[item.symbol] : Number(item.change_24h_pct || 0);
+      const chgCls = chg > 0 ? 'ms-up' : chg < 0 ? 'ms-dn' : 'ms-flat';
+      const activeCls = item.symbol === selectedSymbol ? 'ms-row-selected' : '';
+      const openClass=openPositionClass(item);
+      const pnl=openClass?positionPnl(item,data):null;
+      const tradeCls=openClass?'ms-row-open ms-row-'+pnl.tone:'';
+      const decision = decisions.get(item.symbol);
+      return `
+        <tr role="row" class="ms-row ${activeCls} ${tradeCls}" data-symbol="${escapeHtml(item.symbol)}" tabindex="0" aria-selected="${item.symbol === selectedSymbol}">
+          <td role="cell" class="ms-signal-asset">
+            <div class="ms-sym-cell">
+              <strong${item.opportunity_rank&&item.v168_best_potential?` title="Місце у рейтингу можливостей: ${Number(item.opportunity_rank)} (не прогноз прибутку)"`:``}>${escapeHtml(item.short)}</strong>
+              <small class="ms-asset-kind">${escapeHtml(item.cluster_ua || '')}</small>
+            </div>
+          </td>
+          <td role="cell" class="ms-num ms-signal-price">
+            <div data-live-price="${item.symbol}">${fmtPrice(price, item.tick)}</div>
+          </td>
+          <td role="cell" class="ms-direction-cell ${decision.directionSide===1?'ms-up':decision.directionSide===-1?'ms-dn':'ms-flat'}">${openClass?positionDirectionBadge(decision.direction,openClass):escapeHtml(decision.direction)}</td>
+          <td role="cell" class="ms-alpha-cell">${relativeAlphaCell(item)}</td>
+          <td role="cell" class="ms-decision-cell">${openClass?`${pnlBadge(item,pnl)}${stale||item.quote_valid===false?'<small>Дані несвіжі</small>':''}`:`<span class="ms-pill ${decision.cls}">${decision.label}</span><small>${escapeHtml(decision.reason)}</small>`}</td>
+        </tr>
+      `;
+    }).join('');
+
+    tbody.querySelectorAll('tr.ms-row').forEach((tr) => {
+      const choose = () => selectAsset(tr.getAttribute('data-symbol'));
+      tr.addEventListener('click', choose);
+      tr.addEventListener('keydown', e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();choose();}});
+    });
+
+    renderPositionTabs(data);
+    const chosen = list.find((x) => x.symbol === selectedSymbol) || list[0];
+    renderSelectedPanel(chosen,decisions.get(chosen.symbol),updateChart);
+    if(tradeNotices.length)paintTradePulses();
+  }
+
+  function renderSelectedPanel(chosen, decision, updateChart=true){
+    const keep=$('details')?.open;
+    renderHighlight(chosen,decision);
+    $('ms-highlight').insertAdjacentHTML('beforeend','<details id="details" '+(keep?'open':'')+'><summary>Деталі ZenAlgo</summary>'+fields(indicators(latestData.zen.rows[chosen.symbol]))+'</details>');
+    const debug = $('ms-signal-debug');
+    if (debug) debug.innerHTML = `<p class="ms-portfolio">${escapeHtml(chosen.label)} · внутрішній бал ${escapeHtml(chosen.score ?? '—')}/100 (не ймовірність)</p><p class="ms-portfolio">${escapeHtml(chosen.reason_ua || '')}</p>${directionPanel(chosen)}`;
+    if (updateChart) renderChartFor(chosen);
+  }
+
+  function selectAsset(symbol){
+    const chosen=latestData?.instruments?.find(x=>x.symbol===symbol);
+    if(!chosen||selectedSymbol===symbol)return;
+    selectedSymbol=symbol;
+    for(const row of document.querySelectorAll('#ms-rows .ms-row')){
+      const yes=row.dataset.symbol===symbol;row.classList.toggle('ms-row-selected',yes);row.setAttribute('aria-selected',String(yes));
+    }
+    for(const button of document.querySelectorAll('#ms-position-tabs [data-asset]'))button.setAttribute('aria-pressed',String(button.dataset.asset===symbol));
+    renderSelectedPanel(chosen,decisionView(chosen,isSnapshotStale(latestData)));
+    if(tradeNotices.length)paintTradePulses();
+  }
+
+  function tabPnlLabel(pnl){return pnl.usd===null?'P&L —':(pnl.source==='live'?'≈ ':'')+fmtSigned(pnl.usd)+' USDT';}
+  // Only filled positions; LIMIT orders remain in the original signal table.
+  // Keep existing buttons/focus when membership is unchanged; no per-tab requests.
+  let positionTabsKey=null;
+  function renderPositionTabs(data){
+    const tabs=$('ms-position-tabs');if(!tabs)return;
+    const active=(data.instruments||[]).filter(i=>openPositionClass(i));
+    const bySymbol=new Map(active.map(i=>[i.symbol,i]));
+    const key=JSON.stringify(active.map(i=>[i.symbol,i.short||i.symbol]));
+    if(key!==positionTabsKey){
+      tabs.innerHTML=active.map(i=>{
+        const pnl=positionPnl(i,data);
+        return `<button type="button" class="atlas-position-tab" data-asset="${escapeHtml(i.symbol)}" data-tone="${pnl.tone}" aria-pressed="${i.symbol===selectedSymbol}"><strong class="atlas-tab-name">${escapeHtml(i.short||i.symbol.replace('_USDT',''))}</strong><span class="atlas-tab-pnl ms-pnl-${pnl.tone}" data-position-pnl="${escapeHtml(i.symbol)}" title="${escapeHtml(pnlTitle(pnl))}">${escapeHtml(tabPnlLabel(pnl))}</span></button>`;
+      }).join('');
+      for(const button of tabs.querySelectorAll('[data-asset]'))button.addEventListener('click',()=>selectAsset(button.dataset.asset));
+      positionTabsKey=key;
+    }
+    for(const button of tabs.querySelectorAll('[data-asset]')){
+      const item=bySymbol.get(button.dataset.asset),pnl=positionPnl(item,data),val=button.querySelector('.atlas-tab-pnl');
+      button.dataset.tone=pnl.tone;button.setAttribute('aria-pressed',String(item.symbol===selectedSymbol));
+      val.className='atlas-tab-pnl ms-pnl-'+pnl.tone;val.textContent=tabPnlLabel(pnl);val.title=pnlTitle(pnl);
+    }
+    tabs.hidden=!active.length;
+  }
+
+
+  function renderMeta(data){
+    const s=data.zen,age=Math.max(0,Math.floor(Date.now()/1000)-s.updated);
+    $('ms-updated').textContent='Аналіз '+date(s.updated)+' Київ · Вік зрізу '+Math.floor(age/60)+' хв '+age%60+' с · цикл 2 хв · '+data.instruments.length+'/'+s.expected+(age>=120?' · очікуємо зріз':' · через '+(120-age)+' с');
+    $('ms-btc-pill').textContent=macroLabels[data.zen.rows[data.instruments[0].symbol].macro.tag]||'Змішаний ринок';
+    $('wallet').textContent='Баланс '+amt(s.stats.balance);
+    $('equity').textContent='Equity '+amt(s.stats.equity)+' · PnL '+amt(s.stats.pnl);
+  }
+  function renderChartFor(item){
+    state=latestData.zen; selected=item.symbol;
+    const d=state.rows[selected];
+    selectors(d);
+    if(window.BZU_STATIC){bars=d.chart; $('ms-chart-title').textContent=coin(selected)+' · H1 · знімок';paint(true);}
+    else connect();
+  }
+  function patchLivePriceDom(sym, price, chgPct) {
+    if (!latestData) return;
+    const item = (latestData.instruments || []).find((x) => x.symbol === sym);
+    if (sym === 'BTC_USDT') {
+      renderMeta(latestData);
+      return;
+    }
+    if (!item) return;
+    const cell = document.querySelector(`[data-live-price="${sym}"]`);
+    if (cell) {
+      const prevTxt = cell.textContent;
+      const nextTxt = fmtPrice(price, item.tick);
+      if (prevTxt !== nextTxt) {
+        const prevVal = parseFloat(prevTxt);
+        cell.textContent = nextTxt;
+        if (Number.isFinite(prevVal)) {
+          const cls = price > prevVal ? 'ms-flash-up' : 'ms-flash-dn';
+          cell.classList.remove('ms-flash-up', 'ms-flash-dn');
+          void cell.offsetWidth;
+          cell.classList.add(cls);
+        }
+      }
+    }
+    if (chgPct !== undefined) {
+      const chgEl = document.querySelector(`[data-live-chg="${sym}"]`);
+      if (chgEl) {
+        chgEl.textContent = `${chgPct >= 0 ? '+' : ''}${chgPct.toFixed(2)}%`;
+        chgEl.className = chgPct > 0 ? 'ms-up' : chgPct < 0 ? 'ms-dn' : 'ms-flat';
+      }
+    }
+    if (sym === selectedSymbol) {
+      const hl = $('ms-hl-live-price');
+      if (hl) hl.textContent = `${fmtPrice(price, item.tick)} USDT`;
+      
+    }
+    patchPositionPnl(item);
+  }
+  function fmtSigned(v, dec = 2) {
+    const n = Number(v || 0);
+    return `${n >= 0 ? '+' : ''}${n.toFixed(dec)}`;
+  }
+
+  // === Smart trade event notifications (v17.1.6.3) ===
+  let soundEnabled = false;
+  let audioCtx = null;
+  const EVENT_DURATION_MS = 12000;
+  const EVENT_CLASSES = ['entry','action','win','loss','neutral'].map(k=>'ms-event-pulse-'+k);
+  const baseDocumentTitle = document.title || 'Atlas';
+  const baseFavicon = document.querySelector('link[rel="icon"]')?.getAttribute?.('href') || '';
+  let faviconKind = '';
+  let previousEventSnapshot = null;
+  let tradeNotices = [];
+  const NOTICE_LIMIT=80;
+  const NOTICE_READ_KEY='atlas_notice_read_v1';
+  let readNoticeIds=new Set();
+  let hasServerJournal=false;
+  let lastJournalSignature=null;
+  let audioNextAt=0;
+  let audioNodes=new Set();
+  let noticeSerial = 0;
+  let noticeTimer = null;
+  let noticeSignature = '';
+
+  // Snapshot-only event detection. Never infer execution from a WS price or
+  // disappearance of a position. Use trade identity, not slot or symbol alone.
+  function eventTradeKey(a) {
+    if (!a?.symbol || !posNum(a.opened_ts)) return null;
+    return JSON.stringify([a.symbol,a.trade_id||[a.side,a.entry,a.placed_ts||null],Number(a.opened_ts)]);
+  }
+  function eventSnapshot(data) {
+    const ts=posNum(data?.updated_ts);
+    if(!ts || (data.main_status && data.main_status!=='OK') || ['FAILED_DATA','FAILED_CYCLE'].includes(data.health?.status))return null;
+    const active=new Map(), closed=new Map();
+    const slots=[data.oil_slot,data.cm_slot,data.metal_slot];
+    for(const slot of slots){
+      // An explicit list is authoritative, including an empty one.
+      const rows=Array.isArray(slot?.active_positions)?slot.active_positions:[slot?.active];
+      for(const a of rows){
+        if(!a || a.phase==='PENDING_LIMIT')continue;
+        const key=eventTradeKey(a);if(!key)continue;
+        active.set(key,{symbol:a.symbol,side:Number(a.side),tick:a.tick,opened:Number(a.opened_ts),entry:posNum(a.entry),stop:posNum(a.stop),stopTs:posNum(a.stop_effective_ts),alertTs:posNum(a.action_alert?.ts),alertCode:a.action_alert?.code,alertTitle:a.action_alert?.title_ua});
+      }
+    }
+    // Compact state publishes the authoritative primary portfolio history.
+    const history=Array.isArray(data.closed_history)?data.closed_history:slots.flatMap(x=>[...(x?.history||[]),x?.last_closed]);
+    for(const h of history){
+      const trade=eventTradeKey(h), when=posNum(h?.closed_ts);if(!trade||!when)continue;
+      const key=JSON.stringify([trade,when]);
+      closed.set(key,{trade,symbol:h.symbol,side:Number(h.side),opened:Number(h.opened_ts),when,usd:finiteNumber(h.net_usd),entry:posNum(h.entry),exit:posNum(h.exit),reason:h.reason_ua,manual:h.close_origin==='MANUAL'||h.reason==='MANUAL_CLOSE',manualActor:h.manual_actor||''});
+    }
+    return {ts,active,closed};
+  }
+  function collectTradeEvents(previous,current){
+    if(!previous||!current||current.ts<=previous.ts)return [];
+    const result=[];
+    const label=a=>String(a.symbol).replace(/_USDT$/,'');
+    const side=a=>a.side===1?'LONG':a.side===-1?'SHORT':'';
+    const entry=(a,when)=>({symbol:a.symbol,kind:'entry',when,title:'Відкрито угоду',detail:side(a)+(a.entry?' · '+fmtPrice(a.entry,a.tick):''),short:label(a)+' · Вхід'});
+    for(const [key,a] of current.active){
+      const old=previous.active.get(key);
+      if(!old){
+        // Actual newly observed filled position (may be discovered after a delayed scan).
+        // A history record already closed for this identity is not a fresh open.
+        if(!Array.from(previous.closed.values()).some(h=>h.trade===key))result.push(entry(a,a.opened));
+        continue;
+      }
+      if(old.stop!==null && a.stop!==null && old.stop!==a.stop){
+        const price=fmtPrice(old.stop,a.tick)+' → '+fmtPrice(a.stop,a.tick);
+        result.push({symbol:a.symbol,kind:'action',when:a.stopTs||current.ts,title:'Стоп перенесено',detail:price,short:label(a)+' · SL '+fmtPrice(a.stop,a.tick)});
+      } else if(a.alertTs && a.alertTs>Number(old.alertTs||0) && a.alertTs>previous.ts && a.alertTitle && !['V171_PROFIT_LOCK_RUNNER','V1713_ADAPTIVE_RETENTION','V1715_POSITION_INTELLIGENCE'].includes(a.alertCode)){
+        // Preserve other genuine action alerts; a repeated Runner banner is not a stop move.
+        result.push({symbol:a.symbol,kind:'action',when:a.alertTs,title:a.alertTitle,detail:'',short:label(a)+' · Дія'});
+      }
+    }
+    for(const [key,h] of current.closed){
+      if(previous.closed.has(key))continue;
+      // A late-recorded close of a previously observed position is still real.
+      // Old history newly included in a larger export is not an event.
+      if(h.when<=previous.ts&&!previous.active.has(h.trade))continue;
+      if(h.opened>previous.ts&&!previous.active.has(h.trade)&&!current.active.has(h.trade))result.push(entry(h,h.opened));
+      const kind=h.usd===null||h.usd===0?'neutral':h.usd>0?'win':'loss';
+      const pnl=h.usd===null?'P&L —':fmtSigned(h.usd)+' USDT';
+      result.push({symbol:h.symbol,kind,when:h.when,title:h.manual?'Закрито вручну людиною':'Угоду закрито',detail:pnl+(h.manual&&h.manualActor?' · '+h.manualActor:''),short:label(h)+' · '+pnl});
+    }
+    return result.sort((a,b)=>a.when-b.when);
+  }
+
+  function ensureAudio() {
+    const AC = window.AudioContext || window.webkitAudioContext;
+    if (!AC) return null;
+    try {
+      if (!audioCtx) audioCtx = new AC();
+      if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+      return audioCtx;
+    } catch (_) { return null; }
+  }
+
+  function playNotes(notes) {
+    if (!soundEnabled) return;
+    const ctx = ensureAudio();
+    if (!ctx) return;
+    // Schedule entire signals serially on the existing shared audio clock.
+    const now = Math.max(ctx.currentTime+0.025,audioNextAt);
+    if(now-ctx.currentTime>20)return; // avoid a historical notification storm
+    audioNextAt=now+Math.max(...notes.map(n=>n[1]+n[2]))+0.15;
+    notes.forEach(([freq, delay, dur]) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, now + delay);
+      gain.gain.setValueAtTime(0.001, now + delay);
+      gain.gain.exponentialRampToValueAtTime(0.18, now + delay + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + delay + dur);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      audioNodes.add(osc);
+      osc.onended=()=>{audioNodes.delete(osc);try{osc.disconnect();gain.disconnect();}catch(_){}};
+      osc.start(now + delay);
+      osc.stop(now + delay + dur + 0.02);
+    });
+  }
+
+  function playSound(kind) {
+    if (kind === 'entry') {
+      playNotes([[523.25, 0.0, 0.16], [659.25, 0.14, 0.16], [783.99, 0.28, 0.28]]);
+    } else if (kind === 'win') {
+      playNotes([[783.99, 0.0, 0.16], [1046.5, 0.16, 0.34]]);
+    } else if (kind === 'loss') {
+      playNotes([[329.63, 0.0, 0.18], [261.63, 0.18, 0.30]]);
+    } else if (kind === 'neutral') {
+      playNotes([[523.25,0,0.20]]);
+    } else if (kind === 'action') {
+      playNotes([[659.25, 0.0, 0.14], [880.0, 0.14, 0.16], [987.77, 0.30, 0.24]]);
+    }
+  }
+
+  function paintEventPulse(el,notice,now){
+    if(!el)return;
+    const id=notice?String(notice.id)+':'+String(notice.started):'';
+    if((el.dataset.eventNotice||'')===id)return;
+    el.classList.remove(...EVENT_CLASSES);
+    delete el.dataset.eventNotice;
+    el.style.removeProperty('--event-delay');
+    if(notice){
+      el.dataset.eventNotice=id;
+      // A rerender or selection change must not restart the 12-second window.
+      el.style.setProperty('--event-delay',`${-Math.max(0,now-notice.started)}ms`);
+      el.classList.add('ms-event-pulse-'+notice.kind);
+    }
+  }
+  function paintTradePulses(now=Date.now()){
+    const bySymbol=new Map();
+    for(const n of tradeNotices)if(n.pulseUntil>now)bySymbol.set(n.symbol,n);
+    document.querySelectorAll('#ms-rows .ms-row').forEach(row=>paintEventPulse(row,bySymbol.get(row.dataset.symbol),now));
+    document.querySelectorAll('#ms-position-tabs [data-asset]').forEach(tab=>paintEventPulse(tab,bySymbol.get(tab.dataset.asset),now));
+    const card=$('ms-highlight'), n=bySymbol.get(selectedSymbol);
+    paintEventPulse(card,n,now);
+    paintEventPulse(card?.querySelector('.ms-runner-protected > div'),n?.kind==='action'?n:null,now);
+  }
+  const noticeTime=new Intl.DateTimeFormat('uk-UA',{timeZone:'Europe/Kyiv',day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'});
+  function loadNoticeReads(){
+    try{
+      const saved=JSON.parse(localStorage.getItem(NOTICE_READ_KEY)||'[]');
+      if(Array.isArray(saved))readNoticeIds=new Set(saved.filter(x=>typeof x==='string').slice(-NOTICE_LIMIT*2));
+    }catch(_){/* Private mode or blocked storage: current session still works. */}
+  }
+  function saveNoticeReads(){
+    // Keep recent read IDs only; neither browser storage nor DOM grows forever.
+    readNoticeIds=new Set(Array.from(readNoticeIds).slice(-NOTICE_LIMIT*2));
+    try{localStorage.setItem(NOTICE_READ_KEY,JSON.stringify(Array.from(readNoticeIds)));}catch(_){}
+  }
+  function markNoticeRead(id){
+    const n=tradeNotices.find(x=>x.id===id);
+    if(!n||!n.unread)return;
+    n.unread=false;readNoticeIds.add(id);saveNoticeReads();refreshTradeEvents();
+  }
+  function markAllNoticesRead(){
+    for(const n of tradeNotices){n.unread=false;readNoticeIds.add(n.id);}
+    saveNoticeReads();refreshTradeEvents();
+  }
+  function openNotice(id){
+    const n=tradeNotices.find(x=>x.id===id);if(!n)return;
+    if(latestData?.instruments?.some(x=>x.symbol===n.symbol))selectAsset(n.symbol);
+    else openHistoryModal(n.symbol==='XPT_USDT'?'METAL':'ALL');
+    markNoticeRead(id);
+  }
+  function refreshTradeEvents(){
+    const now=Date.now();
+    const visible=tradeNotices.slice(-NOTICE_LIMIT);
+    const region=$('ms-trade-events');
+    const signature=visible.map(n=>n.id).join(',');
+    if(region&&signature!==noticeSignature){
+      const scroll=region.scrollTop||0;
+      const focused=document.activeElement?.dataset?.noticeId;
+      const fragment=document.createDocumentFragment();
+      for(const n of [...visible].reverse()){
+        const el=document.createElement('button');el.type='button';el.className='ms-trade-event ms-trade-event-'+n.kind;
+        el.dataset.noticeId=n.id;el.dataset.symbol=n.symbol;el.dataset.unread=String(n.unread);
+        const line=document.createElement('div');line.className='atlas-notice-line';
+        const text=document.createElement('strong');text.textContent=n.symbol.replace(/_USDT$/,'')+' · '+n.title;
+        const time=document.createElement('time');time.textContent=noticeTime.format(n.when);time.dateTime=new Date(n.when).toISOString();
+        line.append(text,time);
+        const detail=document.createElement('span');detail.className='atlas-notice-detail';detail.textContent=n.detail||'Переглянути актив';
+        el.append(line,detail);el.title=(n.unread?'Непрочитане · ':'')+'Перейти до активу';
+        el.addEventListener('click',()=>openNotice(n.id));fragment.appendChild(el);
+      }
+      region.replaceChildren(fragment);region.scrollTop=scroll;
+      if(focused)Array.from(region.children).find(x=>x.dataset.noticeId===focused)?.focus({preventScroll:true});
+      noticeSignature=signature;
+    }
+    if(region){
+      region.hidden=visible.length===0;
+      // Read/unread changes are attribute updates, not a list rebuild.
+      const unreadById=new Map(visible.map(n=>[n.id,n.unread]));
+      for(const el of region.children){
+        const unread=String(unreadById.get(el.dataset.noticeId));
+        if(el.dataset.unread!==unread){
+          el.dataset.unread=unread;
+          el.title=(unread==='true'?'Непрочитане · ':'')+'Перейти до активу';
+        }
+      }
+    }
+    const empty=$('ms-notice-empty');if(empty)empty.hidden=visible.length>0;
+    paintTradePulses(now);
+    const unread=visible.filter(n=>n.unread), latest=unread[unread.length-1];
+    const count=$('ms-notice-count');if(count){const val=String(unread.length);if(count.textContent!==val)count.textContent=val;count.hidden=!unread.length;}
+    const readAll=$('ms-notice-read-all');if(readAll)readAll.disabled=!unread.length;
+    const tabKind=latest?.kind||'';
+    if(tabKind!==faviconKind){
+      faviconKind=tabKind;
+      const icon=document.querySelector('link[rel="icon"]');
+      if(icon?.setAttribute&&baseFavicon){
+        const hue=({entry:'#22c55e',win:'#22c55e',action:'#ff9f0a',loss:'#ef4444',neutral:'#94a3b8'})[tabKind];
+        icon.setAttribute('href',hue?'data:image/svg+xml,'+encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><rect width="64" height="64" rx="16" fill="${hue}"/><path d="M32 12L49 49H41L36 38H28L23 49H15Z" fill="white"/><circle cx="51" cy="13" r="7" fill="#fff"/></svg>`):baseFavicon);
+      }
+    }
+    const tabMark=({entry:'🟢',win:'🟢',action:'🟠',loss:'🔴',neutral:'⚪'})[tabKind]||'';
+    document.title=latest?`${tabMark} (${unread.length}) ${latest.symbol.replace(/_USDT$/,'')} | Atlas`:baseDocumentTitle;
+    if(noticeTimer!==null)clearTimeout(noticeTimer);
+    const deadlines=tradeNotices.map(n=>n.pulseUntil).filter(t=>t>now);
+    noticeTimer=deadlines.length?setTimeout(refreshTradeEvents,Math.max(1,Math.min(...deadlines)-now)):null;
+  }
+  function wireNotificationCenter(){
+    loadNoticeReads();
+    $('ms-notice-read-all')?.addEventListener('click',markAllNoticesRead);
+    window.addEventListener?.('storage',e=>{
+      if(e.key!==NOTICE_READ_KEY)return;
+      loadNoticeReads();for(const n of tradeNotices)n.unread=!readNoticeIds.has(n.id);
+      refreshTradeEvents();
+    });
+  }
+  function syncNotificationJournal(data){
+    const j=data?.notification_center;
+    if(j?.schema!==1||!Array.isArray(j.events))return false;
+    const valid=j.events.slice(-NOTICE_LIMIT).filter(e=>e&&typeof e.id==='string'&&typeof e.symbol==='string'&&typeof e.title==='string'&&typeof e.detail==='string'&&Number.isFinite(e.when)&&e.when>=assistantHistoryStart&&e.when<8640000000000000&&['entry','action','win','loss','neutral'].includes(e.kind));
+    const unique=[...new Map(valid.map(e=>[e.id,e])).values()];
+    const signature=unique.map(e=>e.id).join(',');
+    if(hasServerJournal&&signature===lastJournalSignature)return true;
+    const wasLive=hasServerJournal;
+    const previous=new Map(tradeNotices.map(n=>[n.id,n]));
+    const now=Date.now(),fresh=[];
+    tradeNotices=unique.map(e=>{
+      const old=previous.get(e.id);
+      // First page load shows the retained history without replaying old sounds.
+      const newlyArrived=wasLive&&!old;
+      if(newlyArrived&&!readNoticeIds.has(e.id))fresh.push(e);
+      return {...e,unread:!readNoticeIds.has(e.id),started:old?.started??now,pulseUntil:old?.pulseUntil??(newlyArrived?now+EVENT_DURATION_MS:0)};
+    });
+    hasServerJournal=true;lastJournalSignature=signature;
+    for(const e of fresh){try{playSound(e.kind);}catch(_){}}
+    refreshTradeEvents();return true;
+  }
+  function checkSlotAlerts(data) {
+    // The authoritative journal also survives page reloads and closed tabs.
+    if(syncNotificationJournal(data)||hasServerJournal)return;
+    // Compatibility with an old snapshot during the first deployment cycle.
+    const snapshot=eventSnapshot(data);
+    if(!snapshot||previousEventSnapshot&&snapshot.ts<=previousEventSnapshot.ts)return;
+    const events=collectTradeEvents(previousEventSnapshot,snapshot).filter(e=>Number(e.when)>=assistantHistoryStart);
+    if(previousEventSnapshot){
+      const closedTrades=new Set(Array.from(snapshot.closed.values(),h=>h.trade));
+      for(const [key,a] of previousEventSnapshot.active){
+        if(!snapshot.active.has(key)&&!closedTrades.has(key)&&snapshot.active.size<64)snapshot.active.set(key,a);
+      }
+    }
+    previousEventSnapshot=snapshot;
+    if(!events.length)return;
+    const now=Date.now();
+    for(const e of events){
+      const id='local:'+JSON.stringify([e.symbol,e.kind,e.when,e.title,e.detail]);
+      if(tradeNotices.some(n=>n.id===id))continue;
+      tradeNotices.push({...e,id,started:now,pulseUntil:now+EVENT_DURATION_MS,unread:!readNoticeIds.has(id)});
+      try{playSound(e.kind);}catch(_){}
+    }
+    tradeNotices=tradeNotices.slice(-NOTICE_LIMIT);
+    refreshTradeEvents();
+  }
+
+  // === Interactive Trade History Modal ===
+  let historyModalOpen = false;
+  let quarantineModalOpen = false;
+  let historySlotFilter = 'ALL';
+  let historyOriginFilter = 'ALL';
+  let historyPeriodFilter = 'TODAY';
+
+  const REASON_UA_MAP = {
+    PROFIT_LOCK_STOP:'Захист прибутку',MANUAL:'Вручну',MANUAL_CLOSE: 'Закрито вручну людиною',
+    TAKE_PROFIT: 'Тейк-профіт (TP)',
+    TP1_RUNNER_TP: 'TP1 (50%) + Runner TP',
+    TP1_BE_STOP: 'TP1 (50%) + Б/У залишку',
+    BE_STOP: 'Беззбиток / Структурний трейлінг',
+    STOP: 'Стоп-лосс',
+    STALE_EXIT: 'Дострокове закриття (Тайм-стоп)',
+    TIME_EXIT: 'Закриття за часом (18 год)',
+  };
+
+  let fallbackMemoryHistory = [];
+  let memoryFallbackLoaded = false;
+
+
+  function getClosedHistoryRows(){return latestData?.closed_history||[]}
+  const historyDayFormatter = new Intl.DateTimeFormat('en-CA', {
+    timeZone:'Europe/Kyiv', year:'numeric', month:'2-digit', day:'2-digit'
+  });
+  const historyDayMs = 86400000;
+  const historyPeriods = {TODAY:'Сьогодні', TWO_DAYS:'За 2 дні', WEEK:'Поточний тиждень', ALL:'Архів · уся історія'};
+  // Display-only observation period. Never reset PAPER money, positions or learning.
+  const assistantHistoryStart = Date.parse('2026-12-29T00:00:00+02:00');
+  const assistantHistoryLabel = '29.12.2026 00:00:00';
+  function historyDay(ts) {
+    const value=Number(ts);
+    if (!Number.isFinite(value) || value<=0 || value>=8640000000000000) return null;
+    const parts=historyDayFormatter.formatToParts(new Date(value));
+    const get=k=>Number(parts.find(p=>p.type===k)?.value);
+    return Date.UTC(get('year'),get('month')-1,get('day'))/historyDayMs;
+  }
+  function historyBounds(period, now=Date.now()) {
+    const end=historyDay(now);
+    if (period==='ALL') return {start:-Infinity,end:Infinity};
+    if (end===null) return {start:Infinity,end:-Infinity};
+    const weekday=new Date(end*historyDayMs).getUTCDay();
+    const start=period==='WEEK'?end-(weekday+6)%7:period==='TWO_DAYS'?end-1:end;
+    return {start,end};
+  }
+  function historyRowDay(row) {
+    const day=historyDay(row.closed_ts);
+    if (day!==null) return day;
+    // Legacy rows without a timestamp are only dated when the year is explicit.
+    const match=/^(\d{2})\.(\d{2})\.(\d{4})(?:\s|$)/.exec(String(row.closed_kyiv||''));
+    if (!match) return null;
+    const [,d,m,y]=match.map(Number), stamp=Date.UTC(y,m-1,d), check=new Date(stamp);
+    return check.getUTCFullYear()===y&&check.getUTCMonth()===m-1&&check.getUTCDate()===d?stamp/historyDayMs:null;
+  }
+  function filterHistoryPeriod(rows, period, now=Date.now()) {
+    if (period==='ALL') return rows;
+    const {start,end}=historyBounds(period,now);
+    return rows.filter(r=>{const day=historyRowDay(r);return day!==null&&day>=start&&day<=end;});
+  }
+  function filterVisibleHistory(rows, period, now=Date.now()) {
+    const dated = filterHistoryPeriod(rows,period,now);
+    if (period==='ALL' || now<assistantHistoryStart) return dated;
+    // Keep closures of pre-period positions in the explicit archive, not new-cohort PnL.
+    return dated.filter(r=>{
+      const opened=Number(r.opened_ts), closed=Number(r.closed_ts);
+      return Number.isFinite(opened)&&Number.isFinite(closed)&&opened>=assistantHistoryStart&&closed>=opened&&closed<=now;
+    });
+  }
+  function historyDateLabel(day) {
+    const date=new Date(day*historyDayMs);
+    return `${String(date.getUTCDate()).padStart(2,'0')}.${String(date.getUTCMonth()+1).padStart(2,'0')}.${date.getUTCFullYear()}`;
+  }
+  function historyRangeLabel(period,now=Date.now()) {
+    if (period==='ALL') return 'Усі доступні записи';
+    const {start,end}=historyBounds(period,now);
+    if (!Number.isFinite(start)||!Number.isFinite(end)) return '—';
+    const assistantDay=historyDay(assistantHistoryStart);
+    if(now>=assistantHistoryStart&&start<=assistantDay&&assistantDay<=end) return `з ${assistantHistoryLabel}${end===assistantDay?'':' – '+historyDateLabel(end)}`;
+    return start===end?historyDateLabel(end):`${historyDateLabel(start)} – ${historyDateLabel(end)}`;
+  }
+  function historyTotals(rows) {
+    const out={trades:0,wins:0,losses:0,net_r:0,net_usd:0};
+    for(const r of rows){
+      const usd=Number(r.net_usd)||0, netR=Number(r.net_r)||0;
+      out.trades++; if(usd>0)out.wins++;else if(usd<0)out.losses++;
+      out.net_usd+=usd;out.net_r+=netR;
+    }
+    return out;
+  }
+  function renderHistorySummary(now=Date.now()) {
+    if(!latestData)return;
+    // No memory download on the regular render path. Main history is authoritative.
+    const rows=getClosedHistoryRows(false);
+    const main=latestData.main_profile==='ZENALGO';
+    const incomplete=main&&(Number(latestData.main_summary?.trades)>rows.length||rows.length>=120);
+    for(const [period,id] of [['TODAY','ms-day-total'],['TWO_DAYS','ms-day-two'],['WEEK','ms-day-week']]){
+      const el=$(id), sub=$(id+'-sub'); if(!el&&!sub)continue;
+      const periodRows=filterVisibleHistory(rows,period,now);
+      let a=historyTotals(periodRows);
+      const manualCount=periodRows.filter(r=>r.close_origin==='MANUAL'||r.reason==='MANUAL_CLOSE').length;
+      // Preserve the historical daily aggregate for old legacy snapshots only.
+      if(!main&&period==='TODAY'&&now<assistantHistoryStart){
+        const daily=['oil_slot','cm_slot','metal_slot'].map(k=>latestData[k]?.daily_all||latestData[k]?.daily).filter(Boolean);
+        const today=historyBounds('TODAY',now).end;
+        if(daily.length&&daily.every(d=>!d.day||d.day===new Date(today*historyDayMs).toISOString().slice(0,10))){
+          a={trades:0,wins:0,losses:0,net_r:0,net_usd:0};
+          for(const d of daily)for(const k of Object.keys(a))a[k]+=Number(d[k])||0;
+        }
+      }
+      if(el){el.textContent=`${a.trades} уг. · ${fmtSigned(a.net_usd)} USDT`;el.className=a.net_usd>0?'ms-up':a.net_usd<0?'ms-dn':'';}
+      if(sub)sub.textContent=`${historyRangeLabel(period,now)} · ${a.wins} + / ${a.losses} − · ${fmtSigned(a.net_r)} R${manualCount?` · вручну людиною: ${manualCount}`:''}${incomplete?' · доступні записи':''}`;
+    }
+  }
+
+  function renderHistoryModal(now=Date.now()) {
+    const tbody = $('ms-history-rows');
+    const kpis = $('ms-history-kpis');
+    if (!tbody || !kpis) return;
+    let rows = getClosedHistoryRows();
+    const sub=$('ms-history-subtitle');
+    if(sub){
+      const main=latestData?.main_profile==='ZENALGO';
+      const incomplete=main&&(Number(latestData.main_summary?.trades)>rows.length||rows.length>=120);
+      sub.textContent=`${historyPeriods[historyPeriodFilter]||historyPeriods.TODAY} · ${historyRangeLabel(historyPeriodFilter,now)} · Київ${main?' · поточна PAPER-сесія':''}${historyPeriodFilter!=='ALL'&&now>=assistantHistoryStart?' · лише нові входи після початку відліку':''}${incomplete?' · показано доступні записи':''}`;
+    }
+    const assets=$('ms-asset-stats');
+    if(assets){
+      const archiveView=historyPeriodFilter==='ALL'||now<assistantHistoryStart;
+      if(assets.parentElement)assets.parentElement.hidden=!archiveView;
+      const stats=archiveView?(latestData?.main_summary?.asset_stats||{}):{};
+      assets.innerHTML=Object.entries(stats).map(([sym,a])=>`<div class="ms-hkpi"><small>${escapeHtml(sym.replace('_USDT',''))}${a.active?'':' · Архів'}</small><strong class="${a.net_usd>0?'ms-up':a.net_usd<0?'ms-dn':''}">${fmtSigned(Number(a.net_usd)||0)} USDT</strong><small>${a.trades} уг. · WR ${a.wr_pct==null?'—':Number(a.wr_pct).toFixed(1)+'%'} · PF ${a.pf==null?'—':Number(a.pf).toFixed(2)}</small></div>`).join('');
+      if(Object.values(stats).some(a=>!a.complete))assets.insertAdjacentHTML('beforeend','<small>Частина старих архівних результатів не розподілена за активами.</small>');
+    }
+    if (historySlotFilter !== 'ALL') {
+      rows = rows.filter((r) => (r.symbol==='UKOIL_USDT'?'OIL':r.symbol==='XPT_USDT'?'METAL':'CRYPTO') === historySlotFilter);
+    }
+    rows = filterVisibleHistory(rows,historyPeriodFilter,now);
+
+    const origin=r=>(r.close_origin==='MANUAL'||r.reason==='MANUAL_CLOSE')?'MANUAL':'BOT';
+    const originStats=$('ms-origin-stats');
+    if(originStats){
+      const all=historySlotFilter==='ALL'&&historyPeriodFilter==='ALL'&&latestData?.close_origin_stats;
+      originStats.innerHTML=['MANUAL','BOT'].map(k=>{
+        const rr=rows.filter(r=>origin(r)===k), a=all?.[k]||{trades:rr.length,wins:rr.filter(r=>Number(r.net_usd)>0).length,net_usd:rr.reduce((v,r)=>v+Number(r.net_usd||0),0)};
+        return `<div class="ms-hkpi"><small>${k==='MANUAL'?'ЗАКРИТО ВРУЧНУ ЛЮДИНОЮ':'ЗАКРИТО БОТОМ'}${all?' · увесь облік':''}</small><strong>${Number(a.trades)||0} уг. · ${fmtSigned(Number(a.net_usd)||0)} USDT</strong></div>`;
+      }).join('');
+    }
+    if(historyOriginFilter!=='ALL')rows=rows.filter(r=>origin(r)===historyOriginFilter);
+    const total = rows.length;
+    const wins = rows.filter((r) => Number(r.net_usd || 0) > 0).length;
+    const losses = rows.filter((r) => Number(r.net_usd || 0) < 0).length;
+    const wr = total > 0 ? Math.round((wins / total) * 100)+'%' : '—';
+    const sumR = rows.reduce((acc, r) => acc + Number(r.net_r || 0), 0);
+    const sumU = rows.reduce((acc, r) => acc + Number(r.net_usd || 0), 0);
+    const uCls = sumU > 0 ? 'ms-up' : sumU < 0 ? 'ms-dn' : '';
+
+    kpis.innerHTML = `
+      <div class="ms-hkpi"><small>ЗАКРИТО УГОД</small><strong>${total} (${wins}W / ${losses}L)</strong></div>
+      <div class="ms-hkpi"><small>ВІНРЕЙТ (ПО USDT)</small><strong>${wr}</strong></div>
+      <div class="ms-hkpi"><small>ЧИСТИЙ R</small><strong>${fmtSigned(sumR)} R</strong></div>
+      <div class="ms-hkpi"><small>РЕАЛЬНИЙ ПІДСУМОК (USDT)</small><strong class="${uCls}">${fmtSigned(sumU)} USDT</strong></div>
+    `;
+
+    if (!rows.length) {
+      tbody.innerHTML = '<tr><td colspan="5" class="ms-empty">Немає закритих угод за вибраний період.</td></tr>';
+      return;
+    }
+
+    tbody.innerHTML = rows.map((r) => {
+      const tick = r.tick;
+      const usd = Number(r.net_usd || 0);
+      const nr = Number(r.net_r || 0);
+      const resCls = usd > 0 ? 'ms-up' : usd < 0 ? 'ms-dn' : '';
+      const reasonCode = String(r.reason || '');
+      const reasonTxt = r.reason_ua || REASON_UA_MAP[reasonCode] || reasonCode || '—';
+      const isManualOrigin = origin(r) === 'MANUAL';
+      const pillCls = (reasonCode === 'TAKE_PROFIT' || reasonCode === 'TP1_RUNNER_TP' || usd > 0)
+        ? 'ms-reason-win'
+        : (reasonCode === 'STALE_EXIT' || reasonCode === 'BE_STOP' || reasonCode === 'TP1_BE_STOP' || reasonCode === 'TIME_EXIT' || (isManualOrigin && usd === 0))
+          ? 'ms-reason-warn'
+          : 'ms-reason-loss';
+      const sideCls = Number(r.side || 1) === 1 ? 'ms-up' : 'ms-dn';
+      const setupTxt = r.setup_ua || r.setup || '—';
+      const ev=r.v1714_exit_evidence;
+      const stopAudit=r.stop_effective_ts&&r.final_stop!=null?`<small>SL ${fmtPrice(r.final_stop,tick)} · з ${escapeHtml(kyivChartTime(Number(r.stop_effective_ts),true))}</small>`:'';
+      const touchAudit=ev?.source==='M1_OHLC'||ev?.source==='M1_CLOSE'?`<small>M1 ${escapeHtml(kyivChartTime(Number(ev.bar_start_ts),true))} · ${ev.source==='M1_CLOSE'?'закриття '+fmtPrice(ev.close,tick):'мін. '+fmtPrice(ev.low,tick)+' / макс. '+fmtPrice(ev.high,tick)}</small>`:ev?.quote_ts?`<small>Котирування ${fmtPrice(ev.quote,tick)} · ${escapeHtml(kyivChartTime(Number(ev.quote_ts),true))}</small>`:'';
+      const processedAudit=ev?.processed_at_ts?`<small>Оброблено ${escapeHtml(kyivChartTime(Number(ev.processed_at_ts),true))}</small>`:'';
+      return `
+        <tr>
+          <td><strong>${r.closed_kyiv || '—'}</strong>${r.opened_kyiv ? `<small>відкр. ${r.opened_kyiv}</small>` : ''}</td>
+          <td><strong>${r.label || r.symbol}</strong> · <span class="${sideCls}">${r.side_ua || (r.side === 1 ? 'LONG ↑' : 'SHORT ↓')}</span><small>${setupTxt}${r.tp1_hit ? ` · ⚡ TP1 ${Math.round(100*Number(r.partial_pct ?? .5))}%` : ''}</small></td>
+          <td class="ms-num">${fmtPrice(r.entry, tick)} → ${fmtPrice(r.exit, tick)}</td>
+          <td class="ms-num ${resCls}"><strong>${fmtSigned(usd)} USDT</strong><small>${fmtSigned(nr)} R</small></td>
+          <td><span class="ms-reason-pill ${pillCls}">${escapeHtml(reasonTxt)}</span><small class="ms-close-origin">${isManualOrigin ? 'Закрито вручну людиною' + (r.manual_actor ? ' (' + escapeHtml(r.manual_actor) + ')' : '') : 'Закрито ботом'}</small>${stopAudit}${touchAudit}${processedAudit}</td>
+        </tr>
+      `;
+    }).join('');
+  }
+
+  function openHistoryModal(slotFilter = 'ALL', periodFilter = 'TODAY') {
+    const modal = $('ms-history-modal');
+    if (!modal) return;
+    historySlotFilter = slotFilter || 'ALL';
+    historyPeriodFilter = Object.hasOwn(historyPeriods,periodFilter)?periodFilter:'TODAY';
+    historyOriginFilter = 'ALL';
+    historyModalOpen = true;
+    modal.hidden = false;
+    modal.setAttribute('aria-hidden', 'false');
+    document.querySelectorAll('[data-hslot]').forEach((b) => {
+      b.setAttribute('aria-pressed', b.getAttribute('data-hslot') === historySlotFilter ? 'true' : 'false');
+    });
+    document.querySelectorAll('[data-hperiod]').forEach(b=>b.setAttribute('aria-pressed',String(b.getAttribute('data-hperiod')===historyPeriodFilter)));
+    document.querySelectorAll('[data-horigin]').forEach(b=>b.setAttribute('aria-pressed',String(b.getAttribute('data-horigin')===historyOriginFilter)));
+    if (latestData?.main_profile !== 'ZENALGO' && !getClosedHistoryRows(false).length && !memoryFallbackLoaded) loadMemoryHistoryFallback();
+    renderHistoryModal();
+  }
+
+  function closeHistoryModal() {
+    const modal = $('ms-history-modal');
+    if (!modal) return;
+    historyModalOpen = false;
+    modal.hidden = true;
+    modal.setAttribute('aria-hidden', 'true');
+  }
+
+  function wireHistoryModal() {
+    const modal = $('ms-history-modal');
+    if (!modal) return;
+    document.querySelectorAll('.ms-daily-clickable').forEach((el) => {
+      const open = () => openHistoryModal(el.getAttribute('data-slot-filter') || 'ALL', el.getAttribute('data-history-period') || 'TODAY');
+      el.addEventListener('click', open);
+      el.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); open(); } });
+    });
+    const closeBtn = $('ms-history-close');
+    if (closeBtn) closeBtn.addEventListener('click', closeHistoryModal);
+    modal.addEventListener('click', (e) => { if (e.target === modal) closeHistoryModal(); });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && historyModalOpen) closeHistoryModal(); });
+    document.querySelectorAll('[data-hslot]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        historySlotFilter = btn.getAttribute('data-hslot') || 'ALL';
+        document.querySelectorAll('[data-hslot]').forEach((b) => b.setAttribute('aria-pressed', b === btn ? 'true' : 'false'));
+        renderHistoryModal();
+      });
+    });
+    document.querySelectorAll('[data-horigin]').forEach(btn=>{btn.addEventListener('click',()=>{historyOriginFilter=btn.getAttribute('data-horigin')||'ALL';document.querySelectorAll('[data-horigin]').forEach(b=>b.setAttribute('aria-pressed',b===btn?'true':'false'));renderHistoryModal();});});
+    document.querySelectorAll('[data-hperiod]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        historyPeriodFilter = btn.getAttribute('data-hperiod') || 'TODAY';
+        document.querySelectorAll('[data-hperiod]').forEach((b) => b.setAttribute('aria-pressed', b === btn ? 'true' : 'false'));
+        renderHistoryModal();
+      });
+    });
+  }
+  function wireSoundButton() {
+    const btn = $('ms-sound-btn');
+    if (!btn) return;
+    try {
+      soundEnabled = localStorage.getItem('bzu_multi_sound') === '1';
+    } catch (_) {}
+    const syncBtn = () => {
+      btn.setAttribute('aria-pressed', soundEnabled ? 'true' : 'false');
+      btn.textContent = soundEnabled ? '🔔 Звук: увімк.' : '🔕 Звук: вимк.';
+    };
+    syncBtn();
+    btn.addEventListener('click', () => {
+      soundEnabled = !soundEnabled;
+      try { localStorage.setItem('bzu_multi_sound', soundEnabled ? '1' : '0'); } catch (_) {}
+      syncBtn();
+      if (soundEnabled) {
+        ensureAudio();
+        playSound('entry');
+      } else {
+        for(const osc of audioNodes){try{osc.stop();}catch(_){}}
+        audioNextAt=0;
+      }
+    });
+  }
+
+  let lastDecisionStale = null;
+  function refreshDecisionStatus() {
+    if (!latestData) return;
+    renderMeta(latestData);
+    const stale = isSnapshotStale(latestData);
+    if (lastDecisionStale !== stale) { lastDecisionStale = stale; renderTable(latestData, true); }
+    else (latestData.instruments||[]).filter(i=>openPositionClass(i)).forEach(patchPositionPnl);
+  }
+
+  function renderAll(updateChart = false) {
+    if (!latestData) return;
+    renderHistorySummary();if(historyModalOpen)renderHistoryModal();
+    renderMeta(latestData);
+    lastDecisionStale = isSnapshotStale(latestData);
+    renderTable(latestData, updateChart);
+  }
+
+  // Prefer the direct committed state, not two multi-hundred-KB downloads.
+  // The small event index stays on a 3s cadence. Probe the standby regularly
+  // and immediately on a failed/stale primary; only a full snapshot can alert.
+  let eventPollLoading=false,lastFullPoll=0,lastEventSuccess=0;
+  const EVENT_URL='./multi_scanner_events.json';
+  const RAW_EVENT_URL=/^https:\/\/raw\.githubusercontent\.com\//.test(RAW_STATE_URL)?RAW_STATE_URL.replace(/multi_scanner_state\.json(?=\?|$)/,'multi_scanner_events.json'):'';
+  const stateSources=[...(RAW_EVENT_URL&&RAW_EVENT_URL!==RAW_STATE_URL?[{url:RAW_STATE_URL,eventUrl:RAW_EVENT_URL,label:'GitHub state'}]:[]),{url:STATE_URL,eventUrl:EVENT_URL,label:'Pages / worker'}];
+  let preferredStateLabel=stateSources[0].label;
+  const lastIndexProbe=new Map();
+  const STANDBY_PROBE_MS=12000;
+  const compareSnapshot=(a,b)=>snapshotClock(a)-snapshotClock(b)||Number(a?.updated_ts||0)-Number(b?.updated_ts||0);
+  function orderedStateSources(preferred){
+    return [...stateSources].sort((a,b)=>Number(b.label===preferred)-Number(a.label===preferred));
+  }
+  function validEventIndex(d){return d?.schema===1&&d.main_profile==='ZENALGO'&&Number.isSafeInteger(d.revision)&&d.revision>0&&d.revision===snapshotClock(d)&&Array.isArray(d.active)&&Array.isArray(d.closed);}
+  async function fetchEventIndex(source){
+    lastIndexProbe.set(source.label,Date.now());
+    const c=new AbortController(),timer=setTimeout(()=>c.abort(),2500);
+    try{
+      const url=source.eventUrl;
+      const r=await fetch(`${url}${url.includes('?')?'&':'?'}t=${Math.floor(Date.now()/3000)}`,{cache:'no-store',credentials:'omit',signal:c.signal});
+      if(!r.ok)return null;
+      const d=await r.json();if(!validEventIndex(d))return null;
+      lastEventSuccess=Date.now();return d;
+    }catch(_){return null;}finally{clearTimeout(timer);}
+  }
+  async function pollTradeEvents(){
+    if(eventPollLoading)return;eventPollLoading=true;
+    try{
+      const [primary,standby]=orderedStateSources(preferredStateLabel);
+      let newest=await fetchEventIndex(primary),source=primary;
+      // A fresh primary revision should never wait for the standby timeout.
+      if(standby&&(!newest||compareSnapshot(newest,latestData)<=0)&&(!newest||compareSnapshot(newest,latestData)<0||Date.now()-(lastIndexProbe.get(standby.label)||0)>=STANDBY_PROBE_MS)){
+        const other=await fetchEventIndex(standby);
+        if(other&&(!newest||compareSnapshot(other,newest)>0)){newest=other;source=standby;}
+      }
+      const changed=newest&&compareSnapshot(newest,latestData)>0;
+      const healthy=Date.now()-lastEventSuccess<10000;
+      const fallback=Date.now()-lastFullPoll>=(healthy?30000:15000);
+      if(changed){
+        preferredStateLabel=source.label;
+        if(!eventSeen||eventSeen.revision<newest.revision)eventSeen={revision:newest.revision,at:Date.now()};
+      }
+      // An index is only a hint. Never render a trade from this compact file.
+      const late=latestData&&Date.now()-Number(latestData.updated_ts||0)>=Number(latestData.health?.expected_interval_sec||300)*1000;
+      if(changed||!latestData||fallback)await loadScannerState(source.label,changed?newest:null,!healthy||Boolean(late));
+    }finally{eventPollLoading=false;}
+  }
+
+  async function loadScannerState(preferred=preferredStateLabel,target=null,checkStandby=false) {
+    if (scanLoading) return;
+    scanLoading = true;lastFullPoll=Date.now();
+    const endpoints=orderedStateSources(preferred),previous=latestData;
+    let success=0;const failures=[];
+    async function poll({url,label}) {
+      const requestedAt=Date.now();
+      const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),6000);
+      try {
+        const response=await fetch(`${url}${url.includes('?')?'&':'?'}t=${Math.floor(Date.now()/3000)}`,{cache:'no-store',signal:controller.signal,credentials:'omit'});
+        if(!response.ok)throw new Error(`HTTP ${response.status}`);
+        const data=await response.json();
+        if(data.main_profile!=='ZENALGO')throw new Error('Очікуємо зріз ZenAlgo');
+        if(!Array.isArray(data.instruments)||!Number.isFinite(snapshotClock(data))||snapshotClock(data)<=0)throw new Error('Invalid snapshot');
+        success++;
+        // Monotonic state and notification delivery, including failure heartbeats.
+        if(!latestData||compareSnapshot(data,latestData)>0){
+          const receivedAt=Date.now(),ready=Number(data.dashboard_delivery?.state_ready_ts||0);
+          deliveryMetrics={revision:snapshotClock(data),downloadMs:Math.max(0,receivedAt-requestedAt),readyAgeMs:ready>0&&receivedAt>=ready?receivedAt-ready:null,telegramDeltaMs:Number(data.dashboard_delivery?.telegram_api_done_ts)>0?receivedAt-Number(data.dashboard_delivery.telegram_api_done_ts):null,indexToStateMs:eventSeen?.revision===snapshotClock(data)?Math.max(0,receivedAt-eventSeen.at):null};
+          latestData=data;snapshotSource=label;scannerFetchError=false;preferredStateLabel=label;
+          checkSlotAlerts(latestData);renderAll(true);
+        }
+        return data;
+      }catch(e){failures.push(`${label}: ${e.name==='AbortError'?'timeout':e.message}`);return null;}
+      finally{clearTimeout(timer);}
+    }
+    try {
+      const first=await poll(endpoints[0]);
+      const stale=first&&(!Number(first.updated_ts)||Date.now()-Number(first.updated_ts)>(Number(first.health?.expected_interval_sec||300)+60)*1000||['FAILED_DATA','FAILED_CYCLE'].includes(first.health?.status));
+      if(endpoints[1]&&(!first||stale||(target&&compareSnapshot(first,target)<0)||(previous&&compareSnapshot(first,previous)<0)||(checkStandby&&compareSnapshot(first,previous)<=0)))await poll(endpoints[1]);
+      scannerFetchError=success===0;fetchDetails=failures.join('\n');
+      if(latestData)refreshDecisionStatus();
+      else{const el=$('ms-updated');if(el)el.textContent='⚠ Немає зліпка MEXC — перевірте worker / GitHub Actions';}
+    }finally{scanLoading=false;}
+  }
+
+  function wireChartFullscreen(){
+    const panel=$('ms-chart-panel'),btn=$('ms-chart-fullscreen'),label=$('ms-chart-fullscreen-label');
+    if(!panel||!btn)return;
+    let fallback=false,busy=false;
+    const active=()=>document.fullscreenElement===panel||fallback;
+    const paint=()=>{
+      const on=active(),text=on?'Згорнути графік':'Розгорнути графік на повний екран';
+      btn.setAttribute('aria-pressed',String(on));btn.setAttribute('aria-label',text);btn.title=text;
+      if(label)label.textContent=on?'Згорнути':'Повний екран';
+    };
+    const setFallback=on=>{fallback=on;panel.classList.toggle('atlas-chart-expanded',on);document.body.classList.toggle('atlas-chart-scroll-lock',on);paint();};
+    btn.addEventListener('click',async()=>{
+      if(busy)return;
+      if(fallback){setFallback(false);return;}
+      busy=true;
+      try{
+        if(document.fullscreenElement===panel){await document.exitFullscreen();}
+        else if(typeof panel.requestFullscreen==='function'&&document.fullscreenEnabled!==false){
+          try{await panel.requestFullscreen();if(document.fullscreenElement!==panel)setFallback(true);}catch(_){setFallback(true);}
+        }else setFallback(true);
+      }catch(_){/* Browser may already have exited fullscreen. */}
+      finally{busy=false;paint();}
+    });
+    document.addEventListener('fullscreenchange',paint);
+    document.addEventListener('keydown',e=>{if(e.key==='Escape'&&fallback){e.preventDefault();setFallback(false);btn.focus();}});
+    paint();
+  }
+
+
+  function init(){
+    wireSoundButton();wireNotificationCenter();wireHistoryModal();wireChartFullscreen();
+    for(const [id,key] of [['1m','M1'],['5m','M5'],['15m','M15'],['4h','H4']]){
+      $('ms-tf-'+id).onclick=()=>{
+        if(window.BZU_STATIC)return;
+        tf=key;
+        for(const btn of document.querySelectorAll('[id^="ms-tf-"]'))btn.setAttribute('aria-pressed',btn.id==='ms-tf-'+id);
+        if(state)connect();
+      };
+    }
+    if(window.BZU_STATIC){latestData=window.BZU_STATIC;renderAll(true);return;}
+    loadScannerState();setInterval(pollTradeEvents,3000);
+    setInterval(refreshDecisionStatus,1000);
+    document.addEventListener('visibilitychange',()=>{if(!document.hidden)pollTradeEvents()});
+  }
+// ZenAlgo chart adapter
 'use strict';
-const $ = id => document.getElementById(id);
+
 const fmt = (x,d=6) => Number.isFinite(x) ? Number(x.toFixed(d)).toString() : '—';
 const amt = x => Number.isFinite(x) ? x.toFixed(2) : '—';
 const date = t => new Date(t*1000).toLocaleString('uk-UA',{timeZone:'Europe/Kyiv'});
@@ -27,17 +1087,6 @@ function indicators(d) {
   ];
 }
 
-function trade(p) {
-  const side = p.side>0?'LONG':'SHORT';
-  return '<details><summary>'+esc(coin(p.symbol))+' · '+side+' · '+date(p.opened)+' · '+
-    esc(exits[p.reason||p.stop_reason])+' · '+amt(p.net??p.unrealized)+' USDT</summary>'+
-    fields([['Вхід / SL / TP',[p.entry,p.sl,p.tp].map(x=>fmt(x)).join(' / ')],
-            ['Обсяг / плече',fmt(p.qty)+' ×'+p.leverage],['Ризик / витрати',amt(p.risk)+' · '+fmt(p.cost_r,3)+'R'],
-            ['Комісії',fmt(p.entry_fee+(p.exit_fee||0))],['Спред / сліпейдж',fmt(p.spread_cost)+' / '+fmt(p.slippage_cost)],
-            ['Фандинг',fmt(p.funding)],['Вихід',p.closed?date(p.closed)+' · '+fmt(p.exit):'—']])+
-    '<h3>Умови входу</h3>'+fields(indicators(p.signal))+'</details>';
-}
-
 const exits={STOP:'Стоп',TAKE_PROFIT:'Ціль',BE_STOP:'Беззбиток',PROFIT_LOCK_STOP:'Захист прибутку',MANUAL:'Вручну'};
 const regimes={FULL_BEAR:'Сильний ведмежий',FULL_BULL:'Сильний бичачий',BULLISH:'Бичачий',BEARISH:'Ведмежий',NEUTRAL:'Боковик'};
 const macroLabels={BTC_UP_ALT_UP:'BTC + альти ↑',BTC_DOWN_ALT_DOWN:'BTC + альти ↓',ALT_STRONG:'Альти сильніші',MIXED:'Ринок різноспрямований'};
@@ -51,7 +1100,7 @@ function verdict(d,p){
   return [direction(side)+' · '+action+target,reason];
 }
 function explain(d) {
-  const reasons={SLOTS:'Обидві позиції зайняті',USED:'Цей сигнал уже використано',STALE_SIGNAL:'Сигнал застарів',SIZE_OR_COST:'Ризик або витрати завеликі',NO_STRUCTURE:'Немає надійної цілі чи стопа'};
+  const reasons={NET_TP:'Ціль не покриває витрат',COST_R:'Витрати понад 0,20R',SIZE:'Обсяг поза лімітом ризику',SL:'Непридатний стоп',MARGIN:'Недостатня маржа',SLOTS:'Обидві позиції зайняті',USED:'Цей сигнал уже використано',STALE_SIGNAL:'Сигнал застарів',SIZE_OR_COST:'Ризик або витрати завеликі',NO_STRUCTURE:'Немає надійної цілі чи стопа'};
   if(d.status==='IN_TRADE') return ['У позиції','Бот супроводжує угоду'];
   if(d.status==='READY') return ['Готово до входу','Сигнал підтверджено'];
   if(d.reason) return ['Не входимо',reasons[d.reason]||'Умови входу не виконані'];
@@ -183,7 +1232,7 @@ function redrawLayers(){
 }
 const kyiv=new Intl.DateTimeFormat('uk-UA',{timeZone:'Europe/Kyiv',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
 const kyivDay=new Intl.DateTimeFormat('uk-UA',{timeZone:'Europe/Kyiv',day:'2-digit',month:'2-digit'});
-let chart,series,drawnKey,drawnState,priceLines=[],rangeLevels=[],lastBar,hover,hasHistory=false;
+let markers,chart,series,drawnKey,drawnState,priceLines=[],rangeLevels=[],lastBar,hover,hasHistory=false;
 const candle=([time,open,high,low,close])=>({time,open,high,low,close});
 function info(b){
   if(b)$('ohlc').textContent=date(b.time)+' Київ · O '+b.open+' H '+b.high+' L '+b.low+' C '+b.close;
@@ -191,13 +1240,13 @@ function info(b){
 function home(){
   if(!chart)return;
   chart.priceScale('right').applyOptions({autoScale:true});
-  chart.timeScale().applyOptions({barSpacing:Math.max(5,Math.min(15,$('chart').clientWidth/95)),rightOffset:12});
+  chart.timeScale().applyOptions({barSpacing:Math.max(5,Math.min(15,$('ms-chart').clientWidth/95)),rightOffset:12});
   chart.timeScale().scrollToPosition(12,false);
 }
 function mount(){
   const L=LightweightCharts;
-  $('chart').textContent='';
-  chart=L.createChart($('chart'),{
+  $('ms-chart').textContent='';
+  chart=L.createChart($('ms-chart'),{
     autoSize:true,layout:{background:{type:L.ColorType.Solid,color:'#11131e'},textColor:'#abb5ce',fontSize:12},
     grid:{vertLines:{color:'#1b2030'},horzLines:{color:'#232839'}},
     rightPriceScale:{minimumWidth:85,alignLabels:true,scaleMargins:{top:.15,bottom:.14},borderColor:'#343b52'},
@@ -228,7 +1277,7 @@ function mount(){
 function paint(history=false){
   if(!state||!bars.length)return;
   if(typeof LightweightCharts==='undefined'){
-    $('chart').textContent='Не вдалося завантажити TradingView Lightweight Charts';
+    $('ms-chart').textContent='Не вдалося завантажити TradingView Lightweight Charts';
     return;
   }
   if(!chart)mount();
@@ -244,7 +1293,7 @@ function paint(history=false){
     priceLines.forEach(l=>series.removePriceLine(l));
     priceLines=list.map(([price,title,color])=>series.createPriceLine({
       price,title,color,axisLabelVisible:true,axisLabelColor:color,axisLabelTextColor:'#101321',
-      lineWidth:title.includes('еакці')?3:1,lineStyle:LightweightCharts.LineStyle.Dashed
+      lineWidth:1,lineStyle:LightweightCharts.LineStyle.Dashed
     }));
     drawnState=state;drawnKey=key;
   }
@@ -253,40 +1302,20 @@ function paint(history=false){
   if(changed||history===true)series.setData(bars.map(candle));
   else series.update(lastBar);
   if(changed||(!hasHistory&&bars.length>1))home();
+  if(LightweightCharts.createSeriesMarkers){
+    const p=state.positions[selected];
+    if(!markers)markers=LightweightCharts.createSeriesMarkers(series,[]);
+    const t=p&&bars.findLast(b=>b[0]<=p.opened&&p.opened<b[0]+times[tf][1]);
+    markers.setMarkers(t&&layers.has('trade')?[{time:t[0],position:p.side>0?'belowBar':'aboveBar',
+      shape:p.side>0?'arrowUp':'arrowDown',color:p.side>0?'#28e899':'#ff5879',text:direction(p.side)}]:[]);
+  }
   hasHistory=bars.length>1;
   info(hover||lastBar);
 }
-function render(s){
-  if(s.schema!=='zenalgo-paper-1'||!Object.keys(s.rows).length)throw Error('Невідомий формат');
-  state=s;
-  const {rows,stats:a,positions}=s;
-  if(!rows[selected])selected=Object.keys(positions)[0]||Object.keys(rows)[0];
-  const d=rows[selected],p=positions[selected], keep=$('details')?.open;
-  $('stamp').textContent='Аналіз · '+date(s.updated)+' Київ';
-  $('macro').textContent=macroLabels[d.macro.tag];
-  $('health').textContent=Object.keys(rows).length+' / '+(s.expected||7)+' активів';
-  $('stats').innerHTML=[['Старт',amt(s.start)],['Баланс',amt(a.balance)],['Equity',amt(a.equity)],
-    ['PnL',amt(a.pnl)],['WR',a.wr==null?'—':amt(a.wr)+'%'],['PF',a.pf==='∞'?'∞':amt(a.pf)],['MDD',amt(a.mdd)]]
-    .map(([k,v])=>'<div><small>'+k+'</small><b class="'+(k==='PnL'?tone(a.pnl):'')+'">'+v+'</b></div>').join('');
-  $('rows').innerHTML=Object.entries(rows).map(([k,x])=>'<tr data-coin="'+esc(k)+'" class="'+(selected===k?'selected':'')+
-    '"><td><button aria-pressed="'+(selected===k)+'">'+esc(coin(k))+'</button></td><td id="price-'+k+'">'+fmt(x.price)+'</td><td>'+
-    regimes[x.trend.regime]+'</td><td class="'+tone(x.oi.oi_pct)+'">'+oiText(x.oi)+'</td><td class="'+(x.status==='IN_TRADE'?'up':'warn')+'">'+
-    esc(verdict(x,positions[k])[0])+'</td></tr>').join('');
-  const [action,reason]=verdict(d,p),plan=p||(d.status==='READY'?{...d,entry:d.price}:null);
-  $('detail').innerHTML='<div class="bar"><h2>'+coin(selected)+' / USDT</h2><small>'+regimes[d.trend.regime]+'</small></div>'+
-    '<b id="price">'+fmt(d.price)+'</b><h3 id="decision" class="'+(p?'up':'warn')+'">'+esc(action)+'</h3><p>'+reason+'</p>'+
-    (plan?fields([['Вхід',fmt(plan.entry)],['SL',fmt(plan.sl)],['TP',fmt(plan.tp)]]):'')+
-    '<details id="details" '+(keep?'open':'')+'><summary>Деталі ZenAlgo</summary>'+fields(indicators(d))+'</details>';
-  $('slots').textContent=Object.keys(positions).length+' / '+s.slots;
-  $('open').innerHTML=Object.values(positions).map(trade).join('')||'<small>Відкритих позицій немає</small>';
-  $('closed').innerHTML=s.closed.slice().reverse().map(trade).join('')||'<small>Немає закритих угод</small>';
-  selectors(d);
-  if(typeof window==='undefined'||location.protocol==='file:'){
-    bars=d.chart; $('chartTitle').textContent=coin(selected)+' · H1 · знімок';paint();
-  } else connect();
-}
+
 function quote(value){
-  for(const id of ['price','price-'+selected])if($(id))$(id).textContent=fmt(value);
+  livePrices[selected]=value;livePriceTs[selected]=Date.now();
+  patchLivePriceDom(selected,value);
 }
 function mergeBars(data){
   const byTime=new Map(data.map(b=>[b[0],b]));
@@ -316,7 +1345,7 @@ function connect(force=false){
     if(series)series.setData([]);$('ohlc').textContent='Завантажуємо свічки…';
   }
   liveKey=key;
-  $('chartTitle').textContent=coin(symbol)+' / USDT · '+tf+' · Київ';
+  $('ms-chart-title').textContent=coin(symbol)+' / USDT · '+tf+' · Київ';
   feedStatus();
   const active=()=>id===epoch;
   const current=t=>t<=Date.now()/1000+2&&t+step>Date.now()/1000;
@@ -386,7 +1415,7 @@ function connect(force=false){
     ws.onopen=()=>{
       if(!active())return ws.close();
       ws.send(JSON.stringify({method:'sub.kline',param:{symbol,interval},gzip:false}));
-      ws.send(JSON.stringify({method:'sub.deal',param:{symbol},gzip:false}));
+      ws.send(JSON.stringify({method:'sub.deal',param:{symbol,compress:false},gzip:false}));
       ws.send(JSON.stringify({method:'sub.ticker',param:{symbol},gzip:false}));
     };
     ws.onmessage=e=>{
@@ -415,43 +1444,9 @@ function connect(force=false){
   }
   open();
 }
-function clock(){
-  if(!state)return;
-  const age=Math.max(0,Math.floor(Date.now()/1000)-state.updated);
-  $('timer').textContent='Вік зрізу '+Math.floor(age/60)+' хв '+age%60+' с · цикл 2 хв · '+(age>=120?'очікуємо зріз':'через '+(120-age)+' с');
-  if(age>150){$('notice').hidden=false;$('notice').textContent='Аналіз затримується. Час останнього зрізу вказано вгорі.';}
-}
-let nextCheck=0;
-async function refresh(){
-  if(busy)return;
-  busy=true;
-  try{
-    const raw='https://raw.githubusercontent.com/yule4kamamchur-ai/BZU-Signal-Bot/zenalgo-state/zenalgo_state.json';
-    const remote=typeof location!=='undefined'&&location.hostname==='yule4kamamchur-ai.github.io';
-    const get=async url=>{
-      const r=await fetch(url,{cache:'no-store'});
-      if(!r.ok)throw Error('HTTP '+r.status);
-      return r.json();
-    };
-    const now=Date.now();
-    let s=remote?await get(raw+'?t='+Math.floor(now/10000)).catch(()=>get('./zenalgo_state.json?t='+now)):await get('./zenalgo_state.json');
-    if(remote && now>=nextCheck && now/1000-Math.max(s.updated,state?.updated||0)>124){
-      nextCheck=now+75000;
-      try{
-        const url='https://api.github.com/repos/yule4kamamchur-ai/BZU-Signal-Bot/contents/zenalgo_state.json?ref=zenalgo-state&t='+now;
-        const r=await fetch(url,{headers:{Accept:'application/vnd.github.raw+json'},cache:'no-store'});
-        const fresh=await r.json();
-        if(fresh.schema===s.schema&&fresh.updated>s.updated)s=fresh;
-      }catch{}
-    }
-    if(!state||s.updated>state.updated)render(s);
-    $('notice').hidden=true;clock();
-  }catch(e){$('notice').hidden=false;$('notice').textContent='Зріз недоступний · '+e.message;}
-  finally{busy=false;}
-}
-$('refresh').onclick=refresh;
-$('rows').onclick=e=>{const row=e.target.closest('tr[data-coin]');if(row){selected=row.dataset.coin;render(state);}};
-if(typeof window!=='undefined'){
+
+function wireLayers(){
+
   $('layers').onclick=e=>{
     const k=e.target.dataset.layer;
     if(!k)return;
@@ -463,26 +1458,10 @@ if(typeof window!=='undefined'){
   $('historical').onchange=e=>{profileIndex=Number(e.target.value);redrawLayers();};
   $('pastVwap').onchange=e=>{vwapIndex=Number(e.target.value);redrawLayers();};
   setInterval(feedStatus,200);
-  $('tools').onclick=e=>{
-    if(!e.target.dataset.tf)return;
-    tf=e.target.dataset.tf;
-    for(const b of document.querySelectorAll('[data-tf]'))b.setAttribute('aria-pressed',b.dataset.tf===tf);
-    if(state)connect();
-  };
-  $('full').onclick=async()=>{
-    const panel=$('terminal');
-    try{
-    if(panel.classList.contains('expanded'))panel.classList.remove('expanded');
-    else if(document.fullscreenElement)await document.exitFullscreen();
-    else if(panel.requestFullscreen){panel.classList.add('expanded');await panel.requestFullscreen();panel.classList.remove('expanded');}
-    else panel.classList.toggle('expanded');
-    }catch{panel.classList.add('expanded');}
-    $('full').textContent=panel.classList.contains('expanded')||document.fullscreenElement?'Згорнути':'⛶ На весь екран';
-    requestAnimationFrame(paint);
-  };
+
   $('home').onclick=home;
   setInterval(()=>{if(socket?.readyState===1)socket.send('{"method":"ping"}');},12000);
-  setInterval(clock,1000);
 }
-refresh();
-setInterval(refresh,10000);
+
+  wireLayers();init();
+})();

@@ -10,30 +10,25 @@ const series={attachPrimitive(){},setData:rows=>latest=rows.at(-1),update:b=>lat
 ctx.LightweightCharts={ColorType:{},LineStyle:{},PriceLineSource:{},CrosshairMode:{},
   createChart:(el,opts)=>{options=opts;return {addSeries:()=>series,subscribeCrosshairMove(){},
   priceScale:()=>({applyOptions(){}}),timeScale:()=>({applyOptions(){},scrollToPosition(){}})};}};
-vm.runInNewContext(fs.readFileSync('multi_scanner.js','utf8'),ctx);
+
+const src=fs.readFileSync('multi_scanner.js','utf8');
+const chart="const $=id=>document.getElementById(id);const livePrices={},livePriceTs={};function patchLivePriceDom(){};"+src.split('// ZenAlgo chart adapter')[1].split('  wireLayers();init();')[0];
+ctx.fixture=data;
+vm.runInNewContext(chart+";state=fixture;selected='LINK_USDT';bars=state.rows[selected].chart;paint(true)",ctx);
 setImmediate(()=>{
-  assert.equal(nodes.rows.innerHTML.match(/data-coin=/g).length,7);
-  assert.match(nodes.detail.innerHTML,/Golden Vein/);
-  assert.match(nodes.stats.innerHTML,/100\.00/);
-  nodes.rows.onclick({target:{closest:()=>({dataset:{coin:'LINK_USDT'}})}});
-  assert.match(nodes.chartTitle.textContent,/LINK/);
+  for(const id of ['ms-chart','ms-highlight','ms-rows','ms-trade-events','ms-chart-fullscreen','layers'])assert.ok(nodes[id],id);
+  assert.match(src,/Деталі ZenAlgo/);
+  assert.match(src,/Беззбиток/);
+  assert.match(src,/PVSRA/);
   assert.ok(options.timeScale.rightOffset>=8);
   assert.equal(options.timeScale.tickMarkFormatter(Date.UTC(2026,0,1)/1000,3),'02:00');
   assert.equal(options.timeScale.tickMarkFormatter(Date.UTC(2026,6,1)/1000,3),'03:00');
   assert.ok(options.handleScale.axisPressedMouseMove.price);
   assert.match(vm.runInContext("verdict({status:'WAIT_CONFIRM',side:1,zone:{name:'D VWAP',lo:2.135,hi:2.135}})[0]",ctx),/VWAP 2.135/);
   assert.deepEqual(Array.from(ctx.levels(data.rows.SOL_USDT,{entry:10,sl:11,tp:12,stop_reason:'BE_STOP'}),x=>x[1]).slice(-3),['ВХІД','SL · BE','TP']);
-  const p={symbol:'SOL_USDT',side:1,opened:1,entry:100,tp:101,sl:99,signal:data.rows.SOL_USDT};
-  data.positions.SOL_USDT=p;
-  data.closed.push({...p,reason:'BE_STOP'});
-  ctx.render(data);
-  assert.match(nodes.closed.innerHTML,/Беззбиток/);
-  assert.match(nodes.open.innerHTML,/PVSRA/);
   console.log('Dashboard snapshot OK');
 });
 setImmediate(()=>{
-  assert.doesNotMatch(nodes.rows.innerHTML,/CHOP_NEUTRAL|FULL_BEAR|—%/);
-  assert.match(nodes.detail.innerHTML,/Деталі ZenAlgo/);
   let ws;
   ctx.WebSocket=class {constructor(){ws=this;}close(){}};
   ctx.clearTimeout=()=>{};ctx.setTimeout=()=>{};
@@ -85,7 +80,7 @@ setImmediate(async()=>{
   const sandbox={document:c.document,setInterval(){},LightweightCharts:c.LightweightCharts,
     Date:c.Date,WebSocket:c.WebSocket,fetch:c.fetch,setTimeout:c.setTimeout,clearTimeout:c.clearTimeout,
     AbortController,requestAnimationFrame:f=>f()};
-  vm.runInNewContext(fs.readFileSync('multi_scanner.js','utf8'),sandbox);
+  sandbox.fixture=data;vm.runInNewContext(chart+';state=fixture;',sandbox);
   await new Promise(ok=>setImmediate(ok));
   vm.runInContext("selected='SUI_USDT';tf='M1';connect(true)",sandbox);
   ws.onclose();

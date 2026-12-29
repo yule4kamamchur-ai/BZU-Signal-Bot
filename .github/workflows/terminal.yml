@@ -14,6 +14,7 @@ jobs:
           mkdir site
           git fetch --depth=1 origin refs/heads/zenalgo-state
           git show FETCH_HEAD:zenalgo_state.json > site/zenalgo_state.json
+          for f in multi_scanner_state.json multi_scanner_events.json; do git show FETCH_HEAD:$f > site/$f; done
           cp index.html live_terminal.css multi_scanner.js site/
           python3 chart_history.py
       - name: Package local Lightweight Charts fallback
@@ -61,3 +62,14 @@ jobs:
                   time.sleep(6)
           PY
 
+  browser:
+    needs: pages
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          npm install --no-save --ignore-scripts playwright-core@1.55.0
+          PAGE="https://yule4kamamchur-ai.github.io/BZU-Signal-Bot/" CHROME=$(which google-chrome) node verify_pages.cjs

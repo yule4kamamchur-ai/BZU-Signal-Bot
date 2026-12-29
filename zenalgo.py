@@ -166,7 +166,8 @@ def run(root, smoke=False, manual=None):
             if feed.limited:
                 cooldown.write_text(str(time.time()+C.COOL_OFF))
         state["mode"] = "FIXTURE" if smoke else "PAPER"
-        from zenalgo_adapter import export
+        from zenalgo_adapter import export, journal
+        journal(state)
         display, events = export(state)
         dump(root/"multi_scanner_state.json",display)
         dump(root/"multi_scanner_events.json",events)

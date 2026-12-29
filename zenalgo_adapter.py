@@ -1,8 +1,12 @@
 """Read-only BZU dashboard projection. Never used as input to the ledger."""
+from datetime import datetime
+from zoneinfo import ZoneInfo
 from zenalgo_engine import exit_value
 
 
 def export(s):
+    def kyiv(t):
+        return datetime.fromtimestamp(t,ZoneInfo("Europe/Kyiv")).strftime("%d.%m.%Y %H:%M:%S")
     ts = s["updated"]*1000
     items, active, closed = [], [], []
     def project(p):
@@ -28,10 +32,35 @@ def export(s):
         items.append(item)
     for p in reversed(s["closed"]):
         closed.append(dict(project(p),closed_ts=p["closed"]*1000,net_usd=p["net"],
-                           exit=p["exit"],reason=p["reason"],exit_reason=p["reason"],phase="CLOSED"))
+                           net_r=p["net"]/p["risk"],closed_kyiv=kyiv(p["closed"]),opened_kyiv=kyiv(p["opened"]),
+                           close_origin="MANUAL" if p["reason"]=="MANUAL" else "BOT",setup_ua="ZenAlgo",exit=p["exit"],reason=p["reason"],exit_reason=p["reason"],phase="CLOSED"))
     index = dict(schema=1,main_profile="ZENALGO",revision=ts,updated_ts=ts,
                  last_attempt_ts=ts,active=active,closed=closed[:80])
-    state = dict(index,health=dict(s["health"],expected_interval_sec=s["interval"]),instruments=items,main_status="OK",cm_slot=dict(active_positions=active),
+    state = dict(index,notification_center=dict(schema=1,events=s.get("notifications",[])),health=dict(s["health"],expected_interval_sec=s["interval"]),instruments=items,main_status="OK",cm_slot=dict(active_positions=active),
                  closed_history=closed,zen={k:s[k] for k in
                  ("ledger","schema","mode","updated","rows","positions","stats","interval","expected","health")})
     return state,index
+
+
+def journal(s):
+    events=s.setdefault("notifications",[])
+    for p in [*s["positions"].values(),*s["closed"][-2:]]:
+        side="LONG" if p["side"]>0 else "SHORT"
+        def append(kind,title,detail,t):
+            key=f'{p["symbol"]}/{p["opened"]}/{kind}/{t}'
+            events.append(dict(id=key,kind=kind,title=title,detail=side+" · "+detail,
+                               short=title,symbol=p["symbol"],when=t*1000))
+        if not p.get("announced"):
+            append("entry","Відкрито угоду",f'Вхід {p["entry"]:g}',p["opened"])
+            p["announced"]=True
+        if p.get("last_sl",p["initial_sl"])!=p["sl"]:
+            append("action","Profit Lock" if p["stop_reason"]=="PROFIT_LOCK_STOP" else "BE · Беззбиток",
+                   f'SL {p["sl"]:g}',p.get("closed",s["updated"]))
+        p["last_sl"]=p["sl"]
+        if "closed" in p and not p.get("reported"):
+            labels={"MANUAL":"Вручну","TAKE_PROFIT":"Тейк-профіт","STOP":"Стоп",
+                    "BE_STOP":"Беззбиток","PROFIT_LOCK_STOP":"Profit Lock"}
+            append("win" if p["net"]>0 else "loss" if p["net"]<0 else "neutral",
+                   "Закрито · "+labels[p["reason"]],f'{p["net"]:+.3f} USDT',p["closed"])
+            p["reported"]=True
+    events[:]=sorted(events,key=lambda e:e["when"])[-80:]
