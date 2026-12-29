@@ -16,6 +16,8 @@ class Dashboard(BaseHTTPRequestHandler):
                      "/multi_scanner.js":("multi_scanner.js","text/javascript"),
                      "/live_terminal.css":("live_terminal.css","text/css"),
                      "/zenalgo_state.json":("runtime/zenalgo_state.json","application/json")}
+        for name in ("multi_scanner_state.json","multi_scanner_events.json"):
+            resources["/"+name]=("runtime/"+name,"application/json")
         try:
             path,mime = resources[urlsplit(self.path).path]
             body = Path(path).read_bytes()

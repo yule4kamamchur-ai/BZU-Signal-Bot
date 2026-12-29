@@ -18,6 +18,10 @@ jobs:
       - run: python3 zenalgo.py --dir sample --smoke
       - run: node --check multi_scanner.js && node test_dashboard.cjs sample/zenalgo_state.json
         if: hashFiles('test_dashboard.cjs') != ''
+      - name: Chrome smoke (simulated market only)
+        run: |
+          npm install --ignore-scripts --no-save playwright-core@1.55.0 lightweight-charts@5.0.9
+          CHROME=$(which google-chrome) node browser_test.cjs
   public-market:
     if: github.event_name == 'push' && github.ref != 'refs/heads/main'
     needs: tests
