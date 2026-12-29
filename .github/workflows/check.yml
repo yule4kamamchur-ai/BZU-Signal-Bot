@@ -28,6 +28,10 @@ jobs:
           mkdir before
           git fetch -q --depth=1 https://github.com/yule4kamamchur-ai/BZU-Signal-Bot.git a2c09ee9f950078c0b73bd9af5f504bf39855fa5
           for file in index.html live_terminal.css multi_scanner.js; do git show FETCH_HEAD:$file > before/$file; done
+          if git fetch -q --depth=1 https://github.com/yule4kamamchur-ai/BZU-Signal-Bot.git refs/heads/zenalgo-state; then
+            git show FETCH_HEAD:multi_scanner_state.json > candidate.json
+            node -e "const s=require('./candidate.json').zen; if(Object.values(s.rows).every(r=>r.suite?.visual?.tail))require('fs').renameSync('candidate.json','audit-state.json')"
+          fi
           CHROME=$(which google-chrome) node moon_audit.cjs
       - uses: actions/upload-artifact@v4
         if: always() && hashFiles('screens/*.png') != ''
