@@ -8,3 +8,7 @@ assert.equal(Object.values(r.events)[0].status,'STOP_TOUCH');
 r.accept(k,116,t-3000,'ticker');assert.equal(Object.values(r.events).length,1);
 assert.throws(()=>spotTrades(Buffer.from([10,50,1])));
 console.log('Observer OK');
+
+const pct=require('./zenalgo_watch.cjs').percentiles;
+require('node:assert/strict').deepEqual(pct([1,5,2,9]),{n:4,p50:2,p95:9,p99:9,max:9});
+require('node:assert/strict').equal(pct([]),null);

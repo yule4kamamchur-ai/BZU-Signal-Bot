@@ -19,7 +19,7 @@ def between(h1,d,frame,last):
                   calendar=frame['calendar'],symbol=frame['symbol'],stable=None,
                   contract=frame['contract'],market_breadth=dict(returns=frame['market_breadth']['returns'],moni={}))
         context={key:d[key] for key in ('trend','macro','vwap','channel','fvg','profile','quote_tick','atr','bar')}
-        context.update(price=b.c,oi=dict(valid=False,tag='NEUTRAL',oi_pct=None))
+        context.update(price=b.c,oi=dict(valid=False,tag='UNKNOWN',oi_pct=None))
         try:
             obs=evaluate(h1,context,past)
         except (ValueError,IndexError,ZeroDivisionError):

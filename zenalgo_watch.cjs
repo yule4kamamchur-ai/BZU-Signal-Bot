@@ -31,6 +31,12 @@ function spotTrades(buf){
     return {k,p:Number(f[1]?.[0]),v:Number(f[2]?.[0]),T:f[3]?.[0],t:f[4]?.[0],i:f[5]?.[0]?.toString()};
   });
 }
+function percentiles(gaps){
+  if(!gaps.length)return null;
+  const sorted=[...gaps].sort((a,b)=>a-b);
+  const q=p=>sorted[Math.ceil(p*sorted.length)-1];
+  return {n:sorted.length,p50:q(.5),p95:q(.95),p99:q(.99),max:q(1)};
+}
 function recorder(state){
   const latest={},tape={},seen=new Set(),events={},stats={start:Date.now(),reconnects:0,errors:0,duplicate:0,stale:0,rest:0,http429:0,samples:0,maxGap:0};
   const plans={};
@@ -65,7 +71,7 @@ function recorder(state){
 function observe(state,until,path){
   if(state.mode!=='PAPER'||until<=Date.now())return;
   const symbols=Object.keys(state.rows),{stats,latest,plans,tape,events,trade,accept}=recorder(state);
-  const fast=[],lastBook={},lastAck={};
+  const fast=[],lastBook={},lastAck={},ackGaps=[];
   let worker;
   if(Object.keys(state.positions).length){
     worker=require('node:child_process').spawn('python3',['-u','zenalgo_fast.py',process.argv[2]],{stdio:['pipe','pipe','inherit']});
@@ -75,7 +81,11 @@ function observe(state,until,path){
       try{
         const ack=JSON.parse(line);
         stats.fastVerified=(stats.fastVerified||0)+1;
-        if(lastAck[ack.k])stats.fastMaxGap=Math.max(stats.fastMaxGap||0,ack.at-lastAck[ack.k]);
+        if(lastAck[ack.k]){
+          const gap=ack.at-lastAck[ack.k];
+          if(gap>=0)ackGaps.push(gap);
+          stats.fastMaxGap=Math.max(stats.fastMaxGap||0,gap);
+        }
         lastAck[ack.k]=ack.at;
         stats.fastMaxAge=Math.max(stats.fastMaxAge||0,ack.age);
         if(ack.event)fast.push(ack);
@@ -144,13 +154,14 @@ function observe(state,until,path){
         if(code===-1)active.kill();
       }
     }
+    stats.fastGapMs=percentiles(ackGaps);
     const result={parent:state.updated,fast,stats:{...stats,end:Date.now()},latest,events:Object.values(events),tape:Object.values(tape)};
     fs.writeFileSync(path+'.tmp',JSON.stringify(result));fs.renameSync(path+'.tmp',path);
     console.log('PAPER observer',result.stats,'symbols',Object.keys(latest).length,'buckets',result.tape.length);
     process.exit(0);
   },Math.max(1,until-Date.now()));
 }
-module.exports={recorder,spotTrades,observe};
+module.exports={recorder,spotTrades,observe,percentiles};
 if(require.main===module){
   const state=JSON.parse(fs.readFileSync(process.argv[2]));
   observe(state,Math.min(Date.now()+120000,(state.updated+state.interval-3)*1000),process.argv[3]);

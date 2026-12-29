@@ -10,6 +10,11 @@ class Fixture(Market):
     def __init__(self,now=1798462805):
         super().__init__(now)
 
+    def quotes(self):
+        quotes=super().quotes()
+        for q in quotes.values():q.update(asof=self.now,received=self.now)
+        return quotes
+
     def request(self,url):
         u = urlparse(url)
         args = parse_qs(u.query)

@@ -2,6 +2,8 @@
 import argparse, os
 from zenalgo_data import enrich, load_watch
 from zenalgo_fast import verified, reconcile
+from zenalgo_v3 import observe, manage_thesis, link, transition, quality
+from math import ceil
 from zenalgo_timeline import between,account
 from zenalgo_audit import research, mark_excursions, dimensions
 from dataclasses import replace, astuple
@@ -41,7 +43,7 @@ def stats(state):
 
 
 def snapshot(d):
-    return {key:d.get(key) for key in ("trend","macro","flow","oi","channel","zone",
+    return {key:d.get(key) for key in ("market_state","entry_flow","data_quality","trend","macro","flow","oi","channel","zone",
                                        "proof","system","family","engine","abc","target_source","net_rr","price","near","daily","bar","status","reason","reject","geometry","trigger_bar","grid","sl","tp")}
 
 
@@ -153,6 +155,12 @@ def cycle(state, feed, manual=None):
                 candidate.update(entry=projected["entry"],sl=projected["sl"],tp=projected["tp"],
                                  risk_usdt=projected["risk"],reward_usdt=exit_value(projected,projected["tp"],q)[2])
 
+        decision=time.time() if type(feed) is Market else feed.now
+        observe(state,k,d,frame,decision)
+        if d.get('suite'):
+            tape=d['suite']['tape']
+            d['entry_flow']=dict(source=tape['source'],delta=tape['delta'] if tape['valid'] else tape['proxy'],
+                                 at=tape['at'],spot_delta=tape.get('spot_delta'))
         vw,profile = d["vwap"],d["profile"]
         d["daily"] = dict(open=vw["daily_open"],monday=vw["monday"],pct=profile["daily_pct"])
         def nearest(items):
@@ -172,8 +180,11 @@ def cycle(state, feed, manual=None):
         parent=state.get('rows',{}).get(k)
         prior_trail=parent['vwap']['anchors']['D']-p['side']*C.ATR_BUFFER*parent['atr'] if fast else None
         if advance(p,k,quotes[k],feed,trail,manual==k,fast,prior_trail):
+            if p.get('scenario'):transition(p['scenario'],'CLOSED',p['closed'])
             state["closed"].append(positions.pop(k))
             closed.add(k)
+        else:
+            manage_thesis(p,d,d["data_quality"]["decision_timestamp"])
     def readiness(pair):
         engine=pair[1].get("engine",{})
         return max(engine.get("long",0),engine.get("short",0))
@@ -183,7 +194,10 @@ def cycle(state, feed, manual=None):
         if k in positions:
             d.update(status="IN_TRADE")
         elif d["status"]=="READY":
-            if k in closed or state["used"].get(k)==setup:
+            at=time.time() if type(feed) is Market else feed.now
+            if type(feed) is Market and quality(d,at)['quality']!='OK':
+                d.update(status="WAIT_CONFIRM",reason="DATA_QUALITY")
+            elif k in closed or state["used"].get(k)==setup:
                 d.update(status="WAIT_CONFIRM",reason="USED")
             elif feed.now-trigger-(60 if "trigger_bar" in d else C.BAR_SECONDS)>C.SIGNAL_AGE:
                 d.update(status="WAIT_CONFIRM",reason="STALE_SIGNAL")
@@ -207,11 +221,13 @@ def cycle(state, feed, manual=None):
                     d.update(status="WAIT_CONFIRM",reason="RISK_CAP")
                     continue
                 if p:
-                    p.update(symbol=k,opened=feed.now,checked=feed.now,signal=snapshot(d))
+                    if type(feed) is Market:d['data_quality']=quality(d,at)
+                    p.update(symbol=k,opened=ceil(at),checked=feed.now,signal=snapshot(d))
                     e=d.get('engine',{})
                     p["signal"].update(regime=e.get("sides",{}).get(str(p["side"]),{}).get("regime",{}).get("mode"),
                                        session="+".join(e.get("sessions",{})) or "OTHER")
                     p["unrealized"] = exit_value(p,(quotes[k]["ask"]+quotes[k]["bid"])/2,quotes[k])[2]
+                    link(state,k,p,d,at)
                     positions[k] = p
                     state["used"][k] = setup
                     d["status"] = "IN_TRADE"
@@ -252,6 +268,8 @@ def run(root, smoke=False, manual=None):
             feed = Fixture()
         else:
             feed = Market(int(time.time()))
+        if not file.exists() and not smoke and os.environ.get('GITHUB_JOB') in ('scan','continue-paper'):
+            raise ValueError("PAPER ledger missing; refusing implicit reset")
         state = json.loads(file.read_text()) if file.exists() else fresh()
         if not smoke and state.get("mode","PAPER")!="PAPER":
             raise ValueError("fixture is not a PAPER ledger")

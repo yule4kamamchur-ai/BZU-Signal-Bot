@@ -1,0 +1,243 @@
+"""MOON decision journal. Only the existing PAPER owner can size, fill or exit."""
+from copy import deepcopy
+from math import isfinite
+import zenalgo_config as C
+
+TTL = {'TV':600, 'CV':900, 'PBV':1800}
+LOCATION = {'Avenger Flow':'value','Trend Rider':'value','Market Regime':'value',
+            'Sniper Entry':'sniper','Breakout Expansion':'release','Starter':'level',
+            'Momentum Scalp':'reversal','Swing Map':'swing','Orderflow':'orderflow'}
+FINAL = {'EXPIRED','CLOSED','INVALIDATED'}
+STAGES = 'SCANNING WATCH DIRECTION_READY ZONE_IDENTIFIED ZONE_REACHED REACTION_DETECTED CONFIRMATION_PENDING READY STRONG EXECUTION_PENDING EXECUTED MANAGING'.split()
+
+
+def quality(d,now):
+    q=d['quote']
+    t=q.get('asof')
+    received=q.get('received')
+    bar=d.get('trigger_bar')
+    closed=bar is not None and bar+60<=now
+    frames=d.get('suite',{}).get('mtf',{})
+    bad=[k for k in ('M1','M5','M15','H1','H4')
+         if not frames.get(k,{}).get('valid') or frames[k]['asof']>now]
+    ok=bool(t and received and isfinite(t) and isfinite(received) and
+            0<t<=received<=now and now-t<=C.MAX_QUOTE_AGE and
+            0<q['bid']<=q['ask'] and closed and now-bar-60<=C.SIGNAL_AGE and not bad)
+    return dict(exchange_timestamp=t,received_timestamp=received,decision_timestamp=now,
+                age_ms=round((now-t)*1000) if t and isfinite(t) else None,
+                source='MEXC_REST',is_closed=closed,missing_frames=bad,
+                quality='OK' if ok else 'UNKNOWN')
+
+
+def context(d):
+    e=d.get('engine')
+    if not e or not d.get('suite') or d['data_quality']['quality']!='OK':return 'UNKNOWN'
+    m=d['suite']['modules']
+    sq=m['Squeeze']['metrics'].get('research_v2',{})
+    if sq.get('expansion'):return 'EXPANSION'
+    if sq.get('compressed'):return 'SQUEEZE'
+    if m['Waves']['metrics']['extreme'] and e['flow']['vector'].startswith('CLIMAX'):
+        return 'EXHAUSTION'
+    trend=d['trend']['regime']
+    if 'BULL' in trend and e['tilt']>0:return 'TREND_UP'
+    if 'BEAR' in trend and e['tilt']<0:return 'TREND_DOWN'
+    return 'RANGE' if abs(e['tilt'])<=C.CHANNEL_TILT else 'TRANSITION'
+
+
+def audit_direction(d,side):
+    e=d['engine']; x=e['sides'][str(side)]
+    missing=[]
+    if not d['oi'].get('valid'):missing.append('oi')
+    if e['flow'].get('basis') is None:missing.append('basis')
+    if e['stable'] is None:missing.append('stable')
+    votes=x['votes']
+    other=e['sides'][str(-side)]['votes']
+    return dict(score=x['score'],supporting_modules=[k for k,v in votes.items() if v],
+                opposing_modules=[k for k,v in votes.items() if not v and other[k]],
+                missing_modules=missing,agreement=sum(votes.values()),
+                unconfirmed=[k for k,v in votes.items() if not v and not other[k] and k not in missing])
+
+
+def transition(a,stage,at):
+    if a.get('current_state')==stage:return
+    a['current_state']=stage
+    a['state_history'].append([at,stage])
+    del a['state_history'][:-32]
+
+
+def advance_setup(a,at,bar,px,hit,reaction,flow,oi,missing,ready,strong):
+    """Only post-touch evidence qualifies. A confirmation belongs to one scenario."""
+    if a['current_state'] in FINAL or bar<=a.get('last_bar',-1) or bar+60>at:return
+    a.update(updated_at=at,last_bar=bar)
+    s=a['direction']
+    if at>=a['expires_at']:
+        transition(a,'EXPIRED',at);return
+    if s*(px-a['invalidation_level'])<=0:
+        a['invalidated_conditions']=['structure']
+        transition(a,'INVALIDATED',at);return
+    marks=a['confirmation_timestamps']
+    for name in ('flow','oi','reaction'):
+        if name in marks and at-marks[name]>min(300,a['expires_at']-a['created_at']):
+            del marks[name]
+    if hit and not a.get('inside',False):
+        a['zone']['tests']+=1
+        marks.clear()
+        marks['touch']=at
+        transition(a,'ZONE_REACHED',at)
+    if hit:a['inside']=True
+    elif px<a['zone']['lo']-a['buffer'] or px>a['zone']['hi']+a['buffer']:a['inside']=False
+    if 'touch' in marks and reaction:
+        if 'reaction' not in marks:transition(a,'REACTION_DETECTED',at)
+        marks.setdefault('reaction',at)
+    if 'reaction' in marks:
+        for k,v in [('flow',flow),('oi',oi)]:
+            if v is True:marks.setdefault(k,at)
+            elif v is False:marks.pop(k,None)
+    a.update(confirmed_conditions=sorted(marks),pending_conditions=list(missing))
+    if 'reaction' not in marks:
+        transition(a,'ZONE_REACHED' if 'touch' in marks else 'ZONE_IDENTIFIED',at)
+    elif not ready or missing or 'flow' not in marks:
+        transition(a,'CONFIRMATION_PENDING',at)
+    else:
+        transition(a,'STRONG' if strong and 'oi' in marks else 'READY',at)
+
+
+def setup(k,name,family,s,z,at,d,atr):
+    center=(z['lo']+z['hi'])/2
+    edge=z['lo'] if s>0 else z['hi']
+    return dict(setup_id=f"{k}/{name}/{family}/{s}/{at}/{center:g}",symbol=k,strategy_id=name,
+        signal_family=family,direction=s,market_regime=d['market_state'],timeframe='M1',
+        created_at=at,updated_at=at,expires_at=at+TTL[family],current_state='ZONE_IDENTIFIED',
+        state_history=[[at,'WATCH'],[at,'DIRECTION_READY'],[at,'ZONE_IDENTIFIED']],
+        zone=dict(z,center=center,tests=0,created_at=at),buffer=.25*atr,
+        invalidation_level=edge-s*C.ATR_BUFFER*atr,confirmed_conditions=[],pending_conditions=[],
+        invalidated_conditions=[],confirmation_timestamps={},entry_plan=None,risk_plan=None,
+        data_quality=d['data_quality']['quality'])
+
+
+def observe(state,k,d,frame,now):
+    d['data_quality']=quality(d,now)
+    d['market_state']=context(d)
+    book=state.setdefault('scenarios',{}).setdefault(k,{})
+    recent=state.setdefault('scenario_log',[])
+    def retire(key,reason):
+        old=book.pop(key)
+        transition(old,reason,now)
+        recent.append([old['setup_id'],now,reason])
+        del recent[:-160]
+    for key,a in list(book.items()):
+        if a['expires_at']<=now:retire(key,'EXPIRED')
+    if not d.get('engine') or not d.get('suite'):return
+    e=d['engine'];suite=d['suite'];bar=frame['m1'][-1];atr=frame['atr']
+    e.update(long_readiness=e['long'],short_readiness=e['short'],
+             direction_audit={str(s):audit_direction(d,s) for s in (1,-1)})
+    tape=suite['tape']
+    if d['market_state']=='UNKNOWN':
+        d['confirmation_source']='UNKNOWN'
+        return
+    flow=tape['delta'] if tape.get('valid') else e['flow']['delta']
+    d['confirmation_source']='DEALS' if tape.get('valid') else 'OHLCV_PROXY'
+    for side,x in e['sides'].items():
+        s=int(side); ev=x['evidence']
+        for name,checks in x['checks'].items():
+            for branch in checks:
+                family=branch['family']; key=f'{name}/{family}/{side}'
+                chosen=next((z for n,f,z in x['choices'] if n==name and f==family),None)
+                loc=LOCATION.get(name,'break' if family=='TV' else 'reversal')
+                z=chosen or ev.get(loc)
+                if not z and name in ('Avenger Flow','Trend Rider','Market Regime'):
+                    near=x['zone']
+                    if near and any(v in near['name'] for v in ('VWAP','FVG','POC','VA')):
+                        z=near
+                a=book.get(key)
+                if a and chosen and (a['zone']['name']!=chosen['name'] or
+                        abs(a['zone']['center']-(chosen['lo']+chosen['hi'])/2)>a['buffer']):
+                    retire(key,'INVALIDATED');a=None
+                if not a:
+                    if not z or not (chosen or (ev['trend'] if family!='CV' else not ev['steep_against'])):continue
+                    a=book[key]=setup(k,name,family,s,z,now,d,atr)
+                zone=a['zone'];r=C.NEAR_ATR*atr
+                touch=bar.l<=zone['hi']+r and bar.h>=zone['lo']-r
+                react=(bar.c-bar.o)*s>0 and s*(bar.c-zone['hi' if s>0 else 'lo'])>=-r*.25
+                same=bool(z and zone['name']==z['name'] and abs(zone['center']-(z['lo']+z['hi'])/2)<=a['buffer'])
+                if same and ev.get(loc) and not a['confirmation_timestamps'].get('touch') and len(frame['m1'])>1:
+                    prev=frame['m1'][-2]
+                    touch=touch or (prev.l<=zone['hi']+r and prev.h>=zone['lo']-r)
+                oi=x['votes']['oi'] if d['oi']['valid'] else None
+                a.update(distance=abs(d['price']-zone['center']),flow_source=d['confirmation_source'])
+                advance_setup(a,now,bar.t,d['price'],touch,react,flow*s>0,oi,
+                              branch['missing'],same and bool(chosen),x['score']>=C.TIER_A)
+                if a['current_state'] in FINAL:
+                    retire(key,a['current_state']);continue
+                c=next((p for p in suite['candidates'] if p['system']==name and p['side']==s and
+                        p['family']==family and p['zone']==chosen),None)
+                a['entry_plan']={i:c.get(i) for i in ('entry','sl','tp','reject')} if c else None
+                a['risk_plan']={i:c.get(i) for i in ('net_rr','cost_r','risk_usdt','reward_usdt')} if c else None
+    if book:
+        def rank(a):
+            return (a['strategy_id']==d.get('system') and a['direction']==d.get('side')
+                    and a['signal_family']==d.get('family'),STAGES.index(a['current_state']),
+                    -a.get('distance',float('inf')))
+        d['scenario']=deepcopy(max(book.values(),key=rank))
+
+
+def thesis(p):
+    sig=p['signal'];e=sig.get('engine') or {};side=str(p['side'])
+    return dict(entry_market_regime=sig.get('market_state') or sig.get('regime'),
+        entry_direction=p['side'],entry_zone=sig.get('zone'),entry_structure=sig.get('abc'),
+        entry_delta=sig.get('entry_flow') or e.get('flow'),entry_oi=sig.get('oi'),
+        entry_vector=(e.get('flow') or {}).get('vector'),entry_readiness=e.get('long' if p['side']>0 else 'short'),
+        entry_confirmations=e.get('sides',{}).get(side,{}).get('votes'),
+        entry_invalidation=p.get('initial_sl'),entry_target=p.get('tp'))
+
+
+def manage_thesis(p,d,now):
+    if 'entry_thesis' not in p:p['entry_thesis']=deepcopy(thesis(p))
+    old=p['entry_thesis'];s=p['side'];e=d.get('engine')
+    health='UNKNOWN';reasons=[]
+    if e and d.get('data_quality',{}).get('quality')=='OK':
+        own=e['sides'][str(s)];opp=e['sides'][str(-s)]
+        zone=old['entry_zone'];px=d['price']
+        tape=d['suite']['tape'];real=tape.get('valid')
+        flow=tape['delta'] if real else e['flow']['delta']
+        waves=d['suite']['modules']['Waves']['metrics']
+        broken=zone and (px-zone['lo' if s>0 else 'hi'])*s<0
+        against=opp['score']>=C.TIER_A and bool(opp['choices'])
+        if broken:reasons.append('ZONE')
+        if opp['votes']['structure']:reasons.append('STRUCTURE')
+        if not own['regime']['allowed']:reasons.append('REGIME')
+        if own['score']<opp['score']:reasons.append('DIRECTION')
+        if flow*s<0:reasons.append('DELTA')
+        if opp['votes']['oi']:reasons.append('OI')
+        if waves['divergence'].get('regular')==-s:reasons.append('DIVERGENCE')
+        if against:reasons.append('OPPOSITE')
+        if (p['tp']-px)*s<=0:reasons.append('TARGET')
+        if old['entry_invalidation'] is not None and (px-old['entry_invalidation'])*s<=0:
+            health='INVALIDATED';reasons.append('INVALIDATION')
+        elif not d['oi'].get('valid') or not real:reasons.append('MISSING')
+        elif broken and opp['votes']['structure'] and flow*s<0:health='INVALIDATED'
+        elif against or len(reasons)>=3:health='AT_RISK'
+        elif reasons or own['score']<(old['entry_readiness'] or 0):health='WEAKENING'
+        elif own['score']>(old['entry_readiness'] or 0) and own['votes']['oi'] and flow*s>0:health='STRONG'
+        else:health='VALID'
+        p['review']=dict(score=own['score'],regime=d['market_state'],delta=flow,
+                         source=d['confirmation_source'],oi=d['oi']['tag'],distance_tp=(p['tp']-px)*s)
+    else:
+        reasons.append('MISSING')
+        p.pop('review',None)
+    history=p.setdefault('health_history',[])
+    if not history or history[-1][1]!=health:
+        history.append([now,health,reasons]);del history[:-100]
+    p.update(health=health,health_reasons=reasons,reviewed_at=now)
+
+
+def link(state,k,p,d,now):
+    sig=p['signal'];key=f"{sig.get('system')}/{sig.get('family')}/{p['side']}"
+    a=state.get('scenarios',{}).get(k,{}).pop(key,None)
+    if a:
+        for stage in ('EXECUTION_PENDING','EXECUTED','MANAGING'):transition(a,stage,now)
+        a['entry_plan']=dict(entry=p['entry'],sl=p['sl'],tp=p['tp'])
+        a['risk_plan']=dict(risk_usdt=p['risk'],net_rr=p['net_rr'],cost_r=p['cost_r'])
+        p['scenario']=a
+        d['scenario']=deepcopy(a)
+    manage_thesis(p,d,now)

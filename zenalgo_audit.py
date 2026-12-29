@@ -49,7 +49,9 @@ def summary(trades):
     fees=sum(p.get("entry_fee",0)+p.get("exit_fee",0) for p in xs)
     impact=sum(p.get("spread_cost",0)+p.get("slippage_cost",0) for p in xs)
     funding=sum(p.get("funding",0) for p in xs)
-    return dict(trades=len(xs),net=eq,wr=100*sum(x>0 for x in nets)/len(xs) if xs else None,
+    wins=[v for v in nets if v>0];losses=[v for v in nets if v<0]
+    return dict(average_win=mean(wins) if wins else None,average_loss=mean(losses) if losses else None,
+                trades=len(xs),net=eq,wr=100*sum(x>0 for x in nets)/len(xs) if xs else None,
                 pf=win/loss if loss else "∞" if win else None,expectancy=mean(nets) if xs else None,
                 avg_r=mean(p['net']/p['risk'] for p in xs) if xs and all(p.get('risk') for p in xs) else None,
                 realized_mdd=mdd,mae=avg("mae"),mfe=avg("mfe"),fees=fees,impact=impact,

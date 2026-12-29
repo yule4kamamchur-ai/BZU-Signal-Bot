@@ -1,7 +1,7 @@
 name: ZenAlgo verification
 on:
   push:
-    branches: ['codex/zenalgo-paper-100', 'codex/bzu-five-systems', 'codex/bzu-complete-suite', 'codex/bzu-basis-coverage', main]
+    branches: ['codex/moon-v3', 'codex/zenalgo-paper-100', 'codex/bzu-five-systems', 'codex/bzu-complete-suite', 'codex/bzu-basis-coverage', main]
   pull_request:
     branches: [main]
 permissions:
@@ -15,6 +15,7 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 -m unittest -v
+      - run: node test_watch.cjs
       - run: python3 zenalgo.py --dir sample --smoke
       - run: node --check multi_scanner.js && node test_dashboard.cjs sample/zenalgo_state.json
         if: hashFiles('test_dashboard.cjs') != ''

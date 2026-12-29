@@ -113,7 +113,7 @@ def decision(bars, data, previous, price, frames=None):
 
 def analyze(bars, quote, prior, macro, cache, spot=None, tape=(), frames=None):
     flow = delta(bars,tape,spot)
-    oi = classify(quote["price"],quote["oi"],prior,flow)
+    oi = classify(quote["price"],quote["oi"],prior,flow) if frames is None else None
     data = dict(trend=trend(bars),macro=macro,flow=flow,oi=oi,atr=atr(bars),
                 channel=channel(bars),fvg=gaps(bars),vwap=vwap(bars),
                 profile=controls(bars,cache),price=quote["price"],bar=bars[-1].t)
