@@ -1684,8 +1684,12 @@ function feedStatus(){
   const now=Date.now(),feedEl=$('feed');
   if(feedEl)feedEl.hidden=true;
   const fresh=lastTick&&now-lastTick<=POLL&&lastMessage&&now-lastMessage<=POLL;
-  $('freshness').className=fresh?'up':'down';
-  $('freshness').textContent=(fresh?'● LIVE · 2с':'ОФЛАЙН')+(lastTick?' · '+source+' · '+((now-lastTick)/1000).toFixed(1)+' с':'');
+  // Nonvisual signal for the deployed feed health check.
+  const probe=$('freshness');
+  if(probe.dataset){
+    probe.dataset.live=fresh?'1':'0';
+    probe.dataset.source=lastTick?source:'';
+  }
   const gaps=received.slice(1).map((x,i)=>x-received[i]);
   $('freshness').title='Оновлень: '+received.length+' · найбільша пауза: '+Math.max(0,...gaps)+' мс · '+wsInfo+' · '+restInfo;
 }

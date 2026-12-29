@@ -66,6 +66,7 @@ setImmediate(async()=>{
     assert.equal(ctx.levels(model,{entry:9,sl:8,tp:10}).length,0);
   }
   console.log('Direction, layers and FVG checks OK');
+  nodes.freshness.dataset={};
   let now=Math.floor(Date.now()/60000)*60000,ws,timerId=0;
   const timers=new Map(),calls=[];
   const c={...ctx,AbortController,Date:class extends Date{static now(){return now;}},
@@ -97,12 +98,12 @@ setImmediate(async()=>{
   assert.equal(calls.length,3);
   assert.ok(calls.every(([time,url],i)=>time===calls[0][0]+2000*i&&url.includes('SUI_USDT?interval=Min1')));
   assert.ok(!nodes.feed||nodes.feed.hidden);
-  assert.match(nodes.freshness.textContent,/REST/);
+  assert.match(nodes.freshness.dataset.source,/REST/);
   await elapse(1000);
   ws.onmessage({data:JSON.stringify({channel:'push.kline',symbol:'SUI_USDT',data:{interval:'Min1',t:Math.floor(now/60000)*60,o:10,h:12,l:9,c:10.5}})});
   await elapse(1000);
   assert.equal(calls.length,3);
-  assert.match(nodes.freshness.textContent,/WS/);
+  assert.match(nodes.freshness.dataset.source,/WS/);
   await elapse(700);
   const push=(channel,data)=>ws.onmessage({data:JSON.stringify({channel,symbol:'SUI_USDT',ts:now,data})});
   push('push.ticker',{lastPrice:13});

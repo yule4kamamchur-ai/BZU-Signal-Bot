@@ -33,11 +33,11 @@ const assert=require('node:assert/strict');
   await page.mouse.move(x,y);await page.mouse.wheel(0,-180);
   await page.mouse.move(box.x+box.width-30,y);await page.mouse.down();await page.mouse.move(box.x+box.width-30,y+65,{steps:8});await page.mouse.up();
   await page.mouse.move(1,1);
+  assert.equal(await page.locator('#freshness').isVisible(),false);
   let live=0;
   for(let i=0;i<40;i++){
     await page.waitForTimeout(500);
-    const label=await page.locator('#freshness').innerText();
-    if(/LIVE · 2с/.test(label))live++;
+    if(await page.locator('#freshness').getAttribute('data-live')==='1')live++;
     prices.add((await page.locator('#ohlc').innerText()).split(' C ').pop());
   }
   console.log('Pages sample',JSON.stringify({live,counts,prices:[...prices],timing:await page.locator('#freshness').getAttribute('title'),errors}));
