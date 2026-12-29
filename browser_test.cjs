@@ -38,6 +38,11 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
   await l.click();assert.notEqual(await l.getAttribute('aria-pressed'),v);await l.click();
  }
  await page.click('[data-symbol="LINK_USDT"]');
+ await page.click('#systems summary');
+ for(const system of ['Avenger Flow','Sniper Entry','Five Elements','Market Regime','Breakout Expansion']){
+   assert.ok((await page.locator('#systems').innerText()).includes(system));
+ }
+ assert.match(await page.locator('.bz-score').innerText(),/LONG .*%.*SHORT/s);
  await page.click('#ms-daily-total-btn');await page.click('#ms-history-close');
  await page.click('#ms-chart-fullscreen');await page.click('#ms-chart-fullscreen');
  assert.deepEqual(errors,[]);

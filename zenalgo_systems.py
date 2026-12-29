@@ -80,8 +80,8 @@ def regime(macro,h1,h4,vein,s):
     votes=[market*s,sign(rotation)*s,sign(h4[-1].c-mean(x.c for x in h4[-C.AVG:]))*s,
            sign(h1[-1].c-vein)*s,int(breadth>=C.BREADTH)]
     score=sum(votes)
-    return dict(score=score,allowed=score>-3,risk=C.RISK_TARGET if score>=2 else C.RISK_MIN+.15,
-                mode="ALIGNED" if score>=2 else "DEFENSIVE" if score>-3 else "BLOCK")
+    return dict(score=score,allowed=score>C.REGIME_FLOOR,risk=C.RISK_TARGET if score>=C.REGIME_ALIGNED else C.DEFENSIVE_RISK,
+                mode="ALIGNED" if score>=C.REGIME_ALIGNED else "DEFENSIVE" if score>C.REGIME_FLOOR else "BLOCK")
 
 
 def elements(p,oi,stable,direction,structure,value,relative,s):
@@ -139,9 +139,9 @@ def routes(x):
         out.append(("Five Elements","TV",x["break"]))
     if x["reversal"] and x["pressure"] and x["divergence"] and not x["steep_against"]:
         out.append(("Five Elements","CV",x["reversal"]))
-    if x["trend"] and x["value"] and x["pullback"] and x["pressure"] and x["shift"]:
+    if x["trend"] and x.get("stack",True) and x["value"] and x["pullback"] and x["pressure"] and x["shift"]:
         out.append(("Avenger Flow","PBV",x["value"]))
-    if x["sniper"] and x["pressure"] and x["detector"] and not x["steep_against"]:
+    if x["sniper"] and (x["trend"] or x["divergence"]) and x["pressure"] and x["detector"] and not x["steep_against"]:
         out.append(("Sniper Entry","PBV" if x["trend"] else "CV",x["sniper"]))
     if x["release"] and x["pressure"] and x["wave"] and not x["steep_against"]:
         out.append(("Breakout Expansion","TV" if x["trend"] else "CV",x["release"]))
@@ -172,7 +172,11 @@ def triggers(d,f,p,s,trend,r,tilt):
     pullback=(leg.c-five[-2].c)*s<0 or (a.c-m[-5].c)*s<0
     pressure=p["flow"]*s>0 and p["delta"]*s>0
     edge_zone=line("M5",edge)
-    breaking=leg.c*s>edge*s and prior[-1].c*s<=edge*s and near(edge_zone)
+    # Accept the impulse close or the first clean return, not every nearby bar.
+    after=[t for t in m[:-1] if t.t>=leg.t+300]
+    clean=all(s*(extreme(t)-edge)>r for t in after)
+    breaking=(leg.c*s>edge*s and prior[-1].c*s<=edge*s and near(edge_zone) and
+              (b.t==leg.t+240 or clean))
     session=[y for xs in f["sessions"].values() for y in xs]
     sniper=None
     for z in hits:
@@ -190,7 +194,8 @@ def triggers(d,f,p,s,trend,r,tilt):
     release=(breaking and aligned and high-low<=C.COMPRESSION_WIDTH*f["atr"] and
              s*(leg.c-prior[-1].c)>=C.RELEASE_ROC*f["atr"] and basis_ok and
              p["volume"]>=C.EXPANSION_VOLUME)
-    features={"trend":trend,"value":value,"pullback":pullback,"pressure":pressure,
+    stack=sum((d["price"]-v)*s>=-r for v in d["vwap"]["anchors"].values())>=2
+    features={"stack":stack,"trend":trend,"value":value,"pullback":pullback,"pressure":pressure,
               "shift":divergence or p["cross"]==s or s*signed(a)<=0 or s*p["wave"]>0,
               "break":edge_zone if breaking else None,"reversal":reverse,"divergence":divergence,
               "steep_against":tilt*s < -C.CHANNEL_TILT,
@@ -217,7 +222,7 @@ def geometry(d,f,z,s,route):
         if s*(b-x)>0 and s*(a-b)>0:
             pairs.append((x,a))
             break
-    if route=="Breakout Expansion":
+    if z.get("name")=="M5" or route=="Breakout Expansion":
         leg=f["m5"][-C.COMPRESSION-1:-1]
         x=min(t.l for t in leg) if s>0 else max(t.h for t in leg)
         a=f["m5"][-1].h if s>0 else f["m5"][-1].l
@@ -235,7 +240,7 @@ def geometry(d,f,z,s,route):
     stop=anchor-s*C.ATR_BUFFER*f["atr"]
     levels=[("ABC "+str(k),v) for k,v in zip(C.ABC,projections)]
     # Do not skip an opposing confirmed structural level to manufacture RR.
-    if route=="Breakout Expansion":
+    if z.get("name")=="M5" or route=="Breakout Expansion":
         for key,control in f["controls"].items():
             if control:
                 levels.extend((key+" "+k,control[k]) for k in ("POC","VAH","VAL"))
@@ -254,7 +259,7 @@ def geometry(d,f,z,s,route):
 def evaluate(h1,d,f):
     from zenalgo_engine import atr
     m=f["m1"]
-    if len(f["m15"])<C.DELTA_LENGTH or len(h1)<4*(C.AVG+1):
+    if len(f["m15"])<C.DELTA_LENGTH or len(h1)<4*(C.AVG+1) or not sum(b.v for b in f["m1"][-C.DELTA_LENGTH:]):
         return dict(status="CHOP_NEUTRAL",reason="WARMUP")
     h4=roll(h1,14400,3600)
     h4avg=mean(b.c for b in h4[-C.AVG:])
@@ -287,6 +292,8 @@ def evaluate(h1,d,f):
                 sessions=f["sessions"],stable=f["stable"],anchors=anchors,vein=vein,
                 h4_avg=h4avg,tilt=tilt,ranger=[mid-f["sd"],mid,mid+f["sd"]],
                 sides={str(k):v for k,v in results.items()})
+    report["tier"]="A" if best["score"]>=C.TIER_A else "B" if best["score"]>=C.TIER_B else "C"
+    report["ready"]=False
     base=dict(engine=report,trigger_bar=m[-1].t)
     if best["veto"]:
         return dict(base,status="CHOP_NEUTRAL",reason=best["veto"])
@@ -297,15 +304,20 @@ def evaluate(h1,d,f):
         return dict(base,status="WAIT_CONFIRM",reason="REGIME")
     if abs(px-m[-1].c)>C.MAX_SIGNAL_DRIFT*f["atr"]:
         return dict(base,status="WAIT_CONFIRM",reason="DRIFT")
+    report["ready"]=True
     if not best["choices"]:
         return dict(base,status="WAIT_CONFIRM" if best["evidence"]["value"] else "WAIT_AREA")
     candidates=[]
     for route,family,z in best["choices"]:
+        if (px-z["lo" if win>0 else "hi"])*win<0:
+            continue
         g=geometry(d,f,z,win,route)
         if g:
             candidates.append(dict(base,**g,zone=z,system=route,family=family,
+                              setup_bar=f["m5"][-1].t if z["name"]=="M5" else m[-1].t,
                               proof=family,status="READY",risk_target=best["regime"]["risk"]))
     if not candidates:
         return dict(base,status="WAIT_CONFIRM",reason="NO_STRUCTURE")
     # Prefer confluence with a Grid retracement. One candidate per instrument.
-    return max(candidates,key=lambda x:(x["grid_match"],-abs(px-x["abc"][2])))
+    return max(candidates,key=lambda x:(x["grid_match"],x["system"]=="Breakout Expansion",
+                                        -abs(px-x["abc"][2])))

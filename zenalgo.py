@@ -122,10 +122,11 @@ def cycle(state, feed, manual=None):
         return max(engine.get("long",0),engine.get("short",0))
     for k,d in sorted(rows.items(),key=readiness,reverse=True):
         trigger=d.get("trigger_bar",d["bar"])
+        setup=d.get("setup_bar",trigger)
         if k in positions:
             d.update(status="IN_TRADE")
         elif d["status"]=="READY":
-            if k in closed or state["used"].get(k)==trigger:
+            if k in closed or state["used"].get(k)==setup:
                 d.update(status="WAIT_CONFIRM",reason="USED")
             elif feed.now-trigger-(60 if "trigger_bar" in d else C.BAR_SECONDS)>(C.CYCLE_SECONDS if "trigger_bar" in d else C.SIGNAL_AGE):
                 d.update(status="WAIT_CONFIRM",reason="STALE_SIGNAL")
@@ -137,7 +138,7 @@ def cycle(state, feed, manual=None):
                     p.update(symbol=k,opened=feed.now,checked=feed.now,signal=snapshot(d))
                     p["unrealized"] = exit_value(p,(quotes[k]["ask"]+quotes[k]["bid"])/2,quotes[k])[2]
                     positions[k] = p
-                    state["used"][k] = trigger
+                    state["used"][k] = setup
                     d["status"] = "IN_TRADE"
                 else:
                     d.update(status="WAIT_CONFIRM",reason=d.get("reject","SIZE_OR_COST"))

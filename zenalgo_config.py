@@ -55,3 +55,7 @@ GRID = (.382,.5,.618)
 ABC = (1.,1.272,1.618)
 WEIGHTS = dict(volume=12,delta=18,oi=12,basis=8,stable=5,trend=15,
                structure=10,value=10,relative=5,vector=5)
+DEFENSIVE_RISK, REGIME_FLOOR, REGIME_ALIGNED = 2.15, -3, 2
+TIER_A, TIER_B = 85, 75
+if sum(WEIGHTS.values())!=100 or not RISK_MIN<=DEFENSIVE_RISK<=RISK_TARGET:
+    raise ValueError("invalid system configuration")

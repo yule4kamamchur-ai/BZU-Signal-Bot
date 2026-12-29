@@ -234,8 +234,31 @@
   }
 
   function renderSelectedPanel(chosen, decision, updateChart=true){
-    const keep=$('details')?.open;
+    const keep=$('details')?.open,keepSystems=$('systems')?.open;
     renderHighlight(chosen,decision);
+    const row=latestData.zen.rows[chosen.symbol],e=row.engine;
+    if(e){
+      const side=row.side||(e.long>=e.short?1:-1),x=e.sides[String(side)],a=x.evidence;
+      const signal=latestData.zen.positions[chosen.symbol]?.signal||row;
+      const family={PBV:'відкат',TV:'продовження',CV:'розворот'}[signal.family];
+      const note=signal.system?signal.system+' · '+signal.family+' · '+family:'';
+      const status=name=>x.choices.some(c=>c[0]===name)?'Є реакція':'Очікування';
+      const table=[
+        ['Напрямок оцінки',direction(side)],['Готовність',e.ready?'Умови узгоджено · '+e.tier:'Очікуємо'],
+        ['Сесії',Object.keys(e.sessions).join(' + ')||'Між сесіями'],
+        ['Market Regime',x.regime.allowed?'Ризик до '+amt(x.regime.risk)+' USDT':'Вхід заблоковано'],
+        ['Five Elements',status('Five Elements')+' · '+Object.values(x.votes).filter(Boolean).length+' з 10 умов'],
+        ['Avenger Flow',a.trend?status('Avenger Flow'):'Немає тренду за H4 / H1'],
+        ['Sniper Entry',e.sessions.EU||e.sessions.US?status('Sniper Entry'):'Поза сесією Європи / США'],
+        ['Breakout Expansion',e.flow.z==null?'Немає повного базису':status('Breakout Expansion')],
+        ['Потік M1',e.flow.spot?'MEXC спот і ф’ючерс':'Лише ф’ючерс'],
+        ['Δ14 M1',fmt(e.flow.cumulative,2)],['Відхилення базису',fmt(e.flow.z,2)],
+        ['Композит VWAP',Object.keys(e.anchors).length+' з 6 · '+fmt(e.vein)],
+        ['Інтервал OI',row.oi.bars+' хв'],['Джерело цілі',signal.target_source||'—'],
+        ['Чистий RR',fmt(signal.net_rr,2)],['ABC',signal.abc?.map(v=>fmt(v)).join(' → ')||'—']];
+      $('ms-highlight').insertAdjacentHTML('beforeend','<div class="bz-score"><b>LONG '+e.long+'%</b><b>SHORT '+e.short+'%</b><span>'+esc(note)+'</span></div>'+
+        '<details id="systems" '+(keepSystems?'open':'')+'><summary>Системи · узгодженість умов</summary>'+fields(table)+'</details>');
+    }
     $('ms-highlight').insertAdjacentHTML('beforeend','<details id="details" '+(keep?'open':'')+'><summary>Деталі ZenAlgo</summary>'+fields(indicators(latestData.zen.rows[chosen.symbol]))+'</details>');
     const debug = $('ms-signal-debug');
     if (debug) debug.innerHTML = `<p class="ms-portfolio">${escapeHtml(chosen.label)} · внутрішній бал ${escapeHtml(chosen.score ?? '—')}/100 (не ймовірність)</p><p class="ms-portfolio">${escapeHtml(chosen.reason_ua || '')}</p>${directionPanel(chosen)}`;
@@ -1092,7 +1115,7 @@ function indicators(d) {
     ['MA / AVG Squeeze',t.regime+' · '+t.squeeze],
     ['Crypto Trend',d.macro.tag],
     ['OI / Δ OI',fmt(o.oi,0)+' · '+oiText(o)],
-    ['Δ14 / PVSRA',fmt(f.cumulative,2)+' · '+f.vector],
+    ['Δ14 H1 / PVSRA',fmt(f.cumulative,2)+' · '+f.vector],
     ['Spot / Perp · Δ', (f.spot_ratio==null?'Perp only':fmt(f.spot_ratio,4))+' · '+f.source],
     ['VWAP',level(n.vwap)],['Golden Vein',fmt(n.vein)],['nPOC',level(n.npoc)],
     ['Канал · LOC',fmt(c?.LOC)],['VAH / VAL',fmt(c?.VAH)+' / '+fmt(c?.VAL)],
@@ -1116,7 +1139,10 @@ function verdict(d,p){
   return [direction(side)+' · '+action+target,reason];
 }
 function explain(d) {
-  const reasons={NET_TP:'Ціль не покриває витрат',COST_R:'Витрати понад 0,20R',SIZE:'Обсяг поза лімітом ризику',SL:'Непридатний стоп',MARGIN:'Недостатня маржа',SLOTS:'Обидві позиції зайняті',USED:'Цей сигнал уже використано',STALE_SIGNAL:'Сигнал застарів',SIZE_OR_COST:'Ризик або витрати завеликі',NO_STRUCTURE:'Немає надійної цілі чи стопа'};
+  const reasons={READINESS:'Недостатня перевага одного напрямку',REGIME:'Ринок проти цього напрямку',
+    OI_WARMUP:'Очікуємо суміжні зрізи OI',LOW_VOLUME:'Замалий обсяг M1',WARMUP:'Бракує закритих свічок',
+    BASIS:'Завелика різниця між спотом і ф’ючерсом',STABLE:'Відхилення USDC/USDT',
+    DRIFT:'Ціна відійшла від сигналу',NET_RR:'Чистий RR нижче 1,5',NET_TP:'Ціль не покриває витрат',COST_R:'Витрати понад 0,20R',SIZE:'Обсяг поза лімітом ризику',SL:'Непридатний стоп',MARGIN:'Недостатня маржа',SLOTS:'Обидві позиції зайняті',USED:'Цей сигнал уже використано',STALE_SIGNAL:'Сигнал застарів',SIZE_OR_COST:'Ризик або витрати завеликі',NO_STRUCTURE:'Немає надійної цілі чи стопа'};
   if(d.status==='IN_TRADE') return ['У позиції','Бот супроводжує угоду'];
   if(d.status==='READY') return ['Готово до входу','Сигнал підтверджено'];
   if(d.reason) return ['Не входимо',reasons[d.reason]||'Умови входу не виконані'];
@@ -1177,7 +1203,11 @@ function levelSet(d,p){
   }
   if(layers.has('vein')){
     for(const [k,x] of Object.entries(v.anchors))if(k!=='D'||!layers.has('base'))line(x,k+' VWAP','#c6a9ff');
-    line(v.vein,'Golden Vein','#ffce52');
+    line(v.vein,'VWAP D/W/M','#ffce52');
+    if(d.engine){
+      for(const k of ['Q','S','Y'])if(d.engine.anchors[k])line(d.engine.anchors[k],k+' VWAP','#b6aaef');
+      line(d.engine.vein,'Golden Vein','#ffe559');
+    }else line(v.vein,'Golden Vein','#ffce52');
     v.bands.forEach((x,i)=>line(x,(i%2?'+':'−')+(1+Math.floor(i/2))+'σ','#eeb751'));
   }
   if(layers.has('profile')){

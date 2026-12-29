@@ -58,6 +58,18 @@ class Systems(unittest.TestCase):
         self.assertFalse(regime(macro,bars,bars,10,-1)["allowed"])
         self.assertTrue(regime(macro,bars,bars,10,1)["allowed"])
 
+    def test_new_extreme(self):
+        for side in (1,-1):
+            bars=[Bar(i*300,100,100.1,99.9,100,1) for i in range(12)]
+            bars.append(Bar(3600,100,100.5,99.5,100+.4*side,1))
+            f=dict(m5=bars,m15=[],h1=[],atr=.4,controls={})
+            z=dict(name="M5",lo=100+.1*side,hi=100+.1*side)
+            d=dict(price=100+.11*side)
+            plan=geometry(d,f,z,side,"Five Elements")
+            self.assertAlmostEqual(plan["tp"],100+.7*side)
+            f["controls"]["W"]=dict(POC=100+.3*side,VAH=101,VAL=99)
+            self.assertAlmostEqual(geometry(d,f,z,side,"Five Elements")["tp"],100+.3*side)
+
     def test_reject_bad_geometry(self):
         for side,entry,sl,tp,tick in [(1,7.717,7.375,7.73,.001),(-1,59.29,59.53,59.16,.01)]:
             q=dict(bid=entry,ask=entry,tick=tick,fee=0,max_lev=5,contract=.1,max_qty=1e5,min_qty=1,step=1)
