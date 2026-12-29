@@ -21,3 +21,20 @@ class DashboardTest(unittest.TestCase):
         far = Bar(3,12,13,11,12,1)
         for b,n in [(near,1),(far,2)]:
             self.assertEqual(historical('VWAP',10,[hit,b,hit,hit])['touch_count'],n)
+
+    def test_journal_once(self):
+        from zenalgo_adapter import journal
+        p=dict(symbol="SOL_USDT",opened=1,side=-1,entry=10,sl=11,initial_sl=11)
+        s=dict(updated=1,positions={"SOL_USDT":p},closed=[])
+        journal(s)
+        p.update(sl=9.9,stop_reason="BE_STOP")
+        s.update(updated=2)
+        journal(s)
+        p.update(sl=9.8,stop_reason="PROFIT_LOCK_STOP")
+        s.update(updated=3)
+        journal(s)
+        p.update(closed=4,reason="PROFIT_LOCK_STOP",net=.1)
+        s.update(positions={},closed=[p],updated=4)
+        journal(s)
+        journal(s)
+        self.assertEqual([e["kind"] for e in s["notifications"]],["entry","action","action","win"])

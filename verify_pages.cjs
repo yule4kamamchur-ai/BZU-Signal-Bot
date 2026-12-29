@@ -1,0 +1,41 @@
+// Observe the deployed terminal in stock Chrome. No injected prices or orders.
+const {chromium}=require('playwright-core');
+const assert=require('node:assert/strict');
+(async()=>{
+ const browser=await chromium.launch({executablePath:process.env.CHROME});
+ try{
+  const page=await browser.newPage({viewport:{width:1440,height:1000}});
+  const errors=[],counts={},prices=new Set();
+  page.on('pageerror',e=>errors.push(e.message));
+  page.on('websocket',socket=>socket.on('framereceived',({payload})=>{
+    try{
+      const m=JSON.parse(payload);
+      if(m.channel?.startsWith('push.'))counts[m.channel]=(counts[m.channel]||0)+1;
+    }catch{}
+  }));
+  await page.goto(process.env.PAGE+'?v='+Date.now());
+  await page.waitForSelector('#ms-chart canvas');
+  assert.equal(await page.locator('.ms-row').count(),7);
+  console.log(await page.locator('#ms-updated').innerText());
+  await page.click('#ms-chart-fullscreen');
+  for(const k of ['base','vein','profile','channel','trade','fvg']){
+    const l=page.locator('[data-layer="'+k+'"]'),prev=await l.getAttribute('aria-pressed');
+    await l.click();assert.notEqual(await l.getAttribute('aria-pressed'),prev);await l.click();
+  }
+  const box=await page.locator('#ms-chart').boundingBox();
+  const x=box.x+box.width/2,y=box.y+box.height/2;
+  await page.mouse.move(x,y);await page.mouse.wheel(0,-180);
+  await page.mouse.move(box.x+box.width-30,y);await page.mouse.down();await page.mouse.move(box.x+box.width-30,y+65,{steps:8});await page.mouse.up();
+  await page.mouse.move(1,1);
+  let live=0;
+  for(let i=0;i<40;i++){
+    await page.waitForTimeout(500);
+    const label=await page.locator('#feed').innerText();
+    if(label.includes('LIVE'))live++;
+    prices.add((await page.locator('#ohlc').innerText()).split(' C ').pop());
+  }
+  console.log('Pages sample',JSON.stringify({live,counts,prices:[...prices],timing:await page.locator('#freshness').getAttribute('title'),errors}));
+  assert.deepEqual(errors,[]);
+  if(!live)console.log('::warning::No live update observed in this browser');
+ }finally{await browser.close()}
+})().catch(e=>{console.error(e);process.exitCode=1});

@@ -62,3 +62,14 @@ jobs:
                   time.sleep(6)
           PY
 
+  browser:
+    needs: pages
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          npm install --no-save --ignore-scripts playwright-core@1.55.0
+          PAGE="https://yule4kamamchur-ai.github.io/BZU-Signal-Bot/" CHROME=$(which google-chrome) node verify_pages.cjs
