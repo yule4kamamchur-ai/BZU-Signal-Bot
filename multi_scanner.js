@@ -282,7 +282,7 @@
 
   function renderMeta(data){
     const s=data.zen,age=Math.max(0,Math.floor(Date.now()/1000)-s.updated);
-    $('ms-updated').textContent='Аналіз '+date(s.updated)+' Київ · Вік зрізу '+Math.floor(age/60)+' хв '+age%60+' с · цикл 2 хв · '+data.instruments.length+'/'+s.expected+(age>=120?' · очікуємо зріз':' · через '+(120-age)+' с');
+    $('ms-updated').textContent='Аналіз '+date(s.updated)+' Київ · Вік зрізу '+Math.floor(age/60)+' хв '+age%60+' с · цикл 2 хв · '+data.instruments.length+'/'+s.expected+(age>180?' · ⚠ аналіз затримано':age>=120?' · очікуємо зріз':' · через '+(120-age)+' с');
     $('ms-btc-pill').textContent=macroLabels[data.zen.rows[data.instruments[0].symbol].macro.tag]||'Змішаний ринок';
     $('wallet').textContent='Баланс '+amt(s.stats.balance);
     $('equity').textContent='Equity '+amt(s.stats.equity)+' · PnL '+amt(s.stats.pnl);
@@ -931,6 +931,7 @@
   // Prefer the direct committed state, not two multi-hundred-KB downloads.
   // The small event index stays on a 3s cadence. Probe the standby regularly
   // and immediately on a failed/stale primary; only a full snapshot can alert.
+  let nextApiProbe=0;
   let eventPollLoading=false,lastFullPoll=0,lastEventSuccess=0;
   const EVENT_URL='./multi_scanner_events.json';
   const RAW_EVENT_URL=/^https:\/\/raw\.githubusercontent\.com\//.test(RAW_STATE_URL)?RAW_STATE_URL.replace(/multi_scanner_state\.json(?=\?|$)/,'multi_scanner_events.json'):'';
@@ -973,7 +974,7 @@
       }
       // An index is only a hint. Never render a trade from this compact file.
       const late=latestData&&Date.now()-Number(latestData.updated_ts||0)>=Number(latestData.health?.expected_interval_sec||300)*1000;
-      if(changed||!latestData||fallback)await loadScannerState(source.label,changed?newest:null,!healthy||Boolean(late));
+      if(changed||!latestData||fallback||(late&&Date.now()-lastFullPoll>=9000))await loadScannerState(source.label,changed?newest:null,!healthy||Boolean(late));
     }finally{eventPollLoading=false;}
   }
 
@@ -982,11 +983,11 @@
     scanLoading = true;lastFullPoll=Date.now();
     const endpoints=orderedStateSources(preferred),previous=latestData;
     let success=0;const failures=[];
-    async function poll({url,label}) {
+    async function poll({url,label,headers}) {
       const requestedAt=Date.now();
       const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),6000);
       try {
-        const response=await fetch(`${url}${url.includes('?')?'&':'?'}t=${Math.floor(Date.now()/3000)}`,{cache:'no-store',signal:controller.signal,credentials:'omit'});
+        const response=await fetch(`${url}${url.includes('?')?'&':'?'}t=${Math.floor(Date.now()/3000)}`,{cache:'no-store',headers,signal:controller.signal,credentials:'omit'});
         if(!response.ok)throw new Error(`HTTP ${response.status}`);
         const data=await response.json();
         if(data.main_profile!=='ZENALGO')throw new Error('Очікуємо зріз ZenAlgo');
@@ -996,6 +997,9 @@
         if(!latestData||compareSnapshot(data,latestData)>0){
           const receivedAt=Date.now(),ready=Number(data.dashboard_delivery?.state_ready_ts||0);
           deliveryMetrics={revision:snapshotClock(data),downloadMs:Math.max(0,receivedAt-requestedAt),readyAgeMs:ready>0&&receivedAt>=ready?receivedAt-ready:null,telegramDeltaMs:Number(data.dashboard_delivery?.telegram_api_done_ts)>0?receivedAt-Number(data.dashboard_delivery.telegram_api_done_ts):null,indexToStateMs:eventSeen?.revision===snapshotClock(data)?Math.max(0,receivedAt-eventSeen.at):null};
+          for(const item of data.instruments){
+            if((livePriceTs[item.symbol]||0)<data.updated_ts)delete livePrices[item.symbol];
+          }
           latestData=data;snapshotSource=label;scannerFetchError=false;preferredStateLabel=label;
           checkSlotAlerts(latestData);renderAll(true);
         }
@@ -1007,6 +1011,18 @@
       const first=await poll(endpoints[0]);
       const stale=first&&(!Number(first.updated_ts)||Date.now()-Number(first.updated_ts)>(Number(first.health?.expected_interval_sec||300)+60)*1000||['FAILED_DATA','FAILED_CYCLE'].includes(first.health?.status));
       if(endpoints[1]&&(!first||stale||(target&&compareSnapshot(first,target)<0)||(previous&&compareSnapshot(first,previous)<0)||(checkStandby&&compareSnapshot(first,previous)<=0)))await poll(endpoints[1]);
+      // Raw and Pages can both be cached. Limit API fallback to one call per
+      // 90s and share the cooldown across tabs on this origin.
+      if(RAW_STATE_URL && location.hostname==='yule4kamamchur-ai.github.io' &&
+         (!latestData || Date.now()-snapshotClock(latestData)>133000)){
+        try{nextApiProbe=Math.max(nextApiProbe,Number(localStorage.getItem('bzu-next-api'))||0)}catch{}
+        if(Date.now()>=nextApiProbe){
+          nextApiProbe=Date.now()+90000;
+          try{localStorage.setItem('bzu-next-api',String(nextApiProbe))}catch{}
+          await poll({label:'GitHub API',headers:{Accept:'application/vnd.github.raw+json'},
+            url:'https://api.github.com/repos/yule4kamamchur-ai/BZU-Signal-Bot/contents/multi_scanner_state.json?ref=zenalgo-state'});
+        }
+      }
       scannerFetchError=success===0;fetchDetails=failures.join('\n');
       if(latestData)refreshDecisionStatus();
       else{const el=$('ms-updated');if(el)el.textContent='⚠ Немає зліпка MEXC — перевірте worker / GitHub Actions';}
@@ -1232,7 +1248,7 @@ function redrawLayers(){
 }
 const kyiv=new Intl.DateTimeFormat('uk-UA',{timeZone:'Europe/Kyiv',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
 const kyivDay=new Intl.DateTimeFormat('uk-UA',{timeZone:'Europe/Kyiv',day:'2-digit',month:'2-digit'});
-let markers,chart,series,drawnKey,drawnState,priceLines=[],rangeLevels=[],lastBar,hover,hasHistory=false;
+let paintedMarkerState,paintedTrade,paintedBar,markers,chart,series,drawnKey,drawnState,priceLines=[],rangeLevels=[],lastBar,hover,hasHistory=false;
 const candle=([time,open,high,low,close])=>({time,open,high,low,close});
 function info(b){
   if(b)$('ohlc').textContent=date(b.time)+' Київ · O '+b.open+' H '+b.high+' L '+b.low+' C '+b.close;
@@ -1302,7 +1318,8 @@ function paint(history=false){
   if(changed||history===true)series.setData(bars.map(candle));
   else series.update(lastBar);
   if(changed||(!hasHistory&&bars.length>1))home();
-  if(LightweightCharts.createSeriesMarkers){
+  if(LightweightCharts.createSeriesMarkers&&(changed||history||paintedMarkerState!==state||paintedTrade!==layers.has('trade')||paintedBar!==lastBar.time)){
+    paintedMarkerState=state;paintedTrade=layers.has('trade');paintedBar=lastBar.time;
     const p=state.positions[selected];
     if(!markers)markers=LightweightCharts.createSeriesMarkers(series,[]);
     const t=p&&bars.findLast(b=>b[0]<=p.opened&&p.opened<b[0]+times[tf][1]);
@@ -1321,7 +1338,7 @@ function mergeBars(data){
   const byTime=new Map(data.map(b=>[b[0],b]));
   for(const b of bars)if(!byTime.has(b[0]))byTime.set(b[0],b);
   bars=[...byTime.values()].sort((a,b)=>a[0]-b[0]).slice(-400);
-  if(bars.length){quote(bars.at(-1)[4]);paint(true);}
+  if(bars.length)paint(true);
 }
 const POLL=2000, restCache=new Map();
 let pollTimer,restController,cooldown=0,source='',lastWs=0,received=[],restHost="contract",restInfo="",wsInfo="";
@@ -1335,7 +1352,15 @@ function feedStatus(){
 }
 function connect(force=false){
   const key=selected+tf;
-  if(!force&&key===liveKey){if(bars.length)quote(bars.at(-1)[4]);paint();return;}
+  if(!force&&key===liveKey){
+    const b=bars.at(-1),stamp=state.updated,d=state.rows[selected];
+    // Older REST history must never become a live quote. Apply only a newer
+    // snapshot inside the same candle, without advancing the LIVE clock.
+    if(b&&stamp*1000>lastTick&&b[0]<=stamp&&stamp<b[0]+times[tf][1]){
+      b[4]=d.price;b[2]=Math.max(b[2],d.price);b[3]=Math.min(b[3],d.price);
+    }
+    paint();return;
+  }
   const id=++epoch,symbol=selected,[interval,step]=times[tf];
   if(socket)socket.close();
   if(pollTimer)clearTimeout(pollTimer);
