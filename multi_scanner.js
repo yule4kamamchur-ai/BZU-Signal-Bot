@@ -1333,6 +1333,8 @@ function drawSuite(ctx,size){
   const valid=(...a)=>a.every(Number.isFinite);
   function segment(t1,v1,t2,v2,color,dash=false){
     const a=x(t1),b=y(v1),c=x(t2),e=y(v2);if(!valid(a,b,c,e))return;
+    if(Math.max(Math.abs(a),Math.abs(b),Math.abs(c),Math.abs(e))>10000)return;
+    if((a<0&&c<0)||(a>size.width&&c>size.width)||(b<0&&e<0)||(b>size.height&&e>size.height))return;
     ctx.strokeStyle=color;ctx.lineWidth=.8;ctx.setLineDash(dash?[3,4]:[]);
     ctx.beginPath();ctx.moveTo(a,b);ctx.lineTo(c,e);ctx.stroke();ctx.setLineDash([]);
   }
@@ -1358,18 +1360,19 @@ function drawSuite(ctx,size){
     const shade=chosen.side>0?'#5bceb0':'#e78294';
     for(let i=1;i<pts.length;i++)segment(pts[i-1][0],pts[i-1][1],pts[i][0],pts[i][1],shade);
     for(const [t,v,k] of pts){const a=x(t),b=y(v);if(valid(a,b)){ctx.fillStyle=shade;ctx.font='11px sans-serif';ctx.fillText(k,a+4,b-5);}}
-    if(g.grid?.length){
-      const pocket=g.grid.slice(1);
-      box(pts[1][0],future,Math.min(...pocket),Math.max(...pocket),'#d7af63','Зона відкату');
-      for(const [i,v] of g.grid.entries())segment(pts[1][0],v,future,v,'#cbb27d',true);
-      for(const v of g.targets||[])segment(pts[2][0],v,future,v,shade,true);
+    if(g.grid?.length&&pts.length>=2){
+      const pocket=g.grid.slice(1),pivotTime=pts[1][0],targetTime=(pts[2]||pts[1])[0];
+      box(pivotTime,future,Math.min(...pocket),Math.max(...pocket),'#d7af63','Зона відкату');
+      for(const v of g.grid)segment(pivotTime,v,future,v,'#cbb27d',true);
+      for(const v of g.targets||[])segment(targetTime,v,future,v,shade,true);
     }
   }
-  if((layers.has('channel')||indicatorChoice==='Channel')&&s.channel){
-    const ch=s.channel,a=s.channel_start,b=s.channel_end;
+  if((layers.has('channel')||indicatorChoice==='Channel')&&s.channel&&Number.isFinite(s.channel_start)&&Number.isFinite(s.channel_end)&&s.channel_end>s.channel_start){
+    const ch=s.channel,a=s.channel_start,b=s.channel_end,step=s.channel_step||900;
     for(const key of ['VAH','LOC','VAL']){
-      const v=ch[key];segment(a,v-(b-a)/300*ch.slope,b,v,'#72bdcf',key==='LOC');
-      segment(b,v,future,v+(future-b)/300*ch.slope,'#72bdcf',true);
+      const v=ch[key];if(!Number.isFinite(v))continue;
+      segment(a,v-(b-a)/step*ch.slope,b,v,'#72bdcf',key==='LOC');
+      segment(b,v,future,v+(future-b)/step*ch.slope,'#72bdcf',true);
     }
   }
   if(layers.has('fvg')||indicatorChoice==='Avenger')for(const z of s.fvg||[])box(z.start,future,z.lo,z.hi,z.side>0?'#51c8a9':'#f07589','FVG');
@@ -1381,31 +1384,38 @@ function drawSuite(ctx,size){
   }
   if(layers.has('distribution')||['Swing Volume Profile','Control'].includes(indicatorChoice)){
     const bins=s.volume_profile||[],max=Math.max(1,...bins.map(v=>v[1]));
+    const binStep=bins.length>1?Math.max(1,Math.abs((y(bins[1][0])||0)-(y(bins[0][0])||0))):4;
     for(let i=0;i<bins.length;i++){
       const [v,vol,delta]=bins[i],a=y(v);
-      const next=i+1<bins.length?y(bins[i+1][0]):a+2;
+      const next=i+1<bins.length?y(bins[i+1][0]):a-binStep;
       if(!valid(a,next))continue;
       const w=Math.min(size.width*.22,size.width*.22*vol/max);
       ctx.fillStyle=delta>=0?'#4a9b9c55':'#a35f7955';
       ctx.fillRect(size.width-w,Math.min(a,next),w,Math.max(1,Math.abs(a-next)-1));
     }
   }
-  if(indicatorChoice==='Haze'&&m?.available){
-    const ca=s.curves['Haze Cloud A']||[],cb=s.curves['Haze Cloud B']||[],offset=m.metrics.shift*300;
-    for(let i=1;i<ca.length;i++){
+  const snapCurve=raw=>{
+    const m=new Map();
+    for(const [t,v] of raw||[])if(Number.isFinite(t)&&Number.isFinite(v))m.set(Math.floor(t/seconds)*seconds,v);
+    return [...m].sort((a,b)=>a[0]-b[0]);
+  };
+  if(indicatorChoice==='Haze'&&m?.available&&tf!=='H4'){
+    const ca=snapCurve(s.curves['Haze Cloud A']),cb=snapCurve(s.curves['Haze Cloud B']),offset=(m.metrics.shift||0)*300;
+    const n=Math.min(ca.length,cb.length);
+    for(let i=1;i<n;i++){
       const a=x(ca[i-1][0]+offset),b=x(ca[i][0]+offset),y1=y(ca[i-1][1]),y2=y(ca[i][1]),y3=y(cb[i][1]),y4=y(cb[i-1][1]);
-      if(valid(a,b,y1,y2,y3,y4)){
+      if(valid(a,b,y1,y2,y3,y4)&&b>=0&&a<=size.width){
         ctx.fillStyle=ca[i][1]>=cb[i][1]?'#53bda021':'#cc819321';
         ctx.beginPath();ctx.moveTo(a,y1);ctx.lineTo(b,y2);ctx.lineTo(b,y3);ctx.lineTo(a,y4);ctx.closePath();ctx.fill();
       }
     }
     for(const [name,color] of [['Haze Con','#76d2bc'],['Haze Mean','#d9b479']]){
-      const c=s.curves[name]||[];for(let i=1;i<c.length;i++)segment(c[i-1][0],c[i-1][1],c[i][0],c[i][1],color);
+      const c=snapCurve(s.curves[name]);for(let i=1;i<c.length;i++)segment(c[i-1][0],c[i-1][1],c[i][0],c[i][1],color);
     }
   }
-  if(indicatorChoice==='Avenger'){
+  if(indicatorChoice==='Avenger'&&tf!=='H4'){
     for(const [name,color] of [['Avenger швидка','#76d2bc'],['Avenger повільна','#d9b479']]){
-      const c=s.curves[name]||[];for(let i=1;i<c.length;i++)segment(c[i-1][0],c[i-1][1],c[i][0],c[i][1],color);
+      const c=snapCurve(s.curves[name]);for(let i=1;i<c.length;i++)segment(c[i-1][0],c[i-1][1],c[i][0],c[i][1],color);
     }
   }
   if(['Boxer','Ranger'].includes(indicatorChoice)&&m?.available){
@@ -1479,8 +1489,8 @@ function mount(){
   });
   series=chart.addSeries(L.CandlestickSeries,{
     upColor:'#20ce9e',downColor:'#f05778',wickUpColor:'#20ce9e',wickDownColor:'#f05778',borderVisible:false,
-    lastValueVisible:true,priceLineVisible:true,priceLineWidth:1,priceLineColor:'#38cfde',
-    priceLineStyle:L.LineStyle.Solid,priceLineSource:L.PriceLineSource.LastBar,
+    lastValueVisible:true,priceLineVisible:true,priceLineWidth:1,priceLineColor:'#20ce9e',
+    priceLineStyle:L.LineStyle.Dashed,priceLineSource:L.PriceLineSource.LastBar,
     autoscaleInfoProvider:base=>{
       const original=base();
       if(!original?.priceRange)return original;
@@ -1535,6 +1545,7 @@ function paint(history=false){
   }
   if(changed){hover=null;hasHistory=false;}
   lastBar=candle(bars.at(-1));
+  series.applyOptions({priceLineColor:lastBar.close>=lastBar.open?'#20ce9e':'#f05778'});
   if(changed||history===true)series.setData(bars.map(candle));
   else series.update(lastBar);
   if(refresh||history===true)refreshOscillators(d);
@@ -1567,10 +1578,9 @@ function mergeBars(data){
 const POLL=2000, restCache=new Map();
 let pollTimer,restController,cooldown=0,source='',lastWs=0,received=[],restHost="contract",restInfo="",wsInfo="";
 function feedStatus(){
-  const now=Date.now(),live=!!lastTick&&now-lastTick<=POLL;
-  $('feed').className=live?'badge up':'badge warn';
-  $('feed').textContent=live?'LIVE · 2с':'ОФЛАЙН';
-  $('freshness').textContent=lastTick?source+' · '+((now-lastTick)/1000).toFixed(1)+' с тому':'Підключення…';
+  const now=Date.now(),feedEl=$('feed');
+  if(feedEl)feedEl.hidden=true;
+  if($('freshness'))$('freshness').textContent=lastTick?source+' · '+((now-lastTick)/1000).toFixed(0)+' с тому':'Підключення…';
   const gaps=received.slice(1).map((x,i)=>x-received[i]);
   $('freshness').title='Оновлень: '+received.length+' · найбільша пауза: '+Math.max(0,...gaps)+' мс · '+wsInfo+' · '+restInfo;
 }

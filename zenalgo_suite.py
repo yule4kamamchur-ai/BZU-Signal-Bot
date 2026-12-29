@@ -188,8 +188,8 @@ def compute(d,f,p,anchors,vein,relative,local):
     fvg=[dict(lo=lo,hi=hi,side=s,start=t,end=f["now"]) for source in (f["m15"],h1)
          for lo,hi,s,t in active_gaps(source)]
     return dict(modules=mods,curves=curves,blocks=blocks,fvg=fvg,volume_profile=vp,
-                swing=levels,channel=local,channel_start=bars[local["a"][0]].t if local else None,
-                channel_end=bars[-1].t,session_bounds=f.get("session_bounds",{}),
+                swing=levels,channel=local,channel_start=f["m15"][local["a"][0]].t if local and 0<=local["a"][0]<len(f["m15"]) else None,
+                channel_end=f["m15"][-1].t if local else None,channel_step=900,session_bounds=f.get("session_bounds",{}),
                 chart_asof=bars[-1].t+300)
 
 # Each strategy has independent location + trigger. The common safety/economics
