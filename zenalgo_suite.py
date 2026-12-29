@@ -67,10 +67,10 @@ def impulse_blocks(bars):
 def season(h1,now):
     local=datetime.fromtimestamp(now,ZoneInfo("Europe/Kyiv"))
     same=[]; hourly=[]; weekly=[]
-    for a,b in zip(h1,h1[1:]):
-        if b.t-a.t!=3600: continue
-        t=datetime.fromtimestamp(a.t,ZoneInfo("Europe/Kyiv"))
-        ret=b.c/a.c-1
+    for b in h1:
+        if b.t+3600>now or b.o<=0: continue
+        t=datetime.fromtimestamp(b.t,ZoneInfo("Europe/Kyiv"))
+        ret=b.c/b.o-1
         if t.hour==local.hour: hourly.append(ret)
         if t.weekday()==local.weekday(): weekly.append(ret)
         if t.hour==local.hour and t.weekday()==local.weekday(): same.append(ret)
@@ -107,7 +107,10 @@ def compute(d,f,p,anchors,vein,relative,local):
     mars=direction(rma[-1],rm[-1]); delta_div=divergence(bars,money); wave_div=divergence(bars,wave)
     a,b,c,shift=C.SUITE_HAZE
     conv,base=midrange(bars,a),midrange(bars,b)
-    cloud_lo,cloud_hi=sorted(((conv+base)/2,midrange(bars,c)))
+    # Cloud displayed now was computed shift bars ago. Future projections
+    # are chart annotations, never used as if they were observed prices.
+    historical=bars[:-shift]
+    cloud_lo,cloud_hi=sorted(((midrange(historical,a)+midrange(historical,b))/2,midrange(historical,c)))
     haze=direction(conv,base)
     if (px-cloud_hi)*haze<0 and (px-cloud_lo)*haze<0: haze=0
     # Previous completed session range, daily/weekly and calendar anchors.
@@ -152,7 +155,7 @@ def compute(d,f,p,anchors,vein,relative,local):
     add("Crypto Trend",sign(d["macro"]["btc"]+d["macro"]["eth"]+d["macro"]["sol"]+d["macro"]["ethbtc"]),"режим",d["macro"],partial=True)
     add("Sessions",sign(px-mean([v[2] for v in f["sessions"].values()])) if f["sessions"] else 0,"сесійна реакція",f["sessions"],bool(f["sessions"]))
     add("Advanced Open Interest",obi,"позиціонування",oi,oi["valid"])
-    add("Haze",haze,"напрямок",dict(con=conv,mean=base,cloud=[cloud_lo,cloud_hi],shift=shift))
+    add("Haze",haze,"напрямок",dict(con=conv,mean=base,cloud=[cloud_lo,cloud_hi],shift=shift),len(bars)>=c+shift)
     mtf={label:sum(split(t)[0]-split(t)[1] for t in seq[-C.DELTA_LENGTH:]) for label,seq in zip(("M1","M5","M15","H1","H4"),(f["m1"],bars,f["m15"],h1,h4))}
     add("Ultimate",sign(sum(sign(x) for x in mtf.values())),"MTF потік",dict(delta=money[-1],divergence=delta_div,mtf=mtf),partial=True)
     add("Waves",wb,"розворот / імпульс",dict(wave=wave[-1],signal=sig[-1],cross=crossing(wave,sig),money=money[-1],extreme=min(wave[-C.SUITE_CONFIRMATION-1:])<=-C.SUITE_WAVE_EXTREME or max(wave[-C.SUITE_CONFIRMATION-1:])>=C.SUITE_WAVE_EXTREME,low=min(wave[-C.SUITE_CONFIRMATION-1:]),high=max(wave[-C.SUITE_CONFIRMATION-1:]),divergence=wave_div),partial=True)
