@@ -190,6 +190,8 @@ def cycle(state, feed, manual=None):
                     d["status"] = "IN_TRADE"
                 else:
                     d.update(status="WAIT_CONFIRM",reason=d.get("reject","SIZE_OR_COST"))
+    from zenalgo_checks import record
+    record(state,rows,feed.now)
     account(state,rows,feed.now)
     research(state,rows,candles,feed)
     state["revision_sha"]=os.environ.get("GITHUB_SHA")

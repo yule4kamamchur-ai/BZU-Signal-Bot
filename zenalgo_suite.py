@@ -212,28 +212,32 @@ def route_support(suite,name,s):
     evidence={k:modules[k]["side"]*s for k in names if modules[k]["available"] and k not in ("Grid","ABC","Engine")}
     # Missing data and neutral indicators are disclosed; never manufacture a vote.
     return dict(score=div(sum(evidence.values()),len(evidence)),evidence=evidence)
-def extra_routes(x,suite,side,regime):
+def extra_routes(x,suite,side,regime,trace=None):
+    from zenalgo_checks import check
     m=suite["modules"]
     def aligned(name): return m[name]["available"] and m[name]["side"]==side
     def metric(name,key): return m[name]["metrics"].get(key)
     adx=aligned("ADX") and metric("ADX","strong") and metric("ADX","rising")
-    wave=metric("Waves","cross")==side and (
-        metric("Waves","low")<=-C.SUITE_WAVE_EXTREME if side>0 else metric("Waves","high")>=C.SUITE_WAVE_EXTREME)
+    cross=metric("Waves","cross")==side
+    extreme=(metric("Waves","low")<=-C.SUITE_WAVE_EXTREME if side>0 else metric("Waves","high")>=C.SUITE_WAVE_EXTREME)
     value=x["value"]; level=x.get("level"); rev=x["reversal"]; pull=x["pullback"]
     trend=x["trend"]; pressure=x["pressure"]; quiet=not x["steep_against"]
-    options={
-      "Starter": (adx and level and x["shift"] and (trend or aligned("Channel")), "PBV",level),
-      "Trend Rider": (trend and pull and value and aligned("Haze") and adx and aligned("Avenger"),"PBV",value),
-      "Momentum Scalp": (quiet and rev and wave and aligned("Mars") and aligned("Advanced RSI") and
-                         aligned("Q") and metric("Waves","money")*side>0,"CV",rev),
-      "Swing Map": (trend and pull and x.get("swing") and adx and aligned("Boxer") and
-                    aligned("Control"),"PBV",x.get("swing")),
-      "Orderflow": (quiet and x.get("orderflow") and x["shift"] and aligned("Ultimate") and
-                    aligned("Advanced Open Interest") and aligned("Heavy Delta"),"PBV" if trend else "CV",x.get("orderflow")),
-      "Market Regime": (regime["mode"]=="ALIGNED" and trend and pull and value and aligned("Coin X") and
-                        aligned("Crypto Trend") and aligned("Golden Vein"),"PBV",value)
-    }
-    out=[(name,family,z) for name,(ok,family,z) in options.items() if pressure and ok and z]
-    if pressure and quiet and rev and x.get("swing") and x["divergence"] and aligned("ADX") and not trend:
-        out.append(("Swing Map","CV",x["swing"]))
+    out=[]
+    check(out,trace,"Starter","PBV",level,pressure=pressure,adx=adx,level=level,
+          shift=x["shift"],channel=trend or aligned("Channel"))
+    check(out,trace,"Trend Rider","PBV",value,pressure=pressure,trend=trend,pull=pull,
+          value=value,haze=aligned("Haze"),adx=adx,avenger=aligned("Avenger"))
+    check(out,trace,"Momentum Scalp","CV",rev,pressure=pressure,slope=quiet,reverse=rev,
+          cross=cross,extreme=extreme,mars=aligned("Mars"),rsi=aligned("Advanced RSI"),
+          qqe=aligned("Q"),money=metric("Waves","money")*side>0)
+    check(out,trace,"Swing Map","PBV",x.get("swing"),pressure=pressure,trend=trend,
+          pull=pull,swing=x.get("swing"),adx=adx,boxer=aligned("Boxer"),control=aligned("Control"))
+    check(out,trace,"Orderflow","PBV" if trend else "CV",x.get("orderflow"),pressure=pressure,
+          slope=quiet,flow_zone=x.get("orderflow"),shift=x["shift"],ultimate=aligned("Ultimate"),
+          oi=aligned("Advanced Open Interest"),heavy=aligned("Heavy Delta"))
+    check(out,trace,"Market Regime","PBV",value,pressure=pressure,regime=regime["mode"]=="ALIGNED",
+          trend=trend,pull=pull,value=value,coin=aligned("Coin X"),crypto=aligned("Crypto Trend"),
+          vein=aligned("Golden Vein"))
+    check(out,trace,"Swing Map","CV",x.get("swing"),pressure=pressure,slope=quiet,reverse=rev,
+          swing=x.get("swing"),div=x["divergence"],di=aligned("ADX"),counter=not trend)
     return out

@@ -147,23 +147,24 @@ def reaction(z,a,b,s,r):
     return hit and (b.c-edge)*s>=-r*0.25 and (b.c-b.o)*s>=0
 
 
-def routes(x):
-    # Independent triggers, all require an observed M1 response at their own zone.
+def routes(x,trace=None):
+    from zenalgo_checks import check
     out=[]
-    if x["trend"] and x["break"] and x["vector"] and x["pressure"]:
-        out.append(("Five Elements","TV",x["break"]))
-    if x["reversal"] and x["pressure"] and x["divergence"] and not x["steep_against"]:
-        out.append(("Five Elements","CV",x["reversal"]))
-    if x["trend"] and x.get("stack",True) and x["value"] and x["pullback"] and x["pressure"] and x["shift"]:
-        out.append(("Avenger Flow","PBV",x["value"]))
-    if x["sniper"] and (x["trend"] or x["divergence"]) and x["pressure"] and x["detector"] and not x["steep_against"]:
-        out.append(("Sniper Entry","PBV" if x["trend"] else "CV",x["sniper"]))
-    if x["release"] and x["pressure"] and x["wave"] and not x["steep_against"]:
-        out.append(("Breakout Expansion","TV" if x["trend"] else "CV",x["release"]))
+    t=x["trend"];flow=x["pressure"];quiet=not x["steep_against"]
+    check(out,trace,"Five Elements","TV",x["break"],trend=t,breakout=x["break"],
+          vector=x["vector"],pressure=flow)
+    check(out,trace,"Five Elements","CV",x["reversal"],reverse=x["reversal"],
+          pressure=flow,div=x["divergence"],slope=quiet)
+    check(out,trace,"Avenger Flow","PBV",x["value"],trend=t,stack=x.get("stack",True),
+          value=x["value"],pull=x["pullback"],pressure=flow,shift=x["shift"])
+    check(out,trace,"Sniper Entry","PBV" if t else "CV",x["sniper"],sniper=x["sniper"],
+          bias=t or x["divergence"],pressure=flow,detector=x["detector"],slope=quiet)
+    check(out,trace,"Breakout Expansion","TV" if t else "CV",x["release"],
+          release=x["release"],pressure=flow,wave=x["wave"],slope=quiet)
     return out
 
 
-def triggers(d,f,p,s,trend,r,tilt):
+def triggers(d,f,p,s,trend,r,tilt,trace=None):
     m=f["m1"]
     a,b=m[-2:]
     five=f["m5"]
@@ -220,7 +221,7 @@ def triggers(d,f,p,s,trend,r,tilt):
               "sniper":sniper,"detector":s*p["cumulative"]>0 and p["volume"]>=1,
               "vector":p["vector"].endswith("UP" if s>0 else "DOWN"),
               "release":edge_zone if release else None,"wave":p["wave"]*s>0 and not divergence}
-    return routes(features),points[0] if points else None,features
+    return routes(features,trace),points[0] if points else None,features
 
 
 def geometry(d,f,z,s,route):
@@ -322,10 +323,11 @@ def evaluate(h1,d,f):
         trend=direction==s and s*(h4[-1].c-h4avg)>0 and tilt*s>=-C.CHANNEL_TILT
         regime_view=regime(d["macro"],h1,h4,vein,s)
         factor=elements(p,d["oi"],f["stable"],direction,sign(tilt),sign(px-mid),relative,s)
-        choices,zone,evidence=triggers(d,f,p,s,trend,C.NEAR_ATR*f["atr"],tilt)
-        choices+=extra_routes(evidence,suite,s,regime_view)
+        trace={}
+        choices,zone,evidence=triggers(d,f,p,s,trend,C.NEAR_ATR*f["atr"],tilt,trace)
+        choices+=extra_routes(evidence,suite,s,regime_view,trace)
         supports={name:route_support(suite,name,s) for name in SYSTEMS}
-        results[s]=dict(**factor,regime=regime_view,zone=zone,evidence=evidence,choices=choices,supports=supports)
+        results[s]=dict(**factor,regime=regime_view,zone=zone,evidence=evidence,choices=choices,supports=supports,checks=trace)
     win=max(results,key=lambda s:results[s]["score"])
     best=results[win]
     report=dict(long=results[1]["score"],short=results[-1]["score"],flow=p,
