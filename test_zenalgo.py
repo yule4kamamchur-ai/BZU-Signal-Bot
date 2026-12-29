@@ -234,7 +234,8 @@ class Integration(unittest.TestCase):
             self.assertIsNone(state["rows"]["ORDI_USDT"]["flow"]["spot_ratio"])
             for d in state["rows"].values():
                 self.assertIn(d["status"],("CHOP_NEUTRAL","WAIT_AREA","WAIT_CONFIRM","READY","IN_TRADE"))
-                self.assertEqual(d["oi"]["tag"],"NEUTRAL")
+                self.assertEqual(d["oi"]["tag"],"UNKNOWN")
+                self.assertFalse(d["oi"]["valid"])
                 self.assertTrue(d["chart"])
             with self.assertRaises(ValueError):
                 run(Path(tmp))

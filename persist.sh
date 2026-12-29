@@ -7,8 +7,27 @@ tree=$(for name in zenalgo_state.json multi_scanner_state.json multi_scanner_eve
 done | git mktree)
 parent=$(cat runtime/parent)
 next=$(git commit-tree "$tree" -p "$parent" -m "ZenAlgo PAPER cycle [skip ci]")
-git push origin "$next:refs/heads/zenalgo-state"
-echo "$next" > runtime/parent
+# A lost acknowledgement must not create another ledger commit. A concurrent
+# writer must never be overwritten. Retry the same object only on our parent.
+ref=refs/heads/zenalgo-state
+published=false
+for delay in 0 3 10 25; do
+  if (( delay )); then sleep "$delay"; fi
+  if ! remote=$(git ls-remote --refs origin "$ref"); then continue; fi
+  head=${remote%%[[:space:]]*}
+  if [[ "$head" == "$next" ]]; then published=true; break; fi
+  if [[ "$head" != "$parent" ]]; then
+    echo "::error::Ledger changed or unavailable; preserving remote history"
+    exit 1
+  fi
+  if git push origin "$next:$ref"; then published=true; break; fi
+done
+if [[ "$published" != true ]]; then
+  remote=$(git ls-remote --refs origin "$ref")
+  [[ "${remote%%[[:space:]]*}" == "$next" ]] || exit 1
+fi
+printf '%s\n' "$next" > runtime/parent.tmp
+mv runtime/parent.tmp runtime/parent
 
 # Pin both pre-upgrade backups, once. Never replace an existing Git tag.
 if [[ "${GITHUB_REF:-}" == refs/heads/main && "${GITHUB_JOB:-}" == scan ]]; then

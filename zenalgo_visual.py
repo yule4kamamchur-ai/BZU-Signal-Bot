@@ -74,7 +74,8 @@ def projection(d,f,prior):
     divs={'Advanced RSI':divergences(bars,rs),'Mars':divergences(bars,sm),
           'Waves':divergences(bars[-len(wave):],[v for _,v in wave])}
     blocks=[dict(b,start=b['start']+600) for b in s['blocks']]
-    gaps=[dict(lo=lo,hi=hi,side=side,start=at+step) for seq,step in ((f['m15'],900),(h,3600))
+    from zenalgo_events import residual
+    gaps=[residual(seq,dict(lo=lo,hi=hi,side=side,start=at+step)) for seq,step in ((f['m15'],900),(h,3600))
           for lo,hi,side,at in active_gaps(seq)]
     # Timeframe-specific tails repair gaps in older static Pages market files.
     tail={k:[[b.t,b.o,b.h,b.l,b.c] for b in seq[-n:]] for k,seq,n in

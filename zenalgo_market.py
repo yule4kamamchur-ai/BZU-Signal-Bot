@@ -57,6 +57,7 @@ class Market:
     def quotes(self):
         specs = {x["symbol"]:x for x in self.get("detail/country")}
         tickers = {x["symbol"]:x for x in self.get("ticker")}
+        received = time.time()
         result = {}
         for k in C.SYMBOLS:
             a,t = specs[k],tickers[k]
@@ -66,7 +67,7 @@ class Market:
             fee = a.get("takerFeeRate")
             if fee is None:
                 self.fallback.append(k+":fee")
-            result[k] = dict(asof=float(t["timestamp"])/1000,
+            result[k] = dict(asof=float(t["timestamp"])/1000,received=received,
                              funding_rate=float(t["fundingRate"]) if t.get("fundingRate") is not None else None,
                              enabled=int(a.get("state",0))==0,price=positive(t["lastPrice"]),bid=bid,ask=ask,
                              oi=positive(t["holdVol"]),tick=positive(a["priceUnit"]),

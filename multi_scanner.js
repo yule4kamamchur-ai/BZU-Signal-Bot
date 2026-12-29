@@ -237,8 +237,32 @@
     const keep=$('details')?.open,keepSystems=$('systems')?.open;
     renderHighlight(chosen,decision);
     const row=latestData.zen.rows[chosen.symbol],e=row.engine;
+    const pos=latestData.zen.positions[chosen.symbol],a=pos?.scenario||row.scenario;
+    const regimesUA={TREND_UP:'Висхідний',TREND_DOWN:'Низхідний',RANGE:'Діапазон',TRANSITION:'Перехід',SQUEEZE:'Стиснення',EXPANSION:'Розширення',EXHAUSTION:'Виснаження',UNKNOWN:'Недостатньо даних'};
+    const healthUA={STRONG:'Посилюється',VALID:'Чинна',WEAKENING:'Слабшає',AT_RISK:'Під ризиком',INVALIDATED:'Зруйнована',UNKNOWN:'Бракує даних'};
+    const why={ABSORPTION:'зустрічне поглинання',REGIME_CHANGE:'зміна контексту',ZONE:'втрата зони',STRUCTURE:'структура проти',REGIME:'режим змінився',DIRECTION:'напрямок проти',DELTA:'потік проти',OI:'OI проти',DIVERGENCE:'дивергенція',OPPOSITE:'зустрічний сетап',TARGET:'ціна біля цілі',INVALIDATION:'порушено межу',MISSING:'неповні дані'};
+    const stageUA={ZONE_IDENTIFIED:'Чекаємо ціну в зоні',ZONE_REACHED:'Чекаємо реакцію',REACTION_DETECTED:'Є реакція',CONFIRMATION_PENDING:'Чекаємо підтвердження',READY:'Перевірка умов',STRONG:'Посилене підтвердження',MANAGING:'Супровід'};
+    if(row.market_state){
+      const view=[['Ринок',regimesUA[row.market_state]]];
+      if(a&&(!pos||pos.scenario)){
+        const marks=a.confirmation_timestamps;
+        view.push([a.strategy_id+' · '+a.signal_family+' · '+(a.direction>0?'LONG':'SHORT'),stageUA[a.current_state]||a.current_state],
+          [a.zone.name,fmt(a.zone.lo)+(a.zone.hi!==a.zone.lo?' – '+fmt(a.zone.hi):'')],
+          ['Дотик / реакція',(marks.touch?'так':'—')+' / '+(marks.reaction?'так':'—')]);
+        if(a.fast_touch)view.push(['Швидкий дотик',new Date(a.fast_touch*1000).toLocaleTimeString('uk-UA',{timeZone:'Europe/Kyiv'})]);
+        if(!pos&&a.pending_conditions.length)view.push(['Очікуємо',a.pending_conditions.slice(0,2).map(k=>latestData.zen.detectors?.labels?.[k]||k).join(' · ')]);
+      }
+      const flow=row.entry_flow;
+      if(flow)view.push(['Δ M1 · '+(flow.source==='DEALS'?'угоди':'оцінка'),fmt(flow.delta,2)],['OI',row.oi.valid?row.oi.tag:'Немає даних']);
+      if(pos){
+        view.push(['Стан гіпотези',healthUA[pos.health]||'Бракує даних'],['Підстава входу',[pos.signal?.system,pos.signal?.family,pos.entry_thesis?.entry_zone?.name].filter(Boolean).join(' · ')],
+          ['Результат',fmt(pos.unrealized,3)+' USDT · '+fmt(pos.unrealized/pos.risk,2)+' R']);
+        if(pos.health_reasons?.length)view.push(['Причини',pos.health_reasons.map(k=>why[k]||k).join(' · ')]);
+      }else view.push(['Виконання',row.reason||row.status]);
+      $('ms-highlight').insertAdjacentHTML('beforeend','<section id="moon-thesis">'+fields(view)+'</section>');
+    }
     if(e){
-      const side=row.side||(e.long>=e.short?1:-1),x=e.sides[String(side)],a=x.evidence;
+      const side=pos?.side||row.side||(e.long>=e.short?1:-1),x=e.sides[String(side)],a=x.evidence;
       const signal=latestData.zen.positions[chosen.symbol]?.signal||row;
       const family={PBV:'відкат',TV:'продовження',CV:'розворот'}[signal.family];
       const note=signal.system?signal.system+' · '+signal.family+' · '+family:'';
@@ -256,7 +280,7 @@
         ['Композит VWAP',Object.keys(e.anchors).length+' з 6 · '+fmt(e.vein)],
         ['Інтервал OI',row.oi.bars+' хв'],['Джерело цілі',signal.target_source||'—'],
         ['Чистий RR',fmt(signal.net_rr,2)],['ABC',signal.abc?.map(v=>fmt(v)).join(' → ')||'—']];
-      $('ms-highlight').insertAdjacentHTML('beforeend','<div class="bz-score"><b>LONG '+e.long+'%</b><b>SHORT '+e.short+'%</b><span>'+esc(note)+'</span></div>'+
+      $('ms-highlight').insertAdjacentHTML('beforeend','<div class="bz-score"><b>LONG '+e.long+'/100</b><b>SHORT '+e.short+'/100</b><span>'+esc(note)+'</span></div>'+
         '<details id="systems" '+(keepSystems?'open':'')+'><summary>Системи · узгодженість умов</summary>'+fields(table)+(row.suite?.routes?'<div class="suite-route">'+Object.entries(row.suite.routes).map(([name,v])=>'<span>'+esc(name)+' · '+esc(v.long?'LONG '+v.long:v.short?'SHORT '+v.short:'очікування')+'</span>').join('')+'</div>':'')+'</details>');
     }
     $('ms-highlight').insertAdjacentHTML('beforeend','<details id="details" '+(keep?'open':'')+'><summary>Деталі ZenAlgo</summary>'+fields(indicators(latestData.zen.rows[chosen.symbol]))+'</details>');
@@ -1254,10 +1278,11 @@ function levelSet(d,p){
 function levels(d,p){return levelSet(d,p).lines;}
 function chartPlan(d,p){
   if(p)return {...p,geometry:p.geometry||p.signal?.geometry,zone:p.zone||p.signal?.zone,system:p.system||p.signal?.system,family:p.family||p.signal?.family};
+  if(d.scenario)return d.suite?.candidates?.find(c=>c.system===d.scenario.strategy_id&&c.family===d.scenario.signal_family&&c.side===d.scenario.direction)||null;
   return d.suite?.candidates?.[0]||null;
 }
 const paneMap={
-  'Advanced RSI':['Advanced RSI','RSI MA'],Q:['Q RSI','Q'],Waves:['Waves','Wave signal'],
+  'Advanced RSI':['Advanced RSI','RSI MA','MFI'],Q:['Q RSI','Q'],Waves:['Waves','Wave signal'],
   Mars:['Mars','Mars signal'],ADX:['ADX','+DI','-DI'],Squeeze:['Squeeze'],
   'Advanced Open Interest':['OI'],Bender:['Bender'],Ultimate:['Ultimate'],
   'Heavy Delta':['M5 proxy'],Delta:['M1 proxy14'],Detector:['Perp','Spot'],
@@ -1310,7 +1335,7 @@ function refreshOscillators(d){
   if(layers.has('actual'))active.add('Фактична Δ');
   const labels=[];let pane=0;
   for(const name of active){
-    const keys=paneMap[name]||({'Обсяг':['M5 volume'],'Потік':['Delta'],'Фактична Δ':['Perp']})[name];
+    const keys=paneMap[name]||({'Обсяг':['M5 volume'],'Потік':['Delta'],'Фактична Δ':['Perp','CVD']})[name];
     let added=0;const values=[];
     for(const [i,key] of keys.entries()){
       const isSample=names.includes(key)||key==='OI';
@@ -1388,6 +1413,11 @@ function drawSuite(ctx,size){
   const last=bars.at(-1)[0],future=last+seconds*8;
   const recent=bars[Math.max(0,bars.length-40)][0];
   const chosen=chartPlan(d,visualPosition),m=s.modules[indicatorChoice];
+  if(layers.has('trade')&&!visualPosition&&d.scenario){
+    const a=d.scenario,z=a.zone;
+    box(a.created_at,Math.min(future,a.expires_at),z.lo,z.hi,'#c5cbd6',a.strategy_id+' '+a.signal_family);
+    segment(a.created_at,a.invalidation_level,Math.min(future,a.expires_at),a.invalidation_level,'#ed9b48',true);
+  }
   if(layers.has('trade')&&chosen){
     const begin=visualPosition?.opened||(chosen.trigger_bar+60)||s.chart_asof;
     box(begin,future,chosen.entry,chosen.tp,'#10b981','TP','18');
@@ -1465,7 +1495,7 @@ function drawSuite(ctx,size){
     const t=s.chart_asof-300,bar=visual.tail?.M5?.find(v=>v[0]===t);
     if(bar&&valid(x(t),y(bar[2]))){ctx.fillStyle='#d8e6ff';ctx.fillText('◆ Doji',x(t),y(bar[2])-8);}
   }
-  if(layers.has('fvg')||indicatorChoice==='Avenger')for(const z of visual.gaps||[])box(z.start,future,z.lo,z.hi,z.side>0?'#0ea5e9':'#a855f7','FVG');
+  if(layers.has('fvg')||indicatorChoice==='Avenger')for(const z of visual.gaps||[])box(z.start,future,z.remaining_lo??z.lo,z.remaining_hi??z.hi,z.side>0?'#0ea5e9':'#a855f7','FVG'+(z.mitigation?' '+Math.round(100*z.mitigation)+'%':''));
   if(layers.has('blocks')||['Heavy Delta','Platinum'].includes(indicatorChoice))for(const z of visual.blocks||[])box(z.start,future,z.lo,z.hi,z.side>0?'#38bdf8':'#f43f5e','OB');
   if(layers.has('sessions')||indicatorChoice==='Sessions'){
     for(const [k,t] of Object.entries(s.session_bounds||{})){
@@ -1690,7 +1720,7 @@ function paint(history=false){
   if(LightweightCharts.createSeriesMarkers&&(changed||history||paintedMarkerState!==state||paintedTrade!==layers.has('trade')||paintedBar!==lastBar.time)){
     paintedMarkerState=state;paintedTrade=layers.has('trade');paintedBar=lastBar.time;
     const p=state.positions[selected];
-    const setup=!p?d.suite?.candidates?.[0]:null;
+    const setup=!p?chartPlan(d,null):null;
     if(!markers)markers=LightweightCharts.createSeriesMarkers(series,[]);
     const marker=p||setup,at=p?.opened||(setup?.trigger_bar+60);
     const t=marker&&bars.findLast(b=>b[0]<=at&&at<b[0]+times[tf][1]);
@@ -1715,7 +1745,8 @@ function quote(value){
   patchLivePriceDom(selected,value);
 }
 function mergeBars(data){
-  const byTime=new Map(data.map(b=>[b[0],b]));
+  const byTime=new Map(data.filter(b=>Array.isArray(b)&&b.length>=5&&b.slice(0,5).every(Number.isFinite)&&
+      b[3]>0&&b[3]<=Math.min(b[1],b[4])&&Math.max(b[1],b[4])<=b[2]).map(b=>[b[0],b]));
   for(const b of bars)if(!byTime.has(b[0]))byTime.set(b[0],b);
   bars=[...byTime.values()].sort((a,b)=>a[0]-b[0]).slice(-400);
   if(bars.length)paint(true);
@@ -1754,7 +1785,7 @@ function connect(force=false){
   restController?.abort();
   if(liveKey!==key){
     lastMessage=0;bars=[];lastTick=lastWs=0;received=[];restInfo=wsInfo="";
-    clearPanes();visualRow=visualPosition=drawnKey=drawnState=null;zones=[];rangeLevels=[];
+    chart?.clearCrosshairPosition?.();clearPanes();visualRow=visualPosition=drawnKey=drawnState=null;zones=[];rangeLevels=[];
     markers?.setMarkers([]);priceLines.forEach(l=>series.removePriceLine(l));priceLines=[];
     if(realPriceLine){series.removePriceLine(realPriceLine);realPriceLine=null;}
     for(const id of ['pane-values','indicator-caption','setup-caption'])if($(id))$(id).textContent='';

@@ -1,0 +1,105 @@
+"""PAPER evidence only. No eligibility or financial overrides."""
+from collections import deque
+from zenalgo_config import SUITE_WAVE_EXTREME,CHANNEL_TILT,DELTA_LENGTH,SUITE_SERIES_LENGTH,READY_SCORE,DIRECTION_GAP
+from zenalgo_delta import vector
+
+
+def money_flow(bars,n=DELTA_LENGTH):
+    """Classic MFI on closed M5. Undefined when neither side traded."""
+    values=[];window=deque();prev=None
+    for b in bars:
+        typical=(b.h+b.l+b.c)/3
+        if prev is not None:
+            window.append(typical*b.v*((typical>prev)-(typical<prev)))
+            if len(window)>n:window.popleft()
+            if len(window)==n:
+                total=sum(map(abs,window))
+                values.append([b.t+300,100*sum(max(x,0) for x in window)/total if total else None])
+        prev=typical
+    return values
+
+
+def residual(bars,g):
+    hi=g['hi'];lo=g['lo'];s=g['side']
+    later=[b for b in bars if b.t>=g['start']]
+    if s>0:hi=min([hi]+[b.l for b in later])
+    else:lo=max([lo]+[b.h for b in later])
+    return dict(g,remaining_lo=lo,remaining_hi=hi,mitigation=1-max(0,hi-lo)/(g['hi']-g['lo']))
+
+
+def oi_changes(history,at):
+    rows=[r for r in history if r.get('oi') and r.get('exchange_time') and r['exchange_time']<=at]
+    if not rows:return {}
+    cur=rows[-1];t=cur['exchange_time']
+    if not 0<=at-t<=90:return {}
+    result={}
+    for seconds in (120,600,1800):
+        prev=next((r for r in reversed(rows[:-1]) if t-r['exchange_time']>=seconds-10),None)
+        if not prev or abs(t-prev['exchange_time']-seconds)>10:continue
+        diff=cur['oi']-prev['oi']
+        result[str(seconds)]=dict(change=diff,pct=100*diff/prev['oi'],elapsed=t-prev['exchange_time'])
+    return result
+
+
+def momentum(a,stamp,side,tilt,wave,cross,mars,rsi,mfi,old_mfi,window):
+    """Record distinct closed M5 events. Never convert this into a PAPER fill."""
+    if stamp<=a.get('last',-1):return
+    if (stamp-a.get('last',stamp)>300 or stamp-a.get('extreme',stamp)>window*300
+        or tilt is None or abs(tilt)>CHANNEL_TILT or cross==-side or mars==-side and 'mars' in a):
+        a.clear()
+    a['last']=stamp
+    if tilt is None or abs(tilt)>CHANNEL_TILT:return
+    if wave*side<=-SUITE_WAVE_EXTREME and 'cross' not in a:a.setdefault('extreme',stamp)
+    if 'extreme' in a and stamp>a['extreme'] and cross==side:a.setdefault('cross',stamp)
+    if 'cross' not in a:return
+    if mfi is not None and old_mfi is not None and (mfi-old_mfi)*side>0:
+        a.setdefault('money',stamp)
+    if 'money' in a and mars==side:a.setdefault('mars',stamp)
+    if 'mars' in a and rsi==side:a.setdefault('timing',stamp)
+
+
+def journal(state,k,d,f,now):
+    suite=d['suite'];mods=suite['modules'];bars=f['m5']
+    def metrics(name):return mods[name]['metrics']
+    mfi=money_flow(bars)[-SUITE_SERIES_LENGTH:]
+    suite['curves']['MFI']=mfi
+    m=mfi[-1][1] if mfi else None
+    prev=mfi[-2][1] if len(mfi)>1 else None
+    metrics('Advanced RSI')['mfi']=m
+    metrics('Advanced Open Interest')['horizons']=oi_changes(state['measurements'][k],now)
+    wave=metrics('Waves')
+    a=state.setdefault('momentum_events',{}).setdefault(k,{})
+    stamp=bars[-1].t+300
+    if stamp>now:return
+    for side in (-1,1):
+        for window in (1,2,3,5):
+            seq=a.setdefault(f'{side}/{window}',{})
+            momentum(seq,stamp,side,d['engine']['tilt'] if suite['channel'] else None,
+                     wave['wave'],wave['cross'],metrics('Mars')['cross'],mods['Advanced RSI']['side'],m,prev,window)
+    wave['sequence']=a
+    for s in (-1,1):
+        side=d['engine']['sides'][str(s)]
+        missing=side['checks']['Momentum Scalp'][0]['missing']
+        for window in (1,2,3,5):
+            seq=a[f'{s}/{window}']
+            seq['pending']=[i for i in missing if i not in ('cross','extreme')]
+            seq['sequence_ready']=bool('timing' in seq and not seq['pending'])
+            seq['common']=side['score']>=READY_SCORE and side['score']-d['engine']['sides'][str(-s)]['score']>=DIRECTION_GAP
+    # Define a sweep against a level already present before this minute.
+    old=state.get('rows',{}).get(k,{})
+    b=f['m1'][-1];anchor=old.get('engine',{}).get('anchors',{}).get('D')
+    if anchor and 0<=b.t-state.get('updated',0)<=300 and b.t//86400==state['updated']//86400:
+        metrics('Bender')['vwap_sweep_research']=1 if b.l<anchor<=min(b.o,b.c) else -1 if b.h>anchor>=max(b.o,b.c) else 0
+    events=[]
+    for i in range(max(10,len(bars)-36),len(bars)-1):
+        label=vector(bars[i-10:i+1])
+        if label=='NEUTRAL':continue
+        v=bars[i];s=1 if label.endswith('UP') else -1
+        entry=min(v.o,v.c);top=max(v.o,v.c);away=False;tests=0
+        for r in bars[i+1:]:
+            if (r.c-entry if s>0 else top-r.c)<0:break
+            if away and r.l<=top and r.h>=entry:tests+=1;away=False
+            if (r.l>top if s>0 else r.h<entry):away=True
+        else:
+            events.append(dict(at=v.t+300,lo=entry,hi=top,kind=label,tests=tests))
+    metrics('Avenger')['vectors']=events[-6:]

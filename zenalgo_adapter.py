@@ -40,7 +40,7 @@ def export(s):
                  closed_history=closed,zen={k:s[k] for k in
                  ("ledger","schema","mode","updated","rows","positions","stats","interval","expected","health")})
     state["zen"]["system_stats"]=s.get("system_stats",{})
-    for key in ("revision_sha","limits","watch","execution_audit"):
+    for key in ("revision_sha","limits","watch","execution_audit","funnel_v3"):
         state["zen"][key]=s.get(key)
     state["zen"]["research"]={key:s.get("research",{}).get(key) for key in ("stats","recent","since")}
     state["zen"]["exits"]=[dict(symbol=p['symbol'],side=p['side'],opened=p['opened'],closed=p['closed'],

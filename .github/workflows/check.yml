@@ -15,6 +15,7 @@ jobs:
         with:
           persist-credentials: false
       - run: python3 -m unittest -v
+      - run: node test_watch.cjs
       - run: python3 zenalgo.py --dir sample --smoke
       - run: node --check multi_scanner.js && node test_dashboard.cjs sample/zenalgo_state.json
         if: hashFiles('test_dashboard.cjs') != ''
@@ -30,6 +31,7 @@ jobs:
           for file in index.html live_terminal.css multi_scanner.js; do git show FETCH_HEAD:$file > before/$file; done
           if git fetch -q --depth=1 https://github.com/yule4kamamchur-ai/BZU-Signal-Bot.git refs/heads/zenalgo-state; then
             git show FETCH_HEAD:multi_scanner_state.json > candidate.json
+            git show FETCH_HEAD:zenalgo_state.json | python3 -m research.verify_moon
             node -e "const s=require('./candidate.json').zen; if(Object.values(s.rows).every(r=>r.suite?.visual?.tail))require('fs').renameSync('candidate.json','audit-state.json')"
           fi
           CHROME=$(which google-chrome) node moon_audit.cjs

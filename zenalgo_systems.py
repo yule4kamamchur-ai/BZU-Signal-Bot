@@ -24,9 +24,10 @@ def signed(b):
 def aligned_oi(q,prior,f):
     # Approximation to the snapshot interval, never reuse a full H1 delta.
     start=(prior or {}).get("ts",0)
-    window=[b for b in f["m1"] if b.t>=start//60*60]
-    valid=bool(start and 0<f["now"]-start<=C.MAX_OI_GAP and window and
-               window[-1].t>=f["now"]//60*60-180)
+    window=[b for b in f["m1"] if b.t>=start//60*60 and b.t+60<=f["now"]]
+    valid=bool(start and prior.get("oi") and q.get("oi") and 0<f["now"]-start<=C.MAX_OI_GAP
+               and window and window[0].t==start//60*60 and window[-1].t+60==f["now"]//60*60
+               and all(b.t-a.t==60 for a,b in zip(window,window[1:])))
     pairs=[split(b) for b in window] if valid else []
     buy,sell=sum(p[0] for p in pairs),sum(p[1] for p in pairs)
     return dict(classify(q["price"],q["oi"],prior if valid else None,
@@ -366,11 +367,10 @@ def evaluate(h1,d,f):
     if not best["choices"]:
         return dict(base,status="WAIT_CONFIRM" if best["evidence"]["value"] else "WAIT_AREA")
     candidates=[]
-    for route,family,z in best["choices"]:
-        if (px-z["lo" if win>0 else "hi"])*win<0:
-            continue
-        g=geometry(d,f,z,win,route)
-        if g:
+    for plan in suite["candidates"]:
+        if plan["side"]==win:
+            z,route,family=plan["zone"],plan["system"],plan["family"]
+            g={k:plan[k] for k in ("sl","tp","target_source","abc","grid","grid_match","geometry")}
             candidates.append(dict(base,**g,zone=z,system=route,family=family,
                               setup_bar=f["m5"][-1].t if z["name"]=="M5" else m[-1].t,
                               proof=family,status="READY",risk_target=best["regime"]["risk"],support=best["supports"][route]["score"]))

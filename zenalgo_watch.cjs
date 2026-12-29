@@ -31,27 +31,40 @@ function spotTrades(buf){
     return {k,p:Number(f[1]?.[0]),v:Number(f[2]?.[0]),T:f[3]?.[0],t:f[4]?.[0],i:f[5]?.[0]?.toString()};
   });
 }
+function percentiles(gaps){
+  if(!gaps.length)return null;
+  const sorted=[...gaps].sort((a,b)=>a-b);
+  const q=p=>sorted[Math.ceil(p*sorted.length)-1];
+  return {n:sorted.length,p50:q(.5),p95:q(.95),p99:q(.99),max:q(1)};
+}
 function recorder(state){
   const latest={},tape={},seen=new Set(),events={},stats={start:Date.now(),reconnects:0,errors:0,duplicate:0,stale:0,rest:0,http429:0,samples:0,maxGap:0};
   const plans={};
   for(const [k,d] of Object.entries(state.rows)){
     plans[k]=state.positions[k]?[state.positions[k]]:d.suite?.candidates?.filter(p=>!p.reject)||[];
+    const a=d.scenario;
+    if(!state.positions[k]&&a?.zone&&a.expires_at*1000>Date.now()&&
+       !plans[k].some(p=>p.system===a.strategy_id&&p.side===a.direction&&p.family===a.signal_family)){
+      plans[k].push({system:a.strategy_id,family:a.signal_family,side:a.direction,zone:a.zone,
+                     setup_id:a.setup_id,expires:a.expires_at,trigger_bar:a.last_bar});
+    }
   }
   function accept(k,x,t,src){
     const age=Date.now()-t;
-    if(!state.rows[k]||!Number.isFinite(t)||!Number.isFinite(x)||x<=0||age>2000||age< -1000||t<(latest[k]?.t||0)){stats.stale++;return;}
+    if(!state.rows[k]||!Number.isFinite(t)||!Number.isFinite(x)||x<=0||age>2000||age<0||t<(latest[k]?.t||0)){stats.stale++;return;}
     if(latest[k])stats.maxGap=Math.max(stats.maxGap,t-latest[k].t);
     latest[k]={x,t,src};
     for(const p of plans[k]){
+      if(p.expires&&t>=p.expires*1000)continue;
       const id=k+'/'+(p.opened||[p.system,p.family,p.side,p.trigger_bar].join('/'));
       const status=p.side*(x-p.sl)<=0?'STOP_TOUCH':p.side*(x-p.tp)>=0?'TARGET_TOUCH':
          p.zone&&p.zone.lo<=x&&x<=p.zone.hi?'ZONE_TOUCH':null;
-      if(status&&!events[id+'/'+status])events[id+'/'+status]={k,status,t,x,src};
+      if(status&&!events[id+'/'+status])events[id+'/'+status]={k,status,t,x,src,setup_id:p.setup_id};
     }
   }
   function trade(src,{k,t,i,v,p,T}){
     if(!state.rows[k]||!i||![1,2].includes(T)||!Number.isSafeInteger(t)||!(v>0&&Number.isFinite(v)&&p>0&&Number.isFinite(p)))return;
-    if(t<stats.start||t>Date.now()+1000)return;
+    if(t<stats.start||t>Date.now())return;
     const key=src+k+i;
     if(seen.has(key)){stats.duplicate++;return;}
     seen.add(key);
@@ -65,7 +78,7 @@ function recorder(state){
 function observe(state,until,path){
   if(state.mode!=='PAPER'||until<=Date.now())return;
   const symbols=Object.keys(state.rows),{stats,latest,plans,tape,events,trade,accept}=recorder(state);
-  const fast=[],lastBook={},lastAck={};
+  const fast=[],lastBook={},lastAck={},ackGaps=[];
   let worker;
   if(Object.keys(state.positions).length){
     worker=require('node:child_process').spawn('python3',['-u','zenalgo_fast.py',process.argv[2]],{stdio:['pipe','pipe','inherit']});
@@ -75,7 +88,11 @@ function observe(state,until,path){
       try{
         const ack=JSON.parse(line);
         stats.fastVerified=(stats.fastVerified||0)+1;
-        if(lastAck[ack.k])stats.fastMaxGap=Math.max(stats.fastMaxGap||0,ack.at-lastAck[ack.k]);
+        if(lastAck[ack.k]){
+          const gap=ack.at-lastAck[ack.k];
+          if(gap>=0)ackGaps.push(gap);
+          stats.fastMaxGap=Math.max(stats.fastMaxGap||0,gap);
+        }
         lastAck[ack.k]=ack.at;
         stats.fastMaxAge=Math.max(stats.fastMaxAge||0,ack.age);
         if(ack.event)fast.push(ack);
@@ -144,13 +161,14 @@ function observe(state,until,path){
         if(code===-1)active.kill();
       }
     }
+    stats.fastGapMs=percentiles(ackGaps);
     const result={parent:state.updated,fast,stats:{...stats,end:Date.now()},latest,events:Object.values(events),tape:Object.values(tape)};
     fs.writeFileSync(path+'.tmp',JSON.stringify(result));fs.renameSync(path+'.tmp',path);
     console.log('PAPER observer',result.stats,'symbols',Object.keys(latest).length,'buckets',result.tape.length);
     process.exit(0);
   },Math.max(1,until-Date.now()));
 }
-module.exports={recorder,spotTrades,observe};
+module.exports={recorder,spotTrades,observe,percentiles};
 if(require.main===module){
   const state=JSON.parse(fs.readFileSync(process.argv[2]));
   observe(state,Math.min(Date.now()+120000,(state.updated+state.interval-3)*1000),process.argv[3]);

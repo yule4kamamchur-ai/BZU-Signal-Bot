@@ -99,7 +99,7 @@ def compute(d,f,p,anchors,vein,relative,local):
     typical=[(b.h+b.l+b.c)/3 for b in bars]
     center=ema(typical,C.SUITE_WAVE_FAST)
     dev=ema([abs(x-y) for x,y in zip(typical,center)],C.SUITE_WAVE_FAST)
-    wave=ema([div(x-y,.015*z) for x,y,z in zip(typical,center,dev)],C.SUITE_WAVE_SLOW)
+    wave=ema([div(x-y,C.WAVE_SCALE*z) for x,y,z in zip(typical,center,dev)],C.SUITE_WAVE_SLOW)
     sig=ema(wave,C.SUITE_WAVE_SIGNAL)
     money=[div(sum(ds[max(0,i-C.DELTA_LENGTH+1):i+1]),sum(vol[max(0,i-C.DELTA_LENGTH+1):i+1]))*100 for i in range(len(bars))]
     strength,plus,minus=adx(bars,C.SUITE_ADX_LENGTH)

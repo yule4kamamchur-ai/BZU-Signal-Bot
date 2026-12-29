@@ -77,7 +77,7 @@ def enrich(state,k,d,f,h,q,feed):
         old.update(rec,ohlcv=[b.o,b.h,b.l,b.c,b.v])
         hist[rec['at']]=old
     current=hist.setdefault(m[-1].t+60,dict(at=m[-1].t+60,valid=False,delta=None))
-    current.update(oi=q["oi"],quote_time=feed.now,exchange_time=q.get("asof"),bid=q["bid"],ask=q["ask"],spread=q["ask"]-q["bid"],
+    current.update(oi=q["oi"],quote_time=feed.now,exchange_time=q.get("asof"),received=q.get('received'),bid=q["bid"],ask=q["ask"],spread=q["ask"]-q["bid"],
                    funding=q.get("funding_rate"),basis=e["flow"]["basis"],volume=m[-1].v,
                    proxy=e['flow']['delta'],stable=e['stable'])
     history[:]=[hist[t] for t in sorted(hist)[-C.OBSERVATIONS:]]
@@ -110,7 +110,11 @@ def enrich(state,k,d,f,h,q,feed):
         sd=pstdev(sample) if len(sample)>=C.MIN_BASIS_SAMPLES else None
         zs[field]=(v-mean(sample))/sd if sd and v is not None else None
     modules["Five Elements"]["metrics"]["z"]=zs
-    suite['curves']['OI']=[[x['quote_time'],x['oi']] for x in history if 'oi' in x and x['quote_time']<=feed.now]
+    # The collection clock can lag the scheduled candle cutoff by several seconds.
+    # Never plot a new observation at an earlier close in historical charts.
+    def available(x):
+        return math.ceil(max(x['quote_time'],x.get('exchange_time') or 0,x.get('received') or 0))
+    suite['curves']['OI']=[[available(x),x['oi']] for x in history if 'oi' in x and available(x)<=feed.now]
     suite['curves']['Basis']=[[x['at'],100*x['basis']] for x in history if x.get("basis") is not None]
     current['z']=e['flow']['z']
     suite['curves']['Squeeze']=[[x['at'],x['z']] for x in history if x.get('z') is not None]
