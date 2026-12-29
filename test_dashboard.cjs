@@ -4,8 +4,8 @@ const html=fs.readFileSync('index.html','utf8');
 const nodes=Object.fromEntries([...html.matchAll(/ id="([\w-]+)"/g)].map(m=>[m[1],{}]));
 const ctx={document:{getElementById:id=>nodes[id]},setInterval(){},fetch:async()=>({ok:true,json:async()=>data})};
 const lines=new Set();
-let options,latest;
-const series={attachPrimitive(){},setData:rows=>latest=rows.at(-1),update:b=>latest=b,applyOptions(){},
+let options,latest,updates=0;
+const series={attachPrimitive(){},setData:rows=>latest=rows.at(-1),update:b=>{updates++;latest=b;},applyOptions(){},
   createPriceLine:l=>{lines.add(l);return l;},removePriceLine:l=>lines.delete(l)};
 ctx.LightweightCharts={ColorType:{},LineStyle:{},PriceLineSource:{},CrosshairMode:{},
   createChart:(el,opts)=>{options=opts;return {addSeries:()=>series,subscribeCrosshairMove(){},
@@ -21,6 +21,9 @@ setImmediate(()=>{
   assert.match(src,/Беззбиток/);
   assert.match(src,/PVSRA/);
   assert.ok(options.timeScale.rightOffset>=8);
+  const before=updates;
+  vm.runInContext('drawnState=null;paint(false,true)',ctx);
+  assert.equal(updates,before,'layer changes must not rewrite the active candle');
   assert.equal(options.timeScale.tickMarkFormatter(Date.UTC(2026,0,1)/1000,3),'02:00');
   assert.equal(options.timeScale.tickMarkFormatter(Date.UTC(2026,6,1)/1000,3),'03:00');
   assert.ok(options.handleScale.axisPressedMouseMove.price);
