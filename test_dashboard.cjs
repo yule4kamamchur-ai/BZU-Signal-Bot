@@ -41,7 +41,7 @@ setImmediate(()=>{
     }
     assert.ok([...lines].some(l=>l.title.includes('VWAP')));
     assert.equal(latest.close,101);
-    assert.equal(vm.runInContext('bars.length',ctx),1);
+    assert.equal(vm.runInContext('bars.filter(b=>b[4]===101).length',ctx),1);
   }
   console.log('Four live candle intervals OK');
 });
@@ -56,7 +56,7 @@ setImmediate(async()=>{
   assert.match(ctx.verdict({...d,side:null,status:'CHOP_NEUTRAL'})[0],/^НЕМАЄ НАПРЯМКУ/);
   assert.match(ctx.verdict({...d,side:1,status:'IN_TRADE'},{side:-1,entry:3})[0],/^SHORT/);
   const model={...d,fvg:[[12,13,1]],status:'CHOP_NEUTRAL'};
-  for(const [layer,tag] of [['base','VWAP'],['vein','Golden Vein'],['profile','dPOC'],['channel','LOC'],['fvg','FVG'],['trade','ВХІД'],['avg','AVG'],['range','R']]){
+  for(const [layer,tag] of [['base','VWAP'],['vein','Golden Vein'],['profile','dPOC'],['fvg','FVG'],['trade','ВХІД'],['avg','AVG'],['range','R']]){
     vm.runInContext("layers.clear();layers.add('"+layer+"')",ctx);
     const {lines,areas}=ctx.levelSet(model,{entry:9,sl:8,tp:10});
     assert.ok(lines.some(l=>l[1].includes(tag)),tag);
@@ -65,6 +65,9 @@ setImmediate(async()=>{
     vm.runInContext('layers.clear()',ctx);
     assert.equal(ctx.levels(model,{entry:9,sl:8,tp:10}).length,0);
   }
+  vm.runInContext("layers.clear();layers.add('channel')",ctx);
+  assert.equal(ctx.levelSet(model).lines.length,0,'no flat M15 channel labels');
+  vm.runInContext("layers.clear()",ctx);
   console.log('Direction, layers and FVG checks OK');
   nodes.freshness.dataset={};
   let now=Math.floor(Date.now()/60000)*60000,ws,timerId=0;

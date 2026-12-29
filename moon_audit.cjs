@@ -1,0 +1,93 @@
+// Run Chromium against the same frozen snapshot on both revisions. No network from the page.
+const fs=require('node:fs'),assert=require('node:assert/strict'),{chromium}=require('playwright-core');
+(async()=>{
+ const data=JSON.parse(fs.readFileSync(fs.existsSync('audit-state.json')?'audit-state.json':'sample/multi_scanner_state.json'));
+ const browser=await chromium.launch({executablePath:process.env.CHROME});
+ const errors=[],report={updated:data.zen.updated,assets:{},errors};
+ fs.mkdirSync('screens',{recursive:true});
+ try{
+ const page=await browser.newPage({viewport:{width:1536,height:1040}});
+ page.setDefaultTimeout(6000);
+ page.on('pageerror',e=>{console.error(e.stack);errors.push(e.message)});
+ await page.routeWebSocket('**/*',()=>{});
+ await page.route('**/*',r=>{
+  const u=new URL(r.request().url()),file=u.pathname.split('/').pop();
+  if(file==='multi_scanner_state.json')return r.fulfill({json:data,headers:{'Access-Control-Allow-Origin':'*'}});
+  if(file.endsWith('_USDT.json'))return r.fulfill({json:data.zen.rows[file.slice(0,-5)].suite.visual.tail});
+  if(['index.html','live_terminal.css','multi_scanner.js'].includes(file)){
+    const path=(u.pathname.startsWith('/before/')?'before/':'')+file;
+    if(file.endsWith('js')&&!path.startsWith('before/')){
+      const code=fs.readFileSync(path,'utf8').replace('  wireLayers();init();',
+       '  window.audit=()=>({tf,selected,bars:bars.length,panes:chart.panes().length,lines:priceLines.length,items:oscillators.length,chosen:indicatorChoice, time:bars.at(-1)[0],active:visualRow===state.rows[selected]});wireLayers();init();');
+      return r.fulfill({body:code,contentType:'text/javascript'});
+    }
+    return r.fulfill({path});
+  }
+  if(file.includes('lightweight-charts'))return r.fulfill({path:'node_modules/lightweight-charts/dist/lightweight-charts.standalone.production.js'});
+  return r.abort();
+ });
+ const load=async prefix=>{
+   await page.goto('http://localhost/'+prefix+'index.html');
+   await page.waitForSelector('#ms-chart canvas');await page.waitForTimeout(250);
+ };
+ const shot=async(name,selector)=>{await page.waitForTimeout(120);const opts={path:'screens/'+name+'.png',animations:'disabled'};
+   if(selector)await page.locator(selector).screenshot(opts);else await page.screenshot({...opts,fullPage:true});};
+ if(fs.existsSync('before/index.html')){await load('before/');await shot('00-before');}
+ await load('');
+ await shot('01-after');
+ const select=k=>page.selectOption('#indicator-select',k);
+ const symbols=Object.keys(data.zen.rows);
+ const names=Object.keys(data.zen.rows[symbols[0]].suite.modules);
+ assert.equal(names.length,35);
+ for(const k of symbols){
+   await page.locator('.ms-row[data-symbol="'+k+'"]').click();
+   report.assets[k]={};
+   for(const [id,frame] of [['1m','M1'],['5m','M5'],['15m','M15'],['4h','H4']]){
+     await page.click('#ms-tf-'+id);
+     const result=await page.evaluate(names=>{
+       const sel=document.getElementById('indicator-select'),res=[];
+       for(const name of names){
+         sel.value=name;sel.dispatchEvent(new Event('change',{bubbles:true}));
+         res.push(window.audit());
+       }
+       return res;
+     },names);
+     for(const [i,x] of result.entries()){
+       assert.equal(x.tf,frame);assert.equal(x.selected,k);assert.equal(x.chosen,names[i]);
+       assert.ok(x.bars>5&&x.active&&x.panes<=2,JSON.stringify(x));
+     }
+     report.assets[k][frame]=result.length;
+     await page.click('#ha-switch');await page.click('#ha-switch');
+     await select('');
+   }
+ }
+ await page.click('#ms-tf-15m');
+ for(const k of ['trade','base'])if(await page.locator('[data-layer="'+k+'"]').getAttribute('aria-pressed')==='true')await page.click('[data-layer="'+k+'"]');
+ const best=symbols.find(k=>data.zen.rows[k].suite.visual.channel)||symbols[0];
+ await page.locator('.ms-row[data-symbol="'+best+'"]').click();
+ for(const name of names){
+   const sym=['ABC','Grid','Engine'].includes(name)?symbols.find(k=>data.zen.positions[k]?.signal?.geometry||data.zen.rows[k].suite.candidates.length)||best:best;
+   await page.locator('.ms-row[data-symbol="'+sym+'"]').click();
+   await select(name);
+   await shot(name.replaceAll(' ','-'),'#ms-chart-panel');
+ }
+ await select('ADX');await page.click('#pin-pane');await select('Waves');
+ assert.equal((await page.evaluate(()=>audit())).panes,3);
+ await page.mouse.move(400,500);await page.mouse.wheel(0,-150);
+ await page.click('#ms-chart-fullscreen');await page.waitForTimeout(200);await page.click('#ms-chart-fullscreen');
+ await page.reload();await page.waitForSelector('#ms-chart canvas');
+ assert.equal((await page.evaluate(()=>audit())).panes,3);
+ await page.click('#clear-panes');
+ assert.equal((await page.evaluate(()=>audit())).panes,1);
+ for(const key of ['volume','money','actual','sessions','fvg','blocks','channel','distribution']){
+   await page.click('[data-layer="'+key+'"]');
+   await shot('Layer-'+key,'#ms-chart-panel');
+   await page.click('[data-layer="'+key+'"]');
+ }
+ await page.setViewportSize({width:390,height:844});await page.evaluate(()=>window.scrollTo(0,0));await shot('02-mobile');
+ assert.deepEqual(errors,[]);
+ console.log('MOON chart audit 7 × 4 × 35 OK');
+ }finally{
+   fs.writeFileSync('screens/audit.json',JSON.stringify(report,null,2));await browser.close();
+ }
+})().catch(e=>{console.error(e);process.exitCode=1});

@@ -142,6 +142,8 @@ def cycle(state, feed, manual=None):
         candles[k]=frame["m1"]
         enrich(state,k,d,frame,bars,q,feed)
         if d.get("suite"):
+            from zenalgo_visual import projection
+            projection(d,frame,state.get("rows",{}).get(k,{}))
             d["suite"]["intermediate"]=between(bars,d,frame,state.get("updated"))
         for candidate in d.get("suite",{}).get("candidates",[]):
             plan=dict(candidate,risk_target=C.RISK_TARGET)

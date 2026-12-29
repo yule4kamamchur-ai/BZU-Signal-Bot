@@ -24,7 +24,11 @@ jobs:
           CHROME=$(which google-chrome) node browser_test.cjs
       - name: Chart audit and screenshots
         if: hashFiles('moon_audit.cjs') != ''
-        run: CHROME=$(which google-chrome) node moon_audit.cjs
+        run: |
+          mkdir before
+          git fetch -q --depth=1 https://github.com/yule4kamamchur-ai/BZU-Signal-Bot.git a2c09ee9f950078c0b73bd9af5f504bf39855fa5
+          for file in index.html live_terminal.css multi_scanner.js; do git show FETCH_HEAD:$file > before/$file; done
+          CHROME=$(which google-chrome) node moon_audit.cjs
       - uses: actions/upload-artifact@v4
         if: always() && hashFiles('screens/*.png') != ''
         with:
