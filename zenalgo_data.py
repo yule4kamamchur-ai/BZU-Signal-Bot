@@ -36,7 +36,7 @@ def observed_flow(deals,bar,contract):
     unique={}
     for x in deals:
         try:
-            t,side,qty,ident=int(x["t"]),int(x["T"]),float(x["v"])*contract,str(x["i"])
+            t,side,qty,ident=int(x["t"]),int(x["T"]),float(x["v"])*contract,str(x["i"]) if x.get("i") is not None else ""
             if not (bar.t*1000<=t<(bar.t+60)*1000 and ident and side in (1,2)
                     and math.isfinite(qty) and qty>0):continue
             if ident in unique and unique[ident]!=(side,qty):return None
@@ -74,10 +74,10 @@ def enrich(state,k,d,f,h,q,feed):
         if not rec:continue
         old=hist.get(rec['at'],{})
         if old.get('valid') and not rec['valid']:continue
-        old.update(rec)
+        old.update(rec,ohlcv=[b.o,b.h,b.l,b.c,b.v])
         hist[rec['at']]=old
     current=hist.setdefault(m[-1].t+60,dict(at=m[-1].t+60,valid=False,delta=None))
-    current.update(oi=q["oi"],quote_time=feed.now,spread=q["ask"]-q["bid"],
+    current.update(oi=q["oi"],quote_time=feed.now,exchange_time=q.get("asof"),bid=q["bid"],ask=q["ask"],spread=q["ask"]-q["bid"],
                    funding=q.get("funding_rate"),basis=e["flow"]["basis"],volume=m[-1].v,
                    proxy=e['flow']['delta'],stable=e['stable'])
     history[:]=[hist[t] for t in sorted(hist)[-C.OBSERVATIONS:]]
@@ -96,6 +96,8 @@ def enrich(state,k,d,f,h,q,feed):
         flow["spot_coverage"]=ratio
         if spot['n']>=C.TAPE_MIN_TRADES and C.TAPE_COVERAGE<=ratio<=1/C.TAPE_COVERAGE:
             flow["spot_delta"]=spot['buy']-spot['sell']
+            flow["spot_ratio_actual"]=flow["spot_delta"]/(spot['buy']+spot['sell'])
+            current.update(spot_ratio_actual=flow["spot_ratio_actual"],spot_delta=flow["spot_delta"])
     suite["tape"]=flow
     suite["curves"]["CVD"]=curves
     modules["Delta"]["metrics"].update(aggressor=current.get('delta'),cvd=total,coverage=current.get("coverage"))
@@ -119,6 +121,9 @@ def enrich(state,k,d,f,h,q,feed):
     modules["Haze"]["metrics"]["strong"]=bool(modules["Haze"]["side"] and
         all((d["price"]-x)*modules["Haze"]["side"]>0 for x in modules["Haze"]["metrics"]["cloud"]))
     modules['Zen']['metrics'].update(gravity=e['vein'],anchor=e['anchors']['D'],orbit=e['ranger'])
+
+    from zenalgo_math import extended
+    extended(d,f,history,flow)
 
 def load_watch(root,state):
     import json

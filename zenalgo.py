@@ -1,6 +1,7 @@
 """One atomic, restartable PAPER cycle. No account, keys or order API."""
 import argparse, os
 from zenalgo_data import enrich, load_watch
+from zenalgo_fast import verified, reconcile
 from zenalgo_timeline import between,account
 from zenalgo_audit import research, mark_excursions, dimensions
 from dataclasses import replace, astuple
@@ -44,7 +45,7 @@ def snapshot(d):
                                        "proof","system","family","engine","abc","target_source","net_rr","price","near","daily","bar","status","reason","reject","geometry","trigger_bar","grid","sl","tp")}
 
 
-def advance(p,k,q,feed,trail,manual):
+def advance(p,k,q,feed,trail,manual,fast=(),prior_trail=None):
     since = p["checked"]
     pending = feed.settlements(k,since)
     # Revisit the previous, then-unfinished minute, except the entry minute.
@@ -54,6 +55,9 @@ def advance(p,k,q,feed,trail,manual):
     if len(bars)!=max(0,count):
         raise ValueError("incomplete position replay")
     x = q["price"]
+    # The entry minute is never replayed as a whole. Only post-fill quotes qualify.
+    early=[e for e in fast if e['tick'][0]<min(start,feed.now//60*60)*1000]
+    if early and reconcile(p,q,early,prior_trail):return True
     for b in bars+[Bar(feed.now,x,x,x,x,0)]:
         while pending and pending[0][0]<=b.t:
             at,rate = pending.pop(0)
@@ -61,6 +65,24 @@ def advance(p,k,q,feed,trail,manual):
             p["funding"] += charge
             p["funding_events"].append(dict(at=at,rate=rate,cost=charge))
         current = b.t==feed.now
+        minute=b.t//60*60
+        actions=[e for e in fast if e['tick'][0]//60000==minute//60]
+        old=p['sl']
+        saved=p.pop('fast_partial',None) if not current else None
+        if saved and saved[0]==minute:
+            old=saved[1]
+            # Never apply the later protected level to a pre-upgrade low/high.
+            if (b.l<=old if p['side']>0 else b.h>=old):
+                p.update(sl=old,stop_reason=saved[2])
+                actions=[]
+        previous_reason=p['stop_reason']
+        if actions and reconcile(p,q,actions,prior_trail,None if current else b):return True
+        if old!=p['sl']:
+            if current:
+                p['fast_partial']=[minute,old,previous_reason]
+            else:
+                # Only later quotes or this close can hit the upgraded stop.
+                b=replace(b,o=b.c,l=b.c) if p['side']>0 else replace(b,o=b.c,h=b.c)
         last_close = b.t+60 == feed.now//60*60
         if manage(p,q,b,trail if last_close else None,manual and current,
                   protect=not current):
@@ -144,7 +166,10 @@ def cycle(state, feed, manual=None):
     for k,p in list(positions.items()):
         d = rows[k]
         trail = d["vwap"]["anchors"]["D"]-p["side"]*C.ATR_BUFFER*d["atr"]
-        if advance(p,k,quotes[k],feed,trail,manual==k):
+        fast=verified(state,k,feed.now)
+        parent=state.get('rows',{}).get(k)
+        prior_trail=parent['vwap']['anchors']['D']-p['side']*C.ATR_BUFFER*parent['atr'] if fast else None
+        if advance(p,k,quotes[k],feed,trail,manual==k,fast,prior_trail):
             state["closed"].append(positions.pop(k))
             closed.add(k)
     def readiness(pair):
