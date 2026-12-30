@@ -383,7 +383,10 @@
     $('equity').textContent=amt(s.stats.equity);
     $('moon-net').textContent=(s.stats.pnl>0?'+':'')+amt(s.stats.pnl);
     $('moon-net').className=tone(s.stats.pnl);
-    $('ms-updated').classList.toggle('delayed',age>180);
+    const clock=$('ms-updated');
+    clock.classList.toggle('delayed',age>180);
+    clock.dataset.analysisTs=String(s.updated);
+    clock.title=snapshotSource?'Джерело аналізу · '+snapshotSource:'';
   }
   function renderChartFor(item){
     state=latestData.zen; selected=item.symbol;
@@ -1018,6 +1021,10 @@
   // Prefer the direct committed state, not two multi-hundred-KB downloads.
   // The small event index stays on a 3s cadence. Probe the standby regularly
   // and immediately on a failed/stale primary; only a full snapshot can alert.
+  // A cycle is dated at scan start. Give the owner 25s to publish before
+  // spending the shared API request. Raw/index polling continues throughout.
+  const apiDue=()=>!latestData||Date.now()-Number(latestData.updated_ts)>=145000;
+  const apiEnabled=Boolean(RAW_STATE_URL)&&location.hostname==='yule4kamamchur-ai.github.io';
   let nextApiProbe=0;
   let eventPollLoading=false,lastFullPoll=0,lastEventSuccess=0;
   const EVENT_URL='./multi_scanner_events.json';
@@ -1061,7 +1068,7 @@
       }
       // An index is only a hint. Never render a trade from this compact file.
       const late=latestData&&Date.now()-Number(latestData.updated_ts||0)>=Number(latestData.health?.expected_interval_sec||300)*1000;
-      if(changed||!latestData||fallback||(late&&Date.now()-lastFullPoll>=9000))await loadScannerState(source.label,changed?newest:null,!healthy||Boolean(late));
+      if(changed||!latestData||fallback||(apiEnabled&&apiDue()&&Date.now()>=nextApiProbe)||(late&&Date.now()-lastFullPoll>=9000))await loadScannerState(source.label,changed?newest:null,!healthy||Boolean(late));
     }finally{eventPollLoading=false;}
   }
 
@@ -1087,7 +1094,7 @@
           for(const item of data.instruments){
             if((livePriceTs[item.symbol]||0)<data.updated_ts)delete livePrices[item.symbol];
           }
-          latestData=data;snapshotSource=label;scannerFetchError=false;preferredStateLabel=label;
+          latestData=data;snapshotSource=label;scannerFetchError=false;if(stateSources.some(s=>s.label===label))preferredStateLabel=label;
           checkSlotAlerts(latestData);renderAll(true);
         }
         return data;
@@ -1100,8 +1107,7 @@
       if(endpoints[1]&&(!first||stale||(target&&compareSnapshot(first,target)<0)||(previous&&compareSnapshot(first,previous)<0)||(checkStandby&&compareSnapshot(first,previous)<=0)))await poll(endpoints[1]);
       // Raw and Pages can both be cached. Limit API fallback to one call per
       // 90s and share the cooldown across tabs on this origin.
-      if(RAW_STATE_URL && location.hostname==='yule4kamamchur-ai.github.io' &&
-         (!latestData || Date.now()-snapshotClock(latestData)>133000)){
+      if(apiEnabled&&apiDue()){
         try{nextApiProbe=Math.max(nextApiProbe,Number(localStorage.getItem('bzu-next-api'))||0)}catch{}
         if(Date.now()>=nextApiProbe){
           nextApiProbe=Date.now()+90000;

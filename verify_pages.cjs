@@ -36,7 +36,8 @@ const assert=require('node:assert/strict');
   assert.equal(await page.locator('.ms-row').count(),7);
   const initial=await page.locator('#ms-updated').innerText();
   console.log(initial);
-  const initialTime=initial.split(' Київ')[0];
+  const initialTime=Number(await page.locator('#ms-updated').getAttribute('data-analysis-ts'));
+  assert.ok(initialTime>0);
   await page.click('#ms-chart-fullscreen');
   for(const k of ['base','vein','profile','channel','trade','fvg','structure','avg','range','sessions','blocks','distribution']){
     const l=page.locator('[data-layer="'+k+'"]'),prev=await l.getAttribute('aria-pressed');
@@ -59,11 +60,11 @@ const assert=require('node:assert/strict');
     prices.add((await page.locator('#ohlc').innerText()).split(' C ').pop());
   }
   console.log('Pages sample',JSON.stringify({live,counts,prices:[...prices],timing:await page.locator('#freshness').getAttribute('title'),errors}));
-  try{await page.waitForFunction(old=>!document.getElementById('ms-updated').innerText.startsWith(old),initialTime,{timeout:170000});}finally{
+  try{await page.waitForFunction(old=>Number(document.getElementById('ms-updated').dataset.analysisTs)>old,initialTime,{timeout:170000});}finally{
     console.log('MOON delivery',JSON.stringify({probes,failures,errors}));
   }
   const newer=await page.locator('#ms-updated').innerText();
-  console.log('Next analysis without reload',newer);
+  console.log('Next analysis without reload',newer,await page.locator('#ms-updated').getAttribute('title'));
   assert.match(newer,/Вік зрізу [012] хв/);
   assert.deepEqual(errors,[]);
   assert.ok(live>0&&counts['push.kline']>0,'No fresh MEXC kline observed');
