@@ -1,0 +1,19 @@
+name: Core 5 matched PAPER research
+on:
+  push:
+    branches: [moon/core5-study-cdc476d]
+permissions:
+  contents: read
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          git fetch --no-tags --depth=895 origin cdc476db01054b35d4ba8c4e1effad2f4c05f2b5
+          python3 -m research.core5_pair cdc476db01054b35d4ba8c4e1effad2f4c05f2b5 895
+      - uses: actions/upload-artifact@v4
+        with:
+          name: study
+          path: sample/
