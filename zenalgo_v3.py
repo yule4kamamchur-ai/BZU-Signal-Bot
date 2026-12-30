@@ -89,6 +89,7 @@ def advance_setup(a,at,bar,px,hit,reaction,flow,oi,missing,ready,strong):
     elif px<a['zone']['lo']-a['buffer'] or px>a['zone']['hi']+a['buffer']:a['inside']=False
     if 'touch' in marks and at-marks['touch']>300:
         marks.clear()
+        a['inside']=False
     if 'touch' in marks and reaction:
         if 'reaction' not in marks:transition(a,'REACTION_DETECTED',at)
         marks.setdefault('reaction',at)
@@ -129,7 +130,9 @@ def intermediate(a,b,latest,now,receipt):
             or latest+60>now or now>=a['expires_at'] or now-b.t-60>300):return
     z=a['zone'];s=a['direction']
     hit=b.l<=z['hi'] and b.h>=z['lo']
-    if a.get('fast_touch') and a['created_at']<=a['fast_touch']<=b.t:hit=True
+    if (a.get('fast_touch',0)>a.get('consumed_touch',0) and
+            max(a['created_at'],now-300)<=a['fast_touch']<=b.t):
+        hit=True;a['consumed_touch']=a['fast_touch']
     reaction=(b.c-b.o)*s>0 and s*(b.c-z['hi' if s>0 else 'lo'])>=0
     flow=None
     if receipt and receipt.get('valid') and receipt['at']==b.t+60:
@@ -186,26 +189,28 @@ def observe(state,k,d,frame,now):
                         z=near
                 a=book.get(key)
                 if a and chosen and (a['zone']['name']!=chosen['name'] or
-                        abs(a['zone']['center']-(chosen['lo']+chosen['hi'])/2)>a['buffer']):
+                        max(abs(a['zone'][i]-chosen[i]) for i in ('lo','hi'))>a['buffer']):
                     retire(key,'INVALIDATED');a=None
                 if not a:
                     if not z or not (chosen or (ev['trend'] if family!='CV' else not ev['steep_against'])):continue
                     a=book[key]=setup(k,name,family,s,z,now,d,atr)
                 zone=a['zone'];r=C.NEAR_ATR*atr
-                touch=bar.l<=zone['hi']+r and bar.h>=zone['lo']-r
+                # Do not backdate a retest to a candle closed before zone creation.
+                touch=bar.t>=a['created_at'] and bar.l<=zone['hi'] and bar.h>=zone['lo']
                 for event in state.get('watch',{}).get('events',[]):
                     if (event.get('setup_id')==a['setup_id'] and event.get('status')=='ZONE_TOUCH'
                         and a['created_at']*1000<=event['t']<=now*1000
                         and zone['lo']<=event['x']<=zone['hi']):
                         a['fast_touch']=event['t']/1000
-                        # A later tick must never confirm a reaction on an earlier candle.
-                        if a['fast_touch']<=bar.t:touch=True
+                # Preserve a late observed touch until a subsequent closed candle.
                 react=(bar.c-bar.o)*s>0 and s*(bar.c-zone['hi' if s>0 else 'lo'])>=-r*.25
                 same=bool(z and zone['name']==z['name'] and abs(zone['center']-(z['lo']+z['hi'])/2)<=a['buffer'])
                 if len(frame['m1'])>1:
                     intermediate(a,frame['m1'][-2],bar.t,now,prev_sample)
                     if a['current_state'] in FINAL:
                         retire(key,a['current_state']);continue
+                if a.get('consumed_touch',0)<a.get('fast_touch',0)<=bar.t and now-a['fast_touch']<=300:
+                    touch=True;a['consumed_touch']=a['fast_touch']
                 oi=suite['modules']['Engine']['metrics']['research_v2'][side]['tape_oi_vote'] if d['oi']['valid'] else None
                 a.update(distance=abs(d['price']-zone['center']),flow_source=d['confirmation_source'])
                 missing=list(branch['missing'])
@@ -225,7 +230,7 @@ def observe(state,k,d,frame,now):
                 if not a.get('sequence_confirmed'):guards.append('SEQUENCE')
                 if flow is None or flow*s<=0:guards.append('TAPE')
                 if oi is not True:guards.append('OI')
-                if not same or not chosen or a['current_state'] not in ('STRONG','READY'):guards.append('ROUTE')
+                if not same or not chosen or max(abs(zone[i]-chosen[i]) for i in ('lo','hi'))>a['buffer'] or a['current_state'] not in ('STRONG','READY'):guards.append('ROUTE')
                 if not c or c.get('reject') or c.get('risk_usdt') is None:guards.append('PLAN')
                 if not x['regime']['allowed'] or x['veto']:guards.append('REGIME')
                 if x['score']<C.READY_SCORE or x['score']-e['sides'][str(-s)]['score']<C.DIRECTION_GAP:
@@ -293,14 +298,16 @@ def manage_thesis(p,d,now):
     history=p.setdefault('health_history',[])
     if not history or history[-1][1]!=health:
         history.append([now,health,reasons]);del history[:-100]
-    p.update(health=health,health_reasons=reasons,reviewed_at=now)
+    p.update(health=health,health_group='HEALTHY' if health in ('STRONG','VALID') else health,
+             health_reasons=reasons,reviewed_at=now)
 
 
 def link(state,k,p,d,now):
     sig=p['signal'];key=f"{sig.get('system')}/{sig.get('family')}/{p['side']}"
     a=state.get('scenarios',{}).get(k,{}).pop(key,None)
     if a and a.get('current_state') not in FINAL:
-        a['execution_basis']='NATIVE'
+        review=d.get('execution_review',{})
+        a['execution_basis']='NATIVE_SEQUENCE' if review.get('sequence')==a['setup_id'] else 'NATIVE'
         # Attach evidence only to the actual winning plan, including a size fallback.
         matched=next((c for c in d.get('suite',{}).get('candidates',[])
                       if (c['system'],c['family'],c['side'])==(sig.get('system'),sig.get('family'),p['side'])

@@ -33,3 +33,15 @@ assert.equal(Object.keys(two.events).length,2);
 two.accept(k,89.5,t,'ticker');
 assert.equal(Object.values(two.events).find(e=>e.status==='ZONE_INVALID').setup_id,'A');
 console.log('MOON handoff and zone isolation OK');
+
+const {decode:book}=require('./zenalgo_quote.cjs');
+const depth={symbol:k,channel:'push.depth.full',data:{cts:t,bids:[[90,2]],asks:[[91,3]]}};
+assert.equal(book(depth,k,t).bid1,90);
+assert.equal(book(depth,'X',t),undefined);
+assert.equal(book(depth,k,t+2001),undefined);
+assert.equal(book(depth,k,t-1),undefined);
+assert.equal(book({...depth,data:{...depth.data,asks:[[88,1]]}},k,t),undefined);
+r.trade('perp',{...x,T:1});
+assert.equal(Object.values(r.tape)[0].conflict,true);
+assert.equal(r.stats.conflicts,1);
+console.log('MOON executable BBO and conflicting IDs OK');

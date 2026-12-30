@@ -39,11 +39,11 @@ def observed_flow(deals,bar,contract):
             t,side,qty,ident=int(x["t"]),int(x["T"]),float(x["v"])*contract,str(x["i"]) if x.get("i") is not None else ""
             if not (bar.t*1000<=t<(bar.t+60)*1000 and ident and side in (1,2)
                     and math.isfinite(qty) and qty>0):continue
-            if ident in unique and unique[ident]!=(side,qty):return None
-            unique[ident]=(side,qty)
+            if ident in unique and unique[ident]!=(side,qty,t,x.get('p')):return None
+            unique[ident]=(side,qty,t,x.get('p'))
         except (TypeError,KeyError,ValueError,OverflowError):continue
-    buy=sum(q for s,q in unique.values() if s==1)
-    sell=sum(q for s,q in unique.values() if s==2)
+    buy=sum(q for s,q,_,_ in unique.values() if s==1)
+    sell=sum(q for s,q,_,_ in unique.values() if s==2)
     coverage=(buy+sell)/bar.v if bar.v else 0
     valid=len(unique)>=C.TAPE_MIN_TRADES and C.TAPE_COVERAGE<=coverage<=1/C.TAPE_COVERAGE
     return dict(at=bar.t+60,trades=len(unique),buy=buy,sell=sell,coverage=coverage,
@@ -51,8 +51,8 @@ def observed_flow(deals,bar,contract):
 
 def reconcile(rest, ws, bar, contract):
     """Compare two independent views of a minute, never sum overlapping prints."""
-    if rest is None:
-        return dict(at=bar.t+60,valid=False,delta=None,reason='CONFLICT_ID',via='REST')
+    if rest is None or (ws and ws.get('conflict')):
+        return dict(at=bar.t+60,valid=False,delta=None,reason='CONFLICT_ID',via='REST' if rest is None else 'WS')
     options=[dict(rest,via='REST')]
     if ws and bar.v>0:
         try:
@@ -71,6 +71,8 @@ def reconcile(rest, ws, bar, contract):
         reason='SOURCE_DISAGREEMENT'
     elif not best['valid']:
         reason='LOW_COUNT' if best['trades']<C.TAPE_MIN_TRADES else 'COVERAGE'
+    elif abs(best['delta'])<=abs(bar.v-best['buy']-best['sell'])+1e-10*bar.v:
+        reason='AMBIGUOUS'
     if reason:best.update(valid=False,delta=None)
     return dict(best,reason=reason)
 
@@ -94,6 +96,9 @@ def enrich(state,k,d,f,h,q,feed):
                  if w['src']=='perp' and w['at']==b.t and w['k']==k),None)
         rec=reconcile(observed_flow(raw or [],b,q["contract"]),ws,b,q['contract'])
         old=hist.get(rec['at'],{})
+        if old.get('reason') in ('CONFLICT_ID','SOURCE_DISAGREEMENT'):continue
+        if old.get('valid') and rec['valid'] and old.get('delta')*rec['delta']<0:
+            rec.update(reason='SOURCE_DISAGREEMENT',valid=False,delta=None)
         if old.get('valid') and old.get('ohlcv')==[b.o,b.h,b.l,b.c,b.v] and (
                 rec['reason'] in ('LOW_COUNT','COVERAGE') or
                 rec['valid'] and abs(1-old['coverage'])<abs(1-rec['coverage'])):continue
@@ -116,7 +121,7 @@ def enrich(state,k,d,f,h,q,feed):
     spot=next((i for i in state.get('watch',{}).get('tape',[]) if i['k']==k and
                i['src']=='spot' and i['at']==m[-1].t),None)
     cash=f.get('spot',{}).get(m[-1].t)
-    if spot and cash and cash.v:
+    if spot and not spot.get('conflict') and cash and cash.v:
         ratio=(spot['buy']+spot['sell'])/cash.v
         flow["spot_coverage"]=ratio
         if spot['n']>=C.TAPE_MIN_TRADES and C.TAPE_COVERAGE<=ratio<=1/C.TAPE_COVERAGE:

@@ -1,6 +1,7 @@
 """Causal, local MEXC extensions. Never overwrite the production vote."""
 from statistics import mean, pstdev
-from math import sqrt
+from math import sqrt, isclose
+from itertools import accumulate
 from datetime import datetime
 from zoneinfo import ZoneInfo
 import zenalgo_config as C
@@ -58,6 +59,26 @@ def signed_volume(b):
     a,z,_=split(b)
     return a-z
 
+def verified_chain(history,bars,end):
+    # Only closed, volume-matched M1 data can support cumulative votes.
+    rows={}
+    for r in history:
+        t=r['at']
+        if t<=end:rows[t]=r if t not in rows else None
+    chain=[]
+    for b in reversed(bars):
+        if b.t+60>end:continue
+        if b.t+60!=end-60*len(chain):break
+        r=rows.get(b.t+60)
+        if not r or not r.get('valid') or r.get('trades',0)<C.TAPE_MIN_TRADES:break
+        buy,sell=r['buy'],r['sell']
+        if not (b.v>0 and min(buy,sell)>=0 and C.TAPE_COVERAGE<=(buy+sell)/b.v<=1/C.TAPE_COVERAGE
+                and isclose(buy-sell,r['delta'],abs_tol=1e-9)
+                and abs(r['delta'])>abs(b.v-buy-sell)+1e-10*b.v):break
+        chain.append(r)
+    return chain[::-1]
+
+
 def extended(d,f,history,flow):
     suite=d['suite'];mods=suite['modules'];e=d['engine'];m=f['m1'];bars=f['m5']
     def metric(name):return mods[name]['metrics']
@@ -65,16 +86,16 @@ def extended(d,f,history,flow):
     xs=[b.c for b in bars];last=bars[-1];px=d['price']
     out={}
     prior=[r for r in history if r['at']<flow['at']]
-    chain=[]
-    for r in reversed(history):
-        if r['at']!=flow['at']-60*len(chain) or not r.get('valid'):break
-        chain.append(r)
-    chain.reverse()
+    chain=verified_chain(history,m,flow['at'])
     actual=[r['delta'] for r in chain]
     signed=ratio(flow['buy'],flow['sell']) if flow['valid'] else None
     delta14=sum(actual[-C.DELTA_LENGTH:]) if len(actual)>=C.DELTA_LENGTH else None
+    cvd=list(accumulate(actual))
+    cvd_div=divergence(m[-len(chain):],cvd) if len(chain)>=2*C.PIVOT+2 else None
+    uncertainty=sum(abs(b.v-x['buy']-x['sell']) for b,x in zip(m[-C.DELTA_LENGTH:],chain[-C.DELTA_LENGTH:])) if delta14 is not None else None
     actual_ma=ema(actual,C.FLOW_EMA) if len(actual)>=C.FLOW_EMA else []
     out['Delta']=dict(aggressor_ratio=signed,actual14=delta14,contiguous=len(chain),
+        cvd_divergence=cvd_div,unmatched14=uncertainty,
         actual_ma=actual_ma[-1] if actual_ma else None,
         cross=crossing(actual,actual_ma) if len(actual_ma)>C.FLOW_EMA else None)
     zs=metric('Five Elements')['z']
@@ -131,7 +152,10 @@ def extended(d,f,history,flow):
     out['Heavy Delta']=dict(actual_m5=delta5,imbalance=delta5/last.v if delta5 is not None and last.v else None,
         absorption=-sign(delta5) if delta5 is not None and (last.c-last.o)*delta5<0 else None)
     interval=d['oi'].get('bars',0)
-    aligned=real(m[-interval:]) if d['oi']['valid'] and interval else None
+    aligned=real(m[-interval:]) if d['oi']['valid'] and interval and len(chain)>=interval else None
+    if aligned is not None:
+        unresolved=sum(abs(b.v-x['buy']-x['sell']) for b,x in zip(m[-interval:],chain[-interval:]))
+        if abs(aligned)<=unresolved and unresolved>0:aligned=None
     tag=None
     if aligned is not None and d['oi'].get('price_pct') is not None:
         oi=d['oi'];move=oi['price_pct'];change=oi['oi_pct']
@@ -180,7 +204,8 @@ def extended(d,f,history,flow):
     out['Delta']['against_proxy']=flow['delta']*flow['proxy']<0 if flow['valid'] else None
     for key,x in e['sides'].items():
         s=int(key)
-        tape_vote=delta14*s>0 and flow['delta']*s>0 if delta14 is not None else None
+        certain=delta14 is not None and abs(delta14)>uncertainty
+        tape_vote=delta14*s>0 and flow['delta']*s>0 if certain else None
         tag_vote=tag in (('LONG_ENTER','SHORT_CLOSE') if s>0 else ('SHORT_ENTER','LONG_CLOSE')) if tag is not None else None
         verified_score=None
         if tape_vote is not None and tag_vote is not None:

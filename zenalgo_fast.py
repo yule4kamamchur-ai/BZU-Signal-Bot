@@ -47,6 +47,13 @@ def inspect_plan(state,k,a,tick,at):
         d['data_quality']['quality']!='OK' or a['last_bar']!=d['trigger_bar'] or
         a['updated_at']*1000>tick[0] or d['confirmation_source']!='DEALS'):
         return 'DATA'
+    if 'core' in d:
+        from zenalgo_core import sequence
+        s=a['direction']
+        plan=dict(system=a['strategy_id'],family=a['signal_family'],side=s,zone=a['zone'])
+        if not sequence(a,plan,d,at/1000):return 'SEQUENCE_EXPIRED'
+        if not d['core']['passed'][str(s)]:return 'FLOW_READINESS'
+        if s*(tick[2 if s>0 else 3]-a['invalidation_level'])<=0:return 'INVALIDATED'
     if k in state['positions'] or len(state['positions'])>=C.SLOTS:return 'SLOTS'
     if state.get('used',{}).get(k) in (a['last_bar'],(a['last_bar']+60)//300*300-300):return 'USED'
     s=a['direction'];bid,ask=tick[2:]
@@ -63,7 +70,7 @@ def inspect_plan(state,k,a,tick,at):
 
 def observe(state,lines,clock):
     if state.get('mode')!='PAPER' or state.get('ledger')!=C.LEDGER:return
-    parent=state['updated'];book=deepcopy(state['positions']);last={}
+    parent=state['updated'];book=deepcopy(state['positions']);last={};retired=set()
     for line in lines:
         try:
             k,tick=json.loads(line)
@@ -71,8 +78,10 @@ def observe(state,lines,clock):
             if k not in state['positions'] and quote(tick,at) and tick[0]>last.get(k,0):
                 last[k]=tick[0]
                 for a in state.get('scenarios',{}).get(k,{}).values():
-                    if a.get('watch_ready'):
-                        yield dict(k=k,at=at,setup=a['setup_id'],check=inspect_plan(state,k,a,tick,at))
+                    if a.get('watch_ready') and a['setup_id'] not in retired:
+                        check=inspect_plan(state,k,a,tick,at)
+                        if check in ('INVALIDATED','SEQUENCE_EXPIRED','INACTIVE'):retired.add(a['setup_id'])
+                        yield dict(k=k,at=at,age=at-tick[0],setup=a['setup_id'],check=check)
                 continue
             if k not in book or not quote(tick,at):continue
             p=book[k];t=tick[0]
