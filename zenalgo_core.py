@@ -39,7 +39,7 @@ def sequence(a,plan,d,at):
 def public_book(k):
     try:
         data=subprocess.run(['node',str(Path(__file__).with_name('zenalgo_quote.cjs')),k],
-            timeout=3.5,capture_output=True,check=True)
+            timeout=5,capture_output=True,check=True)
         return json.loads(data.stdout)
     except (OSError,ValueError,subprocess.SubprocessError):
         return None
@@ -67,10 +67,12 @@ def refresh(feed,k,q,clock=time.time,reader=public_book):
 
 def final_plan(state,k,d,q,free,at,bar_close,atr):
     """Native plans only, original preference order. Never alter structural SL or TP."""
-    if not q or not (0<=at-q['asof']<=C.WATCH_MAX_AGE_MS/1000 and q['asof']<=q['received']<=at):
+    if not q or not (0<q['bid']<=q['ask'] and math.isfinite(q['ask']) and q['price']>0 and
+                     math.isfinite(q['price']) and 0<=at-q['asof']<=C.WATCH_MAX_AGE_MS/1000 and q['asof']<=q['received']<=at):
         return None,'BBO_UNAVAILABLE'
     s=d['side']
     if not d['core']['passed'][str(s)]:return None,'FLOW_READINESS'
+    if d['status']!='READY' or d['data_quality']['quality']!='OK':return None,'DATA_QUALITY'
     px=q['ask'] if s>0 else q['bid']
     if max(abs(x-bar_close) for x in (q['price'],px))>C.MAX_SIGNAL_DRIFT*atr:return None,'DRIFT'
     book=state.get('scenarios',{}).get(k,{})

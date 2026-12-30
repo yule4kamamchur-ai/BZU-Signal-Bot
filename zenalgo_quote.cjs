@@ -14,7 +14,7 @@ function decode(m,k,now){
 }
 function read(k){
   if(!/^[A-Z0-9]+_USDT$/.test(k))process.exit(1);
-  setTimeout(()=>process.exit(2),2800);
+  setTimeout(()=>process.exit(2),4500);
   const ws=new WebSocket('wss://contract.mexc.com/edge');
   ws.onopen=()=>{
     for(const method of ['sub.depth.full','sub.ticker'])
