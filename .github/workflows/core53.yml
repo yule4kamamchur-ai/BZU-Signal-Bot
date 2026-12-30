@@ -1,0 +1,19 @@
+name: Independent PAPER routes
+on:
+  push:
+    branches: [moon/audit53-aace51f]
+permissions:
+  contents: read
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          git fetch --no-tags --depth=902 origin aace51f9acf6584167b9f94308c6894512d5e767
+          python3 -m research.independence53 aace51f9acf6584167b9f94308c6894512d5e767 902
+      - uses: actions/upload-artifact@v4
+        with:
+          name: independence53
+          path: sample/
