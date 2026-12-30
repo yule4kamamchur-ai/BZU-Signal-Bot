@@ -1033,7 +1033,9 @@
   let preferredStateLabel=stateSources[0].label;
   const lastIndexProbe=new Map();
   const STANDBY_PROBE_MS=12000;
-  const compareSnapshot=(a,b)=>snapshotClock(a)-snapshotClock(b)||Number(a?.updated_ts||0)-Number(b?.updated_ts||0);
+  // A later attempt can refresh status for the same analysis but cannot
+  // replace a fresher completed scan with older balances or positions.
+  const compareSnapshot=(a,b)=>Number(a?.updated_ts||0)-Number(b?.updated_ts||0)||snapshotClock(a)-snapshotClock(b);
   function orderedStateSources(preferred){
     return [...stateSources].sort((a,b)=>Number(b.label===preferred)-Number(a.label===preferred));
   }
@@ -1085,7 +1087,7 @@
         if(!response.ok)throw new Error(`HTTP ${response.status}`);
         const data=await response.json();
         if(data.main_profile!=='ZENALGO')throw new Error('Очікуємо дані MOON');
-        if(!Array.isArray(data.instruments)||!Number.isFinite(snapshotClock(data))||snapshotClock(data)<=0)throw new Error('Invalid snapshot');
+        if(!Array.isArray(data.instruments)||!Number.isFinite(snapshotClock(data))||!(Number(data.updated_ts)>0)||Number(data.zen?.updated)*1000!==data.updated_ts)throw new Error('Invalid snapshot');
         success++;
         // Monotonic state and notification delivery, including failure heartbeats.
         if(!latestData||compareSnapshot(data,latestData)>0){

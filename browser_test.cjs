@@ -89,7 +89,7 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
  await page.waitForFunction(()=>document.getElementById('wallet').textContent==='104.75',null,{timeout:10000});
  assert.notEqual((await page.locator('#ms-updated').innerText()).split(' Київ')[0],before.split(' Київ')[0]);
  const reads=fullReads;
- advertised=stamp+120000;serving=data;
+ advertised=stamp+120000;serving={...data,last_attempt_ts:advertised};
  // The newer event index must trigger full reads, including a stale standby.
  for(let i=0;i<60&&fullReads<reads+2;i++)await page.waitForTimeout(100);
  assert.ok(fullReads>=reads+2);
