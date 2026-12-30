@@ -53,6 +53,8 @@ jobs:
         run: |
           args=()
           if [ -n "$CLOSE" ]; then args+=(--manual "$CLOSE"); fi
+          # Monitor the remaining interval instead of sleeping through it.
+          if [ -s runtime/zenalgo_state.json ]; then bash zenalgo_observe.sh --resume; fi
           python3 - <<'PY'
           import json,time,pathlib
           from zenalgo_config import CYCLE_SECONDS
@@ -65,6 +67,24 @@ jobs:
         run: |
           set -eu
           bash persist.sh
+          echo "snapshot=$(cat runtime/parent)" >> "$GITHUB_OUTPUT"
+        id: publish
+    outputs:
+      snapshot: ${{ steps.publish.outputs.snapshot }}
+  package:
+    needs: scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.scan.outputs.snapshot }}
+          path: runtime
+          persist-credentials: false
+      - run: |
           mkdir site
           cp index.html live_terminal.css multi_scanner.js runtime/*.json site/
       - run: python3 chart_history.py
@@ -77,7 +97,7 @@ jobs:
         with:
           path: site
   pages:
-    needs: scan
+    needs: package
     runs-on: ubuntu-latest
     permissions:
       pages: write
@@ -135,7 +155,10 @@ jobs:
           fi
       - name: Continue two-minute analyses
         run: |
-          # Observe the remaining part of the initial interval as well.
+          # Keep trade collection alive through the scan and publication gaps.
+          node zenalgo_tape.cjs &
+          tape_pid=$!
+          trap 'kill "$tape_pid" 2>/dev/null || true' EXIT
           bash zenalgo_observe.sh
           for cycle in {1..164}; do
             python3 - <<'PY'
@@ -145,11 +168,17 @@ jobs:
           time.sleep(max(0,prev+CYCLE_SECONDS-time.time()))
           PY
             if [ "$(git ls-remote origin refs/heads/main | cut -f1)" != "$GITHUB_SHA" ]; then
-              echo "New main revision; handing off to the current code"
+              # Consume the completed watch once, with no new entries on obsolete code.
+              python3 zenalgo.py --handoff || { sleep 15; python3 zenalgo.py --handoff; }
+              bash persist.sh --final
               break
             fi
             python3 zenalgo.py || { sleep 15; python3 zenalgo.py; }
-            bash persist.sh
+            if [ "$cycle" = 164 ]; then
+              bash persist.sh --final
+            else
+              bash persist.sh
+            fi
           done
   handoff:
     needs: continue-paper

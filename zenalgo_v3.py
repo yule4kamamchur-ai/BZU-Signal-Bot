@@ -146,7 +146,7 @@ def intermediate(a,b,latest,now,receipt):
         hit=True;touch_at=a['consumed_touch']=a['fast_touch']
     reaction=(b.c-b.o)*s>0 and s*(b.c-z['hi' if s>0 else 'lo'])>=0
     flow=None
-    if receipt and receipt.get('valid') and not receipt.get('disputed') and receipt['at']==b.t+60:
+    if receipt and receipt.get('valid') and not receipt.get('disputed') and receipt['at']==b.t+60 and receipt.get('recovered_at',0)<=b.t+60:
         flow=receipt['delta']*s>0
     # Only the price and M1 flow existed at this close. Never copy the newer OI,
     # ATR, regime, route votes or account limits backwards into this step.

@@ -5,7 +5,7 @@ from research.replay import Book
 
 
 def portfolio(rows,bars,rates,start,end):
-    names=('native','filter','selector','verified','no_regime')
+    names=('native','filter','selector','verified','no_regime','no_trigger','neutral')
     books={x:Book() for x in names}
     groups=defaultdict(list)
     for r in rows:
@@ -39,13 +39,14 @@ def portfolio(rows,bars,rates,start,end):
                         -abs(r['q']['price']-p['abc'][2]))
             for r,p,f in sorted(plans,key=priority,reverse=True):
                 k=r['k']
-                if 'blocked' in f and mode!='no_regime':continue
-                if mode in ('selector','filter') and p['system']=='Market Regime':continue
+                if 'blocked' in f and mode not in ('no_regime','neutral'):continue
+                if mode in ('selector','filter','neutral','no_trigger') and p['system']=='Market Regime':continue
                 if mode=='filter' and 'aligned' not in f:continue
                 if mode=='verified' and 'score_replace' not in f:continue
                 if t-r['q']['asof']>C.MAX_QUOTE_AGE:continue
                 trigger=r['bar'] if p['zone']['name']!='M5' else (r['bar']+60)//300*300-300
                 if used.get((mode,k))==trigger:continue
+                if mode=='neutral':p=dict(p,risk_target=C.RISK_TARGET)
                 if b.enter(k,t,p,r['q']):used[mode,k]=trigger
     step(end)
     return {k:dict(b.stats(),closed=b.closed) for k,b in books.items()}

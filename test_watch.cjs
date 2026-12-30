@@ -86,3 +86,15 @@ for(const side of [-1,1]){
   bookInvalidation(events,plan,ack);
   assert.deepEqual(Object.values(events),[{k,status:'ZONE_INVALID',t:69980,x:100-side,src:'BBO',setup_id:'Z'}]);
 }
+
+const {collector}=require('./zenalgo_tape.cjs');
+const tape4=collector([k],1000);
+const tick4={i:'90071992547409939',t:3000,T:1,p:10,v:7};
+for(const msg of [tick4,tick4,{...tick4,t:10001,i:'future'},{...tick4,i:'b',v:2,T:2}])
+  tape4.ingest(k,msg,10000);
+assert.equal(tape4.snapshot(59999).rows.length,0);
+assert.deepEqual(tape4.snapshot(60000).rows,[{k,at:0,n:2,buy:7,sell:2}]);
+tape4.ingest(k,{...tick4,t:61000},62000);
+assert.ok(tape4.snapshot(120000).rows.every(x=>x.conflict));
+assert.equal(tape4.snapshot(1500000).rows.length,0);
+console.log('Continuous MEXC minute isolation OK');

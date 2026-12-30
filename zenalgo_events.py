@@ -1,5 +1,6 @@
 """PAPER evidence only. No eligibility or financial overrides."""
 from collections import deque
+from math import ceil
 from zenalgo_config import SUITE_WAVE_EXTREME,CHANNEL_TILT,DELTA_LENGTH,SUITE_SERIES_LENGTH,READY_SCORE,DIRECTION_GAP
 from zenalgo_delta import vector
 
@@ -79,6 +80,17 @@ def journal(state,k,d,f,now):
     metrics('Advanced RSI')['mfi']=m
     metrics('Advanced Open Interest')['horizons']=oi_changes(state['measurements'][k],now)
     wave=metrics('Waves')
+    wave['mfi_change']=m-prev if m is not None and prev is not None else None
+    # Append only values available at this decision. Never recreate earlier
+    # Z-scores from a subsequently repaired historical minute.
+    prior=state.get('rows',{}).get(k,{}).get('suite',{}).get('curves',{})
+    stamp=ceil(now)
+    for key,label in [('volume','Volume Z'),('delta','Delta Z'),('oi','Open interest Z'),
+                      ('basis','Basis Z'),('stable','USDC Z')]:
+        points=[x for x in prior.get(label,[]) if x[0]<stamp][-SUITE_SERIES_LENGTH+1:]
+        value=metrics('Five Elements')['z'].get(key)
+        suite['curves'][label]=points+[[stamp,value]]
+
     a=state.setdefault('momentum_events',{}).setdefault(k,{})
     stamp=bars[-1].t+300
     if stamp>now:return

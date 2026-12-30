@@ -79,6 +79,17 @@ def verified_chain(history,bars,end):
     return chain[::-1]
 
 
+def rsi_signals(rs,avg):
+    cross=crossing(rs,avg)
+    extreme=(1 if cross>0 and rs[-1]<=C.SUITE_MOMENTUM_DOWN else
+             -1 if cross<0 and rs[-1]>=C.SUITE_MOMENTUM_UP else 0)
+    long_ma=ema(rs,100) if len(rs)>100 else []
+    return dict(cross=cross,histogram=rs[-1]-avg[-1],extreme_cross=extreme,
+                transition=cross if cross*(rs[-1]-50)<0 else 0,
+                ema100=long_ma[-1] if long_ma else None,
+                ema100_cross=crossing(rs,long_ma) if long_ma else None)
+
+
 def extended(d,f,history,flow):
     suite=d['suite'];mods=suite['modules'];e=d['engine'];m=f['m1'];bars=f['m5']
     def metric(name):return mods[name]['metrics']
@@ -95,6 +106,7 @@ def extended(d,f,history,flow):
     uncertainty=sum(abs(b.v-x['buy']-x['sell']) for b,x in zip(m[-C.DELTA_LENGTH:],chain[-C.DELTA_LENGTH:])) if delta14 is not None else None
     actual_ma=ema(actual,C.FLOW_EMA) if len(actual)>=C.FLOW_EMA else []
     out['Delta']=dict(aggressor_ratio=signed,actual14=delta14,contiguous=len(chain),
+        volume14=sum(b.v for b in m[-C.DELTA_LENGTH:]) if delta14 is not None else None,
         cvd_divergence=cvd_div,unmatched14=uncertainty,
         actual_ma=actual_ma[-1] if actual_ma else None,
         cross=crossing(actual,actual_ma) if len(actual_ma)>C.FLOW_EMA else None)
@@ -129,9 +141,13 @@ def extended(d,f,history,flow):
         perp_turn=sign(signed) if old is not None and signed is not None and signed*old<0 else None,
         state=('DIVERGENT' if spot*signed<0 else 'ALIGNED' if spot*signed>0 else 'FLAT') if paired else 'NO_PAIR')
     rs=rsi(xs,C.SUITE_RSI_LENGTH);avg=ema(rs,C.SUITE_RSI_SMOOTH)
-    out['Q']=dict(histogram=avg[-1]-50,distance=avg[-1]-metric('Q')['trail'],
+    timing=rsi_signals(rs,avg)
+    if timing['ema100'] is not None:
+        size=C.SUITE_SERIES_LENGTH
+        suite['curves']['Q EMA100']=[[b.t+300,v] for b,v in zip(bars[-size:],ema(rs,100)[-size:])]
+    out['Q']=dict(transition=timing['transition'],ema100=timing['ema100'],ema100_cross=timing['ema100_cross'],histogram=avg[-1]-50,distance=avg[-1]-metric('Q')['trail'],
                   divergence=divergence(bars,avg),slope=avg[-1]-avg[-2])
-    out['Advanced RSI']=dict(cross=crossing(rs,avg),acceleration=rs[-1]-2*rs[-2]+rs[-3],
+    out['Advanced RSI']=dict(histogram=timing['histogram'],extreme_cross=timing['extreme_cross'],cross=timing['cross'],acceleration=rs[-1]-2*rs[-2]+rs[-3],
         upper_exit=rs[-2]>=C.SUITE_MOMENTUM_UP>rs[-1],lower_exit=rs[-2]<=C.SUITE_MOMENTUM_DOWN<rs[-1],
         centered=rs[-1]-50,hidden=divergence(bars,rs)['hidden'])
     basket=f['market_breadth']['returns'];symbol=f['symbol']
@@ -186,7 +202,11 @@ def extended(d,f,history,flow):
     votes=[[side(k) for k in g if mods[k]['available']] for g in groups]
     out['Platinum']=dict(groups=[mean(v) if v else None for v in votes],score=mean(mean(v) for v in votes if v))
     out['Seasonality Match']=seasonality(f['h1'],f['now'])
-    out['Doji']=dict(body=div(abs(last.c-last.o),last.h-last.l),upper=last.h-max(last.o,last.c),
+    before5=[b for b in m if last.t-300<=b.t<last.t]
+    previous5=real(before5) if len(before5)==5 else None
+    turn=sign(delta5) if previous5 is not None and delta5 is not None and previous5*delta5<0 else (
+        0 if previous5 is not None and delta5 is not None else None)
+    out['Doji']=dict(tape_turn=turn,confirmed=bool(metric('Doji')['active'] and turn) if turn is not None else None,body=div(abs(last.c-last.o),last.h-last.l),upper=last.h-max(last.o,last.c),
         lower=min(last.o,last.c)-last.l,flow_side=sign(delta5) if metric('Doji')['active'] and delta5 is not None else None)
     oi_changes=[b['oi']/a['oi']-1 for a,b in zip(prior,prior[1:]) if a.get('oi') and b.get('oi') and b['at']-a['at']==C.CYCLE_SECONDS]
     out['MoniThor']=dict(volume_z=zs['volume'],oi_z=zs['oi'],

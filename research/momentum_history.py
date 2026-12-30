@@ -4,10 +4,10 @@ from pathlib import Path
 import sys,json
 from research.download import load
 from zenalgo_channel import swings
-from zenalgo_delta import Bar
+from zenalgo_delta import Bar,split
 from zenalgo_events import money_flow,momentum
 from zenalgo_frames import roll
-from zenalgo_suite import ema,rsi,crossing,sign,div
+from zenalgo_suite import q_trail,ema,rsi,crossing,sign,div
 import zenalgo_config as C
 
 def study(bars,end):
@@ -21,6 +21,8 @@ def study(bars,end):
     wave=ema([div(v-u,C.WAVE_SCALE*w) for v,u,w in zip(tp,mid,dev)],C.SUITE_WAVE_SLOW)
     sig=ema(wave,C.SUITE_WAVE_SIGNAL)
     mf=dict(money_flow(bars))
+    trail=q_trail(avg)
+    signed=[buy-sell for buy,sell,_ in map(split,bars)]
     windows={d:Counter() for d in (30,90,180)}
     seq=defaultdict(dict)
     slope=None
@@ -45,7 +47,14 @@ def study(bars,end):
             for window in (1,2,3,5):
                 a=seq[side,window]
                 momentum(a,stamp,side,tilt,wave[i],wc,mc,sign(rs[i]-avg[i]),mf[stamp],mf[stamp-300],window)
-                if any(path.get('timing')==stamp for path in a.get('paths',())):daily['timing'+str(window)]+=1
+                if any(path.get('timing')==stamp for path in a.get('paths',())):
+                    key=str(window)
+                    daily['timing'+key]+=1
+                    q=side*(avg[i]-trail[i])>0
+                    money=side*sum(signed[i+1-C.DELTA_LENGTH:i+1])>0
+                    daily['q'+key]+=q
+                    daily['money'+key]+=money
+                    daily['both'+key]+=q and money
         for d,c in windows.items():
             if end-86400*d<stamp<=end:c.update(daily)
     return windows
