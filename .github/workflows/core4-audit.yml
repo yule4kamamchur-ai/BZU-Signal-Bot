@@ -1,0 +1,30 @@
+name: MOON Core 4 audit
+on:
+  push:
+    branches: [moon/core4-flow-4bfa5fb]
+    paths: ['.github/workflows/core4-audit.yml']
+permissions:
+  contents: read
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      TIP: 4f5a4ebc9f3abc5a285bf2ff7e8528e255b0f69a
+      PRIOR: d2c254704a811236f7e3e56c7d7c031358430bd9
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          git fetch --no-tags --depth=890 origin "$TIP"
+          git merge-base --is-ancestor "$PRIOR" "$TIP"
+          n=$((700+$(git rev-list --count "$PRIOR..$TIP")))
+          echo "$n"
+          python3 -u -m research.core4 "$TIP" "$n" sample 4bfa5fb87acba696f2f64fb71e49dbc4a233d072
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: moon4-audit
+          path: |
+            sample/
+            recovered.json
+          retention-days: 21

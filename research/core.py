@@ -109,9 +109,9 @@ class Audit:
             if 0<t-at<=300 and max(abs(z[x]-old[x]) for x in ('lo','hi'))<=.25*atr:
                 flags.add(tag);del self.wait[key]
 
-def main(ref,count,root):
+def main(ref,count,root,*,audit=None,extra=()):
     root.mkdir(exist_ok=True)
-    audit=Audit()
+    if audit is None:audit=Audit()
     rows,quality,_,codes=frames(ref,count,audit)
     start=rows[0]['t']//60*60;end=rows[-1]['t']//60*60
     print('SAMPLE',len(rows),start,end,audit.cover,audit.blocks,audit.momentum,flush=True)
@@ -136,7 +136,7 @@ def main(ref,count,root):
     rejected=outcomes(rows,bars,rates,end)
     for key,r in rejected.items():
         print('REJECTED',key,dict(r['counts']),{k:r['summary'][k] for k in ('trades','net','pf','wr','realized_mdd','expectancy','exits')})
-    modes=MODES+EXTRA
+    modes=MODES+EXTRA+extra
     cut=[start]+[start+int((end-start)*f/60)*60 for f in C.TEST_WINDOWS]+[end]
     from research.portfolio_core import portfolio
     portfolios=portfolio(rows,bars,rates,start,end)
