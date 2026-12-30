@@ -123,6 +123,24 @@ def setup(k,name,family,s,z,at,d,atr):
         data_quality=d['data_quality']['quality'])
 
 
+def intermediate(a,b,latest,now,receipt):
+    """An already-known zone can react between scans. Never backdate an order."""
+    if (b.t+60!=latest or b.t<a['created_at'] or b.t<=a.get('last_bar',-1) or b.t+60<=a['updated_at']
+            or latest+60>now or now>=a['expires_at'] or now-b.t-60>300):return
+    z=a['zone'];s=a['direction']
+    hit=b.l<=z['hi'] and b.h>=z['lo']
+    if a.get('fast_touch') and a['created_at']<=a['fast_touch']<=b.t:hit=True
+    reaction=(b.c-b.o)*s>0 and s*(b.c-z['hi' if s>0 else 'lo'])>=0
+    flow=None
+    if receipt and receipt.get('valid') and receipt['at']==b.t+60:
+        flow=receipt['delta']*s>0
+    # Only the price and M1 flow existed at this close. Never copy the newer OI,
+    # ATR, regime, route votes or account limits backwards into this step.
+    advance_setup(a,b.t+60,b.t,b.c,hit,reaction,flow,None,['INTERMEDIATE'],False,False)
+    a['intermediate']=dict(close=b.t+60,observed=now,touch=hit,
+                           reaction=reaction and 'reaction' in a['confirmation_timestamps'],flow=flow)
+
+
 def observe(state,k,d,frame,now):
     d['data_quality']=quality(d,now)
     d['market_state']=context(d)
@@ -150,6 +168,8 @@ def observe(state,k,d,frame,now):
     if d['market_state']=='UNKNOWN':
         d['confirmation_source']='UNKNOWN'
         return
+    prev_sample=next((r for r in reversed(state.get('measurements',{}).get(k,[]))
+                      if r['at']==bar.t),None)
     flow=tape['delta'] if tape.get('valid') else None
     d['confirmation_source']='DEALS' if tape.get('valid') else 'OHLCV_PROXY'
     for side,x in e['sides'].items():
@@ -182,9 +202,10 @@ def observe(state,k,d,frame,now):
                         if a['fast_touch']<=bar.t:touch=True
                 react=(bar.c-bar.o)*s>0 and s*(bar.c-zone['hi' if s>0 else 'lo'])>=-r*.25
                 same=bool(z and zone['name']==z['name'] and abs(zone['center']-(z['lo']+z['hi'])/2)<=a['buffer'])
-                if a['created_at']<now and same and ev.get(loc) and not a['confirmation_timestamps'].get('touch') and len(frame['m1'])>1:
-                    prev=frame['m1'][-2]
-                    touch=touch or (prev.t+60>=a['created_at'] and prev.l<=zone['hi']+r and prev.h>=zone['lo']-r)
+                if len(frame['m1'])>1:
+                    intermediate(a,frame['m1'][-2],bar.t,now,prev_sample)
+                    if a['current_state'] in FINAL:
+                        retire(key,a['current_state']);continue
                 oi=suite['modules']['Engine']['metrics']['research_v2'][side]['tape_oi_vote'] if d['oi']['valid'] else None
                 a.update(distance=abs(d['price']-zone['center']),flow_source=d['confirmation_source'])
                 missing=list(branch['missing'])
@@ -237,7 +258,7 @@ def manage_thesis(p,d,now):
         own=e['sides'][str(s)];opp=e['sides'][str(-s)]
         zone=old['entry_zone'];px=d['price']
         tape=d['suite']['tape'];real=tape.get('valid')
-        flow=tape['delta'] if real else e['flow']['delta']
+        flow=tape['delta'] if real else None
         waves=d['suite']['modules']['Waves']['metrics']
         broken=zone and (px-zone['lo' if s>0 else 'hi'])*s<0
         against=opp['score']>=C.TIER_A and bool(opp['choices'])
@@ -249,7 +270,7 @@ def manage_thesis(p,d,now):
         if opp['votes']['structure']:reasons.append('STRUCTURE')
         if not own['regime']['allowed']:reasons.append('REGIME')
         if own['score']<opp['score']:reasons.append('DIRECTION')
-        if flow*s<0:reasons.append('DELTA')
+        if real and flow*s<0:reasons.append('DELTA')
         votes=d['suite']['modules']['Engine']['metrics'].get('research_v2',{})
         oi_for=votes.get(str(s),{}).get('tape_oi_vote')
         if votes.get(str(-s),{}).get('tape_oi_vote'):reasons.append('OI')
@@ -278,8 +299,14 @@ def manage_thesis(p,d,now):
 def link(state,k,p,d,now):
     sig=p['signal'];key=f"{sig.get('system')}/{sig.get('family')}/{p['side']}"
     a=state.get('scenarios',{}).get(k,{}).pop(key,None)
-    if a:
+    if a and a.get('current_state') not in FINAL:
         a['execution_basis']='NATIVE'
+        # Attach evidence only to the actual winning plan, including a size fallback.
+        matched=next((c for c in d.get('suite',{}).get('candidates',[])
+                      if (c['system'],c['family'],c['side'])==(sig.get('system'),sig.get('family'),p['side'])
+                      and c.get('zone')==sig.get('zone')),None)
+        if matched and matched.get('confirmation',{}).get('setup')==a['setup_id']:
+            sig['entry_confirmation']=deepcopy(matched['confirmation'])
         for stage in ('EXECUTION_PENDING','EXECUTED','MANAGING'):transition(a,stage,now)
         a['entry_plan']=dict(entry=p['entry'],sl=p['sl'],tp=p['tp'])
         a['risk_plan']=dict(risk_usdt=p['risk'],net_rr=p['net_rr'],cost_r=p['cost_r'])

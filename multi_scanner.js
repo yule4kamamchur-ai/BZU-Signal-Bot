@@ -254,6 +254,8 @@
           view.push(['Перевірка сетапу',a.review_blocks.length?a.review_blocks.map(k=>names[k]||k).join(' · '):'Готовий до перевірки ціни'],
             ['Межа інвалідації',fmt(a.invalidation_level)]);
         }
+        if(a.intermediate?.reaction&&a.intermediate.close===a.last_bar)
+          view.push(['Проміжна M1','Реакція між циклами']);
         if(a.fast_touch)view.push(['Швидкий дотик',new Date(a.fast_touch*1000).toLocaleTimeString('uk-UA',{timeZone:'Europe/Kyiv'})]);
         if(!pos&&a.pending_conditions.length)view.push(['Очікуємо',a.pending_conditions.slice(0,2).map(k=>({TAPE_UNKNOWN:'бракує угод',OI_UNKNOWN:'немає OI',zone_side:'ціна за межею зони'})[k]||latestData.zen.detectors?.labels?.[k]||k).join(' · ')]);
       }
@@ -298,6 +300,26 @@
         ['Композит VWAP',Object.keys(e.anchors).length+' з 6 · '+fmt(e.vein)],
         ['Інтервал OI',row.oi.bars+' хв'],['Джерело цілі',signal.target_source||'—'],
         ['Чистий RR',fmt(signal.net_rr,2)],['ABC',signal.abc?.map(v=>fmt(v)).join(' → ')||'—']];
+      const audit=latestData.zen.flow_audit;
+      if(audit&&row.suite?.windows){
+        const labels={LOW_COUNT:'замало угод',AMBIGUOUS:'невизначений напрямок',COVERAGE:'розбіжність обсягу',INVALID:'неповні поля',
+          SOURCE_DISAGREEMENT:'конфлікт джерел',CONFLICT_ID:'конфлікт ID',DUPLICATE:'дублікат',GAP:'прогалина',
+          OI_MISSING:'бракує даних для OI',OI_UNCONFIRMED:'OI не підтвердив напрямок',DELTA_AGAINST:'дельта проти напрямку',
+          NO_REACTION:'немає реакції',NO_TOUCH:'немає дотику',ROUTE_OR_SEQUENCE:'неповна послідовність',
+          DATA_OR_SCENARIO:'бракує даних сетапу',REGIME:'режим',READINESS:'готовність',PLAN:'план',NO_TAPE:'немає стрічки',
+          SLOTS:'обидва слоти зайняті',OCCUPIED:'позицію вже відкрито',EXECUTED:'виконано',USED:'сигнал використано',
+          SIDE:'інший напрямок',RANK:'інший план',RISK_CAP:'ліміт ризику',MARGIN:'бракує маржі',SIZE:'обсяг',DRIFT:'ціна відійшла'};
+        for(const w of Object.values(row.suite.windows)){
+          const value=w.reason?labels[w.reason]||'невідомо':fmt(w.delta,3)+' · '+w.trades+' угод';
+          table.push(['Дослідження Δ · '+w.minutes+' хв',value+(w.thin?' · є малоліквідні хвилини':'')]);
+        }
+        const recent=audit.recent.filter(item=>item.symbol===chosen.symbol).slice(-3).reverse();
+        for(const item of recent){
+          const at=new Date(1000*item.at).toLocaleTimeString('uk-UA',{timeZone:'Europe/Kyiv'});
+          table.push([at+' '+item.system+' '+(item.side>0?'LONG':'SHORT'),labels[item.execution]||item.execution],
+            ['Швидка перевірка',item.ready?'готово':item.reasons.map(key=>labels[key]||key).join(' · ')]);
+        }
+      }
       const funnel=latestData.zen.funnel_v3;
       if(funnel?.verified_since){
         for(const name of Object.keys(row.suite?.routes||{})){
