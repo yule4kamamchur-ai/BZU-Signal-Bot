@@ -7,10 +7,11 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
  page.on('pageerror',e=>{errors.push(e.message);console.error(e.stack)});
  const data=JSON.parse(fs.readFileSync('sample/multi_scanner_state.json'));
  data.updated_ts=data.zen.updated*1000;
+ let serving=data,advertised=0,fullReads=0,apiReads=0,apiSnapshot=null;
  const k='SOL_USDT',x=data.instruments.find(i=>i.symbol===k),entry=x.price;
  const now=Date.now();
  data.notification_center={schema:1,events:[{when:now,kind:'entry',title:'Відкрито угоду',id:'test',symbol:k,detail:'LONG'}]};
- data.updated_ts=now;data.zen.updated=now/1000;
+ data.updated_ts=data.last_attempt_ts=now;data.zen.updated=now/1000;
  Object.assign(x,{side:1,status:'IN_TRADE',entry,stop:entry*.97,tp:entry*1.04,phase:'OPEN',pnl_usd:1,current_price:entry,stop_reason:'BE_STOP',sizing:{position_usdt:100,leverage:5,margin_usdt:20,risk_usdt:2,reward_usdt:3}});
  data.cm_slot.active_positions=[x];data.zen.positions[k]={...x,opened:now/1000,sl:x.stop,
     signal:{system:'Five Elements',family:'TV',geometry:{points:[[data.zen.rows[k].chart.at(-5)[0],entry*.96,'X'],[data.zen.rows[k].chart.at(-3)[0],entry*1.02,'A'],[data.zen.rows[k].chart.at(-1)[0],entry,'B']],grid:[entry*1.005,entry,entry*.995],targets:[entry*1.04]}}};
@@ -22,7 +23,14 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
     const m5=curve.map(([t,v],i)=>[t,price*(1+i/10000),price*(1+i/10000+.002),price*(1+i/10000-.002),price*(1+i/10000+.0003)]);
     return route.fulfill({json:{M1:row.chart,M5:m5,M15:row.chart,H4:row.chart}});
   }
-  if(file==='multi_scanner_state.json')return route.fulfill({json:data,headers:{'Access-Control-Allow-Origin':'*'}});
+  if(file==='multi_scanner_events.json')return route.fulfill({json:{schema:1,main_profile:'ZENALGO',
+    revision:advertised||serving.updated_ts,updated_ts:advertised||serving.updated_ts,last_attempt_ts:advertised||serving.updated_ts,active:[],closed:[]},
+    headers:{'Access-Control-Allow-Origin':'*'}});
+  if(file==='multi_scanner_state.json'){
+    const api=new URL(route.request().url()).hostname==='api.github.com';
+    if(api)apiReads++;else fullReads++;
+    return route.fulfill({json:api?apiSnapshot:serving,headers:{'Access-Control-Allow-Origin':'*'}});
+  }
   if(['index.html','live_terminal.css','multi_scanner.js'].includes(file))return route.fulfill({path:file});
   if(file.includes('lightweight-charts'))return route.fulfill({path:'node_modules/lightweight-charts/dist/lightweight-charts.standalone.production.js'});
   return route.abort();
@@ -73,6 +81,35 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
  await page.selectOption('#indicator-select','');
  await page.click('#ms-daily-total-btn');await page.click('#ms-history-close');
  await page.click('#ms-chart-fullscreen');await page.click('#ms-chart-fullscreen');
+ // End-to-end monotonicity with the actual event timer. A stale standby must not roll back the UI.
+ const before=await page.locator('#ms-updated').innerText();
+ const stamp=now+120000;
+ serving={...data,revision:stamp,updated_ts:stamp,last_attempt_ts:stamp,
+   zen:{...data.zen,updated:stamp/1000,stats:{...data.zen.stats,balance:104.75}}};
+ await page.waitForFunction(()=>document.getElementById('wallet').textContent==='104.75',null,{timeout:10000});
+ assert.notEqual((await page.locator('#ms-updated').innerText()).split(' Київ')[0],before.split(' Київ')[0]);
+ const reads=fullReads;
+ advertised=stamp+120000;serving={...data,last_attempt_ts:advertised};
+ // The newer event index must trigger full reads, including a stale standby.
+ for(let i=0;i<60&&fullReads<reads+2;i++)await page.waitForTimeout(100);
+ assert.ok(fullReads>=reads+2);
+ await page.waitForTimeout(300);
+ assert.equal(await page.locator('#wallet').innerText(),'104.75');
+ assert.equal(await page.locator('#ms-updated').getAttribute('data-analysis-ts'),String(stamp/1000));
+ // Simulate a Pages deployment with two cached sources and a more recent
+ // failure heartbeat. Both the responses and the websocket are fully mocked.
+ const old=Date.now()-160000;
+ advertised=0;
+ serving={...data,updated_ts:old,last_attempt_ts:now,zen:{...data.zen,updated:old/1000}};
+ apiSnapshot={...data,updated_ts:now,last_attempt_ts:now,zen:{...data.zen,stats:{...data.zen.stats,balance:105.25}}};
+ await page.goto('https://yule4kamamchur-ai.github.io/BZU-Signal-Bot/index.html');
+ await page.waitForFunction(()=>document.getElementById('wallet').textContent==='105.25');
+ assert.equal(apiReads,1);
+ assert.match(await page.locator('#ms-updated').getAttribute('title'),/GitHub API/);
+ await page.reload();
+ await page.waitForSelector('.ms-row');
+ await page.waitForTimeout(500);
+ assert.equal(apiReads,1,'reload must respect the shared API cooldown');
  assert.deepEqual(errors,[]);
  console.log('Chrome UI and TradingView fixture OK');
  }finally{await browser.close()}

@@ -1,5 +1,6 @@
 """Build a portable, static dashboard snapshot from a successful scan."""
 import json
+import re
 from pathlib import Path
 import sys
 
@@ -12,8 +13,10 @@ def preview(path):
     html = Path("index.html").read_text()
     css = Path("live_terminal.css").read_text()
     js = Path("multi_scanner.js").read_text().replace("fetch(","offline(")
-    html = html.replace('<link rel="stylesheet" href="live_terminal.css?v=moon28">',"<style>"+css+"</style>")
-    html = html.replace('<script defer src="multi_scanner.js?v=moon28"></script>',"")
+    html, styles = re.subn(r'<link rel="stylesheet" href="live_terminal[.]css(?:[?]v=[a-zA-Z0-9_.-]+)?">',lambda _: "<style>"+css+"</style>",html)
+    html, scripts = re.subn(r'<script defer src="multi_scanner[.]js(?:[?]v=[a-zA-Z0-9_.-]+)?"></script>',"",html)
+    if styles != 1 or scripts != 1:
+        raise ValueError("Missing or duplicate terminal assets in snapshot")
     html = html.replace("MEXC <b>·</b> PAPER","MEXC <b>·</b> PAPER · ЗНІМОК")
     return html.replace("</body>","<script>window.BZU_STATIC="+payload+";"+js+"</script></body>")
 
