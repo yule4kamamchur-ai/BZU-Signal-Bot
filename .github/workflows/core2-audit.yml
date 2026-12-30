@@ -13,10 +13,5 @@ jobs:
       TIP: d2c254704a811236f7e3e56c7d7c031358430bd9
     steps:
       - uses: actions/checkout@v4
-      - run: git fetch --no-tags --depth=700 origin "$TIP"
-      - run: python3 -u -m research.core "$TIP" 700 sample
-      - uses: actions/upload-artifact@v4
-        with:
-          name: core2-mexc
-          path: sample/
-          retention-days: 14
+      - run: git fetch --no-tags --depth=160 origin "$TIP"
+      - run: python3 -u -m research.core2 "$TIP" 150
