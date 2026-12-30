@@ -140,7 +140,10 @@ def final_plan(state,k,d,q,free,at,bar_close,atr):
         certified=sequence(a,plan,d,at)
         if a and a.get('watch_ready') and not certified:
             why='SEQUENCE_EXPIRED';continue
-        if a and (s*(px-a['invalidation_level'])<=0 or s*(q['price']-a['invalidation_level'])<=0):
+        # Match inspect_plan: a long would exit on bid, a short on ask.
+        # The entry quote can still look valid when the spread spans the level.
+        exit_px=q['bid'] if s>0 else q['ask']
+        if a and any(s*(x-a['invalidation_level'])<=0 for x in (px,q['price'],exit_px)):
             why='INVALIDATED';continue
         p=size(plan,q,free)
         if not p:
