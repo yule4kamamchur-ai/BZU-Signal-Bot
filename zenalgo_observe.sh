@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# Called once after checkout/recovery, then after each confirmed publication.
+# This command has no git writes, no exchange orders and no ledger mutation.
+# Use only the gap before the next scheduled scan. This is a read-only observer.
+if [[ "${GITHUB_JOB:-}" == continue-paper ]]; then
+  # Overlap the next scan with a bounded WS reader. It exits by itself
+  # and cannot write the ledger, publish updates or generate new entries.
+  if [[ -f zenalgo_bridge.cjs ]]; then
+    (
+      delay=$(python3 - <<'PYTHON'
+import json,time
+with open('runtime/zenalgo_state.json') as f:s=json.load(f)
+if s['mode']=='PAPER' and s['positions'] and time.time()<s['updated']+s['interval']:
+    print(max(0,s['updated']+s['interval']-9-time.time()))
+PYTHON
+)
+      if [[ -n "$delay" ]]; then
+        sleep "$delay"
+        timeout 60s node zenalgo_bridge.cjs runtime/zenalgo_state.json runtime/.watch.bridge || echo "::warning::Scan observer unavailable"
+      fi
+    ) </dev/null &
+  fi
+  timeout 120s node zenalgo_watch.cjs runtime/zenalgo_state.json runtime/.watch || echo "::warning::Observer unavailable"
+fi

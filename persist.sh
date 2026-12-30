@@ -45,24 +45,6 @@ if [[ "${GITHUB_REF:-}" == refs/heads/main && "${GITHUB_JOB:-}" == scan ]]; then
   pin_backup rollback-bzu-v2-d45ff44 backup/bzu-v2-code-d45ff44 d45ff441656770561a829e3509d9bb43ecbdb433 || echo "::warning::Check code backup tag"
   pin_backup rollback-bzu-v2-d45ff44-state backup/bzu-v2-state-e417669 e41766943934e01eb54afc218a5f3b013ae09725 || echo "::warning::Check ledger backup tag"
 fi
-# Use only the gap before the next scheduled scan. This is a read-only observer.
 if [[ "${GITHUB_JOB:-}" == continue-paper ]]; then
-  # Overlap the next scan with a bounded WS reader. It exits by itself
-  # and cannot write the ledger, publish updates or generate new entries.
-  if [[ -f zenalgo_bridge.cjs ]]; then
-    (
-      delay=$(python3 - <<'PYTHON'
-import json,time
-with open('runtime/zenalgo_state.json') as f:s=json.load(f)
-if s['mode']=='PAPER' and s['positions']:
-    print(max(0,s['updated']+s['interval']-9-time.time()))
-PYTHON
-)
-      if [[ -n "$delay" ]]; then
-        sleep "$delay"
-        timeout 60s node zenalgo_bridge.cjs runtime/zenalgo_state.json runtime/.watch.bridge || echo "::warning::Scan observer unavailable"
-      fi
-    ) </dev/null &
-  fi
-  timeout 120s node zenalgo_watch.cjs runtime/zenalgo_state.json runtime/.watch || echo "::warning::Observer unavailable"
+  bash zenalgo_observe.sh
 fi

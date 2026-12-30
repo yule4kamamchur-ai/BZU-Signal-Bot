@@ -162,7 +162,15 @@ def enrich(state,k,d,f,h,q,feed):
 def load_watch(root,state):
     import json
     path=root/'.watch'
-    state.pop('watch',None)
+    old=state.pop('watch',None)
+    # Retain timestamps across runner changes, never proposals, ticks or trades.
+    last=state.get('observer_resume',{})
+    if isinstance(old,dict) and isinstance(old.get('stats'),dict):
+        last=old['stats'].get('lastVerified') or last
+    state['observer_resume']={k:r for k,r in last.items() if
+        isinstance(r,dict) and k in state.get('positions',{}) and
+        state['positions'][k]['opened']==r.get('opened') and
+        type(r.get('at'))==int and 0<r['at']<=state['updated']*1000}
     if not path.exists():return
     try:
         data=json.loads(path.read_text())

@@ -135,6 +135,8 @@ jobs:
           fi
       - name: Continue two-minute analyses
         run: |
+          # Observe the remaining part of the initial interval as well.
+          bash zenalgo_observe.sh
           for cycle in {1..164}; do
             python3 - <<'PY'
           import json,time

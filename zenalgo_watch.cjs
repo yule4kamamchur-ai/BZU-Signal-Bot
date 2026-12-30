@@ -38,7 +38,7 @@ function percentiles(gaps){
   return {n:sorted.length,p50:q(.5),p95:q(.95),p99:q(.99),max:q(1)};
 }
 function gapTracker(state){
-  const previous=state.watch?.stats?.lastVerified||{}, lastVerified={}, gaps=[], bridges=[];
+  const previous={...state.observer_resume,...state.watch?.stats?.lastVerified}, lastVerified={}, gaps=[], bridges=[];
   for(const [k,p] of Object.entries(state.positions)){
     if(previous[k]?.opened===p.opened)lastVerified[k]=previous[k];
   }
@@ -260,6 +260,7 @@ function observe(state,until,path){
         if(code===-1)active.kill();
       }
     }
+    stats.startDelayMs=Math.max(0,stats.start-state.updated*1000);
     stats.fastGapMs=percentiles(ackGaps);
     stats.planGapMs=percentiles(planGaps);
     stats.planAgeMs=percentiles(planAges);
