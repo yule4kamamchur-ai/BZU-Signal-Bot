@@ -5,6 +5,7 @@ on:
     paths: ['.github/workflows/core3-audit.yml']
 permissions:
   contents: read
+  actions: read
 jobs:
   audit:
     runs-on: ubuntu-latest
@@ -14,9 +15,17 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: git fetch --no-tags --depth=700 origin "$TIP"
-      - run: python3 -u -m research.retests "$TIP" 700
+      - uses: actions/download-artifact@v4
+        with:
+          name: core2-mexc
+          path: sample
+          github-token: ${{ github.token }}
+          run-id: 52753254474
+      - run: python3 -u -m research.retests "$TIP" 700 sample
       - uses: actions/upload-artifact@v4
         with:
           name: matched-zone-returns
-          path: returns.json
+          path: |
+            returns.json
+            recovered.json
           retention-days: 14
