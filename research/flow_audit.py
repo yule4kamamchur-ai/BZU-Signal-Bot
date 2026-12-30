@@ -56,6 +56,7 @@ def frames(ref,count):
                     reasons=causes(a,s,v,suite['modules']['Engine']['metrics']['research_v2'])
                     audit.append((k,p['system'],now,reasons))
             out.append(dict(k=k,t=at,bar=bar,q=q,anchor=d['vwap']['anchors']['D'],atr=d['atr'],plans=plans,
+                        comparable=all(w['reason'] not in ('GAP','DUPLICATE','CONFLICT_ID','SOURCE_DISAGREEMENT','INVALID','COVERAGE') for w in windows.values()),
                         volume=v.get('volume'),close=v.get('ohlcv',[None]*4)[3]))
     return sorted(out,key=lambda r:r['t']),quality,audit,codes
 
@@ -114,17 +115,26 @@ def main(ref,count,root):
         if (not r['volume'] or not math.isclose(r['volume'],b.v*r['q']['contract'],rel_tol=1e-7)
              or (r['close'] and r['close']!=b.c) or abs(r['q']['price']-b.c)>C.MAX_SIGNAL_DRIFT*r['atr']):
             r['plans']=[];rejected+=1
+    # Estimate missing-data selection explicitly. Keep marks/exits on all rows.
+    full=replay(rows,bars,rates,start,end)
+    for r in rows:
+        if not r['comparable']:r['plans']=[]
     result=replay(rows,bars,rates,start,end)
+    print('MATCHED',sum(r['comparable'] for r in rows),len(rows))
+    for n,models in result.items():
+        x=models['common']
+        print('EXIT',n,x['exits'],round(x['costs'],4),round(x['gross'],4),x['ids'])
     cut=[start]+[start+int((end-start)*f/60)*60 for f in C.TEST_WINDOWS]+[end]
     parts=[replay(rows,bars,rates,a,b) for a,b in zip(cut,cut[1:])]
     for n,items in result.items():
         for v,x in items.items():
             x['splits']=[(w[n][v]['trades'],round(w[n][v]['net'],4)) for w in parts]
             x['eligible_sample']=all(k[0]>=minimum for k,minimum in zip(x['splits'],C.MIN_CALIBRATION_CLOSES))
+        print('SPLIT',n,items['common']['splits'])
         print('COMPARE',n,json.dumps([[v,x['executed'],x['trades'],round(x['net'],4)] for v,x in items.items()]))
     print('EXCLUDED',rejected,'CODES',codes)
     print('BASE',json.dumps({n:[x['common'][f] for f in ('wr','pf','expectancy','mdd','average_net_rr','daily')] for n,x in result.items()}))
     report=dict(ref=ref,commits=codes,rows=len(rows),quality=quality,excluded=rejected,sources=source,cut=cut,
-                conditions=audit,systems=result,approved=[],funding=json.loads((root/'funding.json').read_text()))
+                conditions=audit,all_rows=full,systems=result,approved=[],funding=json.loads((root/'funding.json').read_text()))
     (root/'flow.json').write_text(json.dumps(report,allow_nan=False,indent=2))
 if __name__=='__main__':main(sys.argv[1],int(sys.argv[2]),Path(sys.argv[3]))
