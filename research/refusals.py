@@ -25,11 +25,12 @@ def exposure(plan,q):
         funding=0.,stop_reason='STOP',spread_cost=qty*spread,slippage_cost=(s*(entry-mid)-spread)*qty)
 
 
-def outcomes(rows,bars,rates,end):
+def outcomes(rows,bars,rates,end,*,include_open=False):
     """One observation per symbol/system/family/side/bar, no compounding.
     Only prior known quotes and trails. Never use a full bar containing the fill.
     """
     counts=defaultdict(Counter);done=defaultdict(list);prices=defaultdict(list);seen=set()
+    unresolved=defaultdict(list)
     for r in rows:prices[r['k']].append(r)
     for k,history in prices.items():
         for i,r in enumerate(history):
@@ -52,5 +53,12 @@ def outcomes(rows,bars,rates,end):
                         done[reason].append(p)
                         counts[reason]['positive' if p['net']>0 else 'negative' if p['net']<0 else 'flat']+=1
                         break
-                else:counts[reason]['unresolved']+=1
-    return {k:dict(counts=v,summary=summary(done[k]),closed=done[k]) for k,v in counts.items()}
+                else:
+                    counts[reason]['unresolved']+=1
+                    if include_open:unresolved[reason].append(p)
+    results={k:dict(counts=v,summary=summary(done[k]),closed=done[k]) for k,v in counts.items()}
+    if include_open:
+        for k,result in results.items():
+            marks=[p.get('unrealized') for p in unresolved[k]]
+            result.update(open=unresolved[k],floating=sum(marks) if None not in marks else None)
+    return results

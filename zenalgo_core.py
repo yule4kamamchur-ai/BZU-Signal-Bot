@@ -33,17 +33,23 @@ def flow_review(d):
 
 def sequence(a,plan,d,at):
     """Revalidate a saved proof at decision time, not just at observation time."""
-    if not a or not a.get('watch_ready') or a.get('review_blocks'):return False
+    if not a or a.get('provisional') or not a.get('watch_ready') or a.get('review_blocks'):return False
     if not (a['created_at']<=a['updated_at']<=at<a['expires_at'] and
             a['last_bar']==d['trigger_bar'] and a['updated_at']==d['data_quality']['decision_timestamp']
             and a['current_state'] in ('STRONG','READY') and a.get('sequence_confirmed')):return False
     if (a['strategy_id'],a['signal_family'],a['direction'])!=(plan['system'],plan['family'],plan['side']):return False
     z=plan['zone'];old=a['zone']
     if old['name']!=z['name'] or max(abs(old[x]-z[x]) for x in ('lo','hi'))>a['buffer']:return False
+    tape=d['suite']['tape']
+    votes=d['suite']['modules']['Engine']['metrics']['research_v2'][str(a['direction'])]
+    if (a.get('flow_close')!=d['trigger_bar']+60 or tape.get('at')!=a['flow_close']
+            or not tape.get('valid') or tape.get('disputed') or not d['oi']['valid']
+            or votes.get('tape_oi_vote') is not True or d['data_quality']['quality']!='OK'
+            or not (tape.get('delta') or 0)*a['direction']>0):return False
     marks=a['confirmation_timestamps']
     if not all(x in marks for x in ('touch','reaction','flow','oi')):return False
     return (max(a['created_at'],at-300)<=marks['touch']<=marks['reaction']<=min(marks['flow'],marks['oi'])
-            and max(marks['flow'],marks['oi'])<=at and marks['flow']==a.get('verified_flow_at'))
+            and max(marks['flow'],marks['oi'])<=at and marks['flow']==a.get('verified_flow_at')==a['updated_at'])
 
 
 def public_book(k):
@@ -119,6 +125,9 @@ def final_plan(state,k,d,q,free,at,bar_close,atr):
         proof['risk']=p['risk']
         if certified:
             proof['marks']=dict(a['confirmation_timestamps'])
+            if plan['system']=='Five Elements':
+                from zenalgo_five import review
+                proof['five']=review(a,d,plan,at)
         d.update(original)
         d.update(cost_r=p['cost_r'],net_rr=p['net_rr'],execution_review=proof)
         return p,None

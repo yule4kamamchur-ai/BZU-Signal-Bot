@@ -74,6 +74,7 @@ class Returns:
                 c['common_and_fresh']+=1
                 row['refused'].append((reason+'_FRESH',idea))
             if sequence(a,p,d,at):c['sequence']+=1
+            if fresh:print('FRESH',k,key,'age',round(1000*(at-q['asof'])),'review',a.get('review_blocks'))
             if flow_review(d)['basis']=='DEALS_14_OI':c['measured']+=1
         self.events.append(dict(symbol=k,key=key,setup=a['setup_id'],reason=reason,start=start,at=at,
              delay=at-start,scan_age_ms=round((at-q['asof'])*1000),reject=None if sized else idea['reject'],
@@ -120,7 +121,9 @@ class Returns:
                     for row in after_timing(seq,n,d['trigger_bar']+60,missing):
                         uid=k,s,row['timing']
                         self.paths[n,'observed'].add(uid)
-                        if row['reacted']:self.paths[n,'reaction'].add(uid)
+                        if row['reacted']:
+                            self.paths[n,'reaction'].add(uid)
+                            for label in row['pending']:self.paths[n,'reaction_missing_'+label].add(uid)
                         if row['native']:self.paths[n,'native'].add(uid)
                         if not row['pending']:self.paths[n,'window'].add(uid)
                         for stage in row['pending']:self.paths[n,'missing_'+stage].add(uid)
@@ -174,9 +177,9 @@ class Returns:
             if v.get('ohlcv') and b.c!=v['ohlcv'][3]:continue
             if abs(q['price']-b.c)>C.MAX_SIGNAL_DRIFT*row['atr']:continue
             clean.append(row)
-        result=outcomes(clean,bars,rates,end)
+        result=outcomes(clean,bars,rates,end,include_open=True)
         for key,r in result.items():
-            print('REPLAY',key,dict(r['counts']),{k:r['summary'][k] for k in
+            print('REPLAY',key,dict(r['counts']),'floating',r['floating'],{k:r['summary'][k] for k in
                   ('trades','net','pf','wr','realized_mdd','expectancy','exits')})
         Path('recovered.json').write_text(json.dumps(result,allow_nan=False,indent=2))
 

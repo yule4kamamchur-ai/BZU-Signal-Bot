@@ -3,6 +3,7 @@ from copy import deepcopy
 from math import isfinite
 import zenalgo_config as C
 from zenalgo_systems import zone_side_ok, setup_time
+from zenalgo_five import same_watch,review
 
 TTL = {'TV':600, 'CV':900, 'PBV':1800}
 LOCATION = {'Avenger Flow':'value','Trend Rider':'value','Market Regime':'value',
@@ -166,6 +167,7 @@ def observe(state,k,d,frame,now):
         del recent[:-160]
     for key,a in list(book.items()):
         a['watch_ready']=False
+        a.pop('five',None)
         if a['expires_at']<=now:
             retire(key,'EXPIRED');continue
         if any(event.get('setup_id')==a['setup_id'] and event.get('status')=='ZONE_INVALID'
@@ -198,6 +200,19 @@ def observe(state,k,d,frame,now):
                     if near and any(v in near['name'] for v in ('VWAP','FVG','POC','VA')):
                         z=near
                 a=book.get(key)
+                if name=='Five Elements':
+                    leg=frame['m5'][-1].t if family=='TV' else None
+                    eligible=ev['trend'] if family=='TV' else not ev['steep_against']
+                    early=ev.get('watch_'+loc) if eligible and not z else None
+                    if a and 'watch_leg' in a:
+                        if not eligible or not same_watch(a,z or early,leg):
+                            retire(key,'INVALIDATED');a=None
+                        elif z and a.get('provisional'):
+                            a['provisional']=False
+                            a['reaction_zone_at']=now
+                    if not a and early:
+                        a=book[key]=setup(k,name,family,s,early,now,d,atr)
+                        a.update(provisional=True,watch_leg=leg)
                 if a and chosen and (a['zone']['name']!=chosen['name'] or
                         max(abs(a['zone'][i]-chosen[i]) for i in ('lo','hi'))>a['buffer']):
                     retire(key,'INVALIDATED');a=None
@@ -262,10 +277,12 @@ def observe(state,k,d,frame,now):
                     a['review_price']=dict(setup_bar=setup_time(frame,chosen),close=bar.c,
                         atr=atr,zone={i:chosen[i] for i in ('name','lo','hi')},
                         native_ready=bool(e.get('ready') and d.get('side')==s and d.get('status')=='READY'))
+                if name=='Five Elements':
+                    a['five']=review(a,d,c,now)
     if book:
         def rank(a):
             return (a['strategy_id']==d.get('system') and a['direction']==d.get('side')
-                    and a['signal_family']==d.get('family'),STAGES.index(a['current_state']),
+                    and a['signal_family']==d.get('family'),not a.get('provisional'),STAGES.index(a['current_state']),
                     -a.get('distance',float('inf')))
         d['scenario']=deepcopy(max(book.values(),key=rank))
 
