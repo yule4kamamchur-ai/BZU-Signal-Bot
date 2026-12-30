@@ -14,10 +14,9 @@ jobs:
         with:
           persist-credentials: false
       - run: |
-          git fetch --depth=142 origin 6b213d90895ac779155da5b2ff1949cc0878a28e
-          python3 -m research.final_v3 FETCH_HEAD cache
+          python3 -m research.momentum_history 1798596698
       - uses: actions/upload-artifact@v4
         with:
-          name: MOON-final-study
-          path: cache/final.json
+          name: MOON-timing-study
+          path: history/timing.json
           retention-days: 30
