@@ -38,7 +38,7 @@ def scores(sides,signal):
 
 class Pair:
     def __init__(self):
-        self.c=Counter();self.data={};self.gaps=[]
+        self.c=Counter();self.data={};self.gaps=[];self.fresh=set()
     def snapshot(self,st):
         w=st.get('watch',{}).get('stats',{})
         if w.get('unbufferedGapMs'):
@@ -46,6 +46,9 @@ class Pair:
     def inspect(self,st,k,d,at):
         decision=d.get('data_quality',{}).get('decision_timestamp')
         if not decision or d['quote']['asof']>decision:return
+        q=d['quote']
+        if q['asof']<=q.get('received',float('inf'))<=decision<=q['asof']+2:
+            self.fresh.add((k,st['updated']))
         sig=thin_chain(st['measurements'][k],d['trigger_bar']+60,decision)
         if sig:
             self.data[k,st['updated']]=scores(d['engine']['sides'],sig)
@@ -80,8 +83,12 @@ def run(tip,n,root):
                 or r['close']!=b.c or abs(r['q']['price']-b.c)>C.MAX_SIGNAL_DRIFT*r['atr']):
             r['plans']=[];counts['excluded']+=1
         for p,f in r['plans']:
+            if (r['k'],r['cycle']) in obs.fresh:
+                counts['fresh_plans']+=1
+                counts['fresh_common']+=int('common' in f)
+                counts['fresh_changed']+=int('changed' in f)
             if 'matched' in f:counts['both' if 'common' in f and 'changed' in f else 'lost' if 'common' in f else 'new' if 'changed' in f else 'neither']+=1
-    print('PLANS',counts)
+    print('PLANS',counts,'fresh_rows',len(obs.fresh))
     from research.refusals import outcomes
     for r in rows:
         r['refused']=[('lost' if 'common' in f else 'new',p) for p,f in r['plans']
@@ -91,13 +98,15 @@ def run(tip,n,root):
     deadline={}
     for r in rows:deadline[r['cycle']]=max(deadline.get(r['cycle'],0),r['t'])
     results={}
-    for mode in ('base','replace','paired_base','paired_replace','fresh_base','fresh_replace'):
+    for mode in ('base','replace','paired_base','paired_replace','fresh_base','fresh_replace','veto'):
         trial=[]
         for r in rows:
             matched=obs.data.get((r['k'],r['cycle']))
             variant=bool(matched and mode.endswith('replace'))
             key='changed' if variant else 'common'
             plans=[(p,{'common'}) for p,f in r['plans'] if key in f and (matched or not mode.startswith('paired'))]
+            if mode=='veto' and matched:
+                plans=[(p,{'common'}) for p,f in r['plans'] if {'common','changed'}<=f]
             if mode.startswith('fresh'):
                 q=r['q'];t=deadline[r['cycle']]
                 if not (q['asof']<=q.get('received',float('inf'))<=t<=q['asof']+2):plans=[]
