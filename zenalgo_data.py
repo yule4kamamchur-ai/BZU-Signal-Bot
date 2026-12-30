@@ -66,6 +66,11 @@ def reconcile(rest, ws, bar, contract):
         except (KeyError,ValueError,TypeError,OverflowError):
             pass
     best=max(options,key=lambda x:(x['valid'],-abs(1-x['coverage']),x['trades']))
+    # Two complete but inconsistent sides cannot establish the low-count
+    # diagnostic. Preserve existing decision rules and record uncertainty.
+    if len(options)==2 and all(math.isclose(x['buy']+x['sell'],bar.v,rel_tol=1e-10) for x in options):
+        if not math.isclose(options[0]['buy'],options[1]['buy'],rel_tol=1e-10,abs_tol=1e-10*bar.v):
+            best['disputed']=True
     reason=None
     if all(x['valid'] for x in options) and len(options)==2 and options[0]['delta']*options[1]['delta']<0:
         reason='SOURCE_DISAGREEMENT'
@@ -97,9 +102,13 @@ def enrich(state,k,d,f,h,q,feed):
         rec=reconcile(observed_flow(raw or [],b,q["contract"]),ws,b,q['contract'])
         old=hist.get(rec['at'],{})
         if old.get('reason') in ('CONFLICT_ID','SOURCE_DISAGREEMENT'):continue
+        if (bar_exact:=old.get('ohlcv')==[b.o,b.h,b.l,b.c,b.v]) and b.v>0 and all(
+                math.isclose(x.get('buy',0)+x.get('sell',0),b.v,rel_tol=1e-10) for x in (old,rec)):
+            if abs(old['buy']-rec['buy'])>1e-10*b.v:old['disputed']=True
+        if rec.get('disputed'):old['disputed']=True
         if old.get('valid') and rec['valid'] and old.get('delta')*rec['delta']<0:
             rec.update(reason='SOURCE_DISAGREEMENT',valid=False,delta=None)
-        if old.get('valid') and old.get('ohlcv')==[b.o,b.h,b.l,b.c,b.v] and (
+        if old.get('valid') and bar_exact and (
                 rec['reason'] in ('LOW_COUNT','COVERAGE') or
                 rec['valid'] and abs(1-old['coverage'])<abs(1-rec['coverage'])):continue
         for field in ('trades','buy','sell','coverage'):

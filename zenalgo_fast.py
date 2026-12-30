@@ -47,28 +47,35 @@ def inspect_plan(state,k,a,tick,at):
         d['data_quality']['quality']!='OK' or a['last_bar']!=d['trigger_bar'] or
         a['updated_at']*1000>tick[0] or d['confirmation_source']!='DEALS'):
         return 'DATA'
-    if 'core' in d:
-        from zenalgo_core import sequence
-        s=a['direction']
-        plan=dict(system=a['strategy_id'],family=a['signal_family'],side=s,zone=a['zone'])
-        if not sequence(a,plan,d,at/1000):return 'SEQUENCE_EXPIRED'
-        if not d['core']['passed'][str(s)]:return 'FLOW_READINESS'
-        if s*(tick[2 if s>0 else 3]-a['invalidation_level'])<=0:return 'INVALIDATED'
-    if k in state['positions'] or len(state['positions'])>=C.SLOTS:return 'SLOTS'
-    if state.get('used',{}).get(k) in (a['last_bar'],(a['last_bar']+60)//300*300-300):return 'USED'
     s=a['direction'];bid,ask=tick[2:]
     px=ask if s>0 else bid
-    if not zone_side_ok(px,a['zone'],s):return 'ZONE_SIDE'
+    mid=(bid+ask)/2
+    ref=a.get('review_price')
+    zone=a['zone']
+    if 'core' in d:
+        from zenalgo_core import sequence,within_drift
+        if not ref:return 'DATA'
+        zone=ref['zone']
+        plan=dict(system=a['strategy_id'],family=a['signal_family'],side=s,zone=zone)
+        if not sequence(a,plan,d,at/1000):return 'SEQUENCE_EXPIRED'
+        if not ref['native_ready']:return 'NATIVE'
+        if d['core'].get('basis')!='DEALS_14_OI' or not d['core']['passed'][str(s)]:return 'FLOW_READINESS'
+        if s*(tick[2 if s>0 else 3]-a['invalidation_level'])<=0:return 'INVALIDATED'
+        if not within_drift(mid,px,ref['close'],ref['atr']):return 'DRIFT'
+    if k in state['positions'] or len(state['positions'])>=C.SLOTS:return 'SLOTS'
+    setup=ref['setup_bar'] if ref else a['last_bar']
+    if state.get('used',{}).get(k)==setup:return 'USED'
+    if not all(zone_side_ok(x,zone,s) for x in (px,mid)):return 'ZONE_SIDE'
     if abs(px-a['zone']['center'])>a['buffer']+(a['zone']['hi']-a['zone']['lo'])/2:return 'DISTANCE'
     reg=d['engine']['sides'][str(s)]['regime']
     plan=dict(a['entry_plan'],side=s,risk_target=reg['risk'])
-    sized=size(plan,dict(d['quote'],bid=bid,ask=ask,price=px),state['stats']['free'])
+    sized=size(plan,dict(d['quote'],bid=bid,ask=ask,price=mid),state['stats']['free'])
     if not sized:return plan['reject']
     if sized['risk']+sum(x['risk'] for x in state['positions'].values())>C.RISK_CAP:return 'RISK_CAP'
     return 'PRICE_OK'
 
 
-def observe(state,lines,clock):
+def observe(state,lines,clock,*,monitor_hour=False):
     if state.get('mode')!='PAPER' or state.get('ledger')!=C.LEDGER:return
     parent=state['updated'];book=deepcopy(state['positions']);last={};retired=set()
     for line in lines:
@@ -86,8 +93,17 @@ def observe(state,lines,clock):
             if k not in book or not quote(tick,at):continue
             p=book[k];t=tick[0]
             if not last.get(k,parent*1000)<t<=(parent+C.CYCLE_SECONDS)*1000:continue
-            if t//3600000!=parent//3600 or p['checked']!=parent or t<=p['opened']*1000:continue
+            if p['checked']!=parent or t<=p['opened']*1000:continue
             last[k]=t
+            if t//3600000!=parent//3600:
+                # Funding has not been reconciled. Observe the executable side
+                # against the last known levels only. No proposals or stop moves.
+                if monitor_hour and at<=(parent+C.CYCLE_SECONDS)*1000:
+                    side=p['side'];x=tick[2 if side>0 else 3]
+                    touch=('STOP' if side*(x-p['sl'])<=0 else
+                           'TARGET' if side*(x-p['tp'])>=0 else 'INSIDE')
+                    yield dict(k=k,at=at,age=at-t,pending_hour=touch,price=x,opened=p['opened'])
+                continue
             d=state['rows'][k]
             trail=d['vwap']['anchors']['D']-p['side']*C.ATR_BUFFER*d['atr']
             event=apply(p,d['quote'],tick,trail)
@@ -136,7 +152,7 @@ def continuous(state,lines,clock,root):
         at=next(times,None)
         return clock() if at is None else at
     current=clock()
-    for ack in observe(state,chain((line for line,_ in history),lines),when):
+    for ack in observe(state,chain((line for line,_ in history),lines),when,monitor_hour=True):
         if ack['at']<current:
             yield dict(ack,replayed_at=current)
         else:

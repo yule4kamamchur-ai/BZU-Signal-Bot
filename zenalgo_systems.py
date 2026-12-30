@@ -225,6 +225,10 @@ def triggers(d,f,p,s,trend,r,tilt,trace=None):
     return routes(features,trace),points[0] if points else None,features
 
 
+def setup_time(frame,zone):
+    return frame['m5' if zone['name']=='M5' else 'm1'][-1].t
+
+
 def zone_side_ok(price,z,side):
     return (price-z['lo' if side>0 else 'hi'])*side>=0
 
@@ -382,7 +386,7 @@ def evaluate(h1,d,f):
             z,route,family=plan["zone"],plan["system"],plan["family"]
             g={k:plan[k] for k in ("sl","tp","target_source","abc","grid","grid_match","geometry")}
             candidates.append(dict(base,**g,zone=z,system=route,family=family,
-                              setup_bar=f["m5"][-1].t if z["name"]=="M5" else m[-1].t,
+                              setup_bar=setup_time(f,z),
                               proof=family,status="READY",risk_target=best["regime"]["risk"],support=best["supports"][route]["score"]))
     if not candidates:
         # A level that has not been reclaimed never reached the geometry check.

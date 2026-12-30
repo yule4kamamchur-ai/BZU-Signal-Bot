@@ -2,7 +2,7 @@
 from copy import deepcopy
 from math import isfinite
 import zenalgo_config as C
-from zenalgo_systems import zone_side_ok
+from zenalgo_systems import zone_side_ok, setup_time
 
 TTL = {'TV':600, 'CV':900, 'PBV':1800}
 LOCATION = {'Avenger Flow':'value','Trend Rider':'value','Market Regime':'value',
@@ -237,6 +237,13 @@ def observe(state,k,d,frame,now):
                     guards.append('READINESS')
                 a['review_blocks']=guards
                 a['watch_ready']=not guards
+                # Mirror the owner's current geometry separately from the original
+                # stored zone. Never change the sequence or grant a new permission.
+                a.pop('review_price',None)
+                if a['watch_ready']:
+                    a['review_price']=dict(setup_bar=setup_time(frame,chosen),close=bar.c,
+                        atr=atr,zone={i:chosen[i] for i in ('name','lo','hi')},
+                        native_ready=bool(e.get('ready') and d.get('side')==s and d.get('status')=='READY'))
     if book:
         def rank(a):
             return (a['strategy_id']==d.get('system') and a['direction']==d.get('side')

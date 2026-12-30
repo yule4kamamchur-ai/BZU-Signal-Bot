@@ -71,7 +71,7 @@ class Windows(unittest.TestCase):
         dashboard,_=export(s)
         self.assertEqual(dashboard['zen']['flow_audit'],s['flow_audit'])
         for k,d in s['rows'].items():
-            self.assertEqual(set(d['suite']['windows']),{'1','2','3','5'})
+            self.assertEqual(set(d['suite']['windows']),{'1','2','3','5','14'})
         json.dumps(s,allow_nan=False)
 
     def test_intermediate_does_not_move_active_entry_or_exit(self):
@@ -96,3 +96,32 @@ class Windows(unittest.TestCase):
         self.assertEqual(p['health'],'UNKNOWN')
         self.assertNotIn('DELTA',p['health_reasons'])
         self.assertIsNone(p['review']['delta'])
+
+class Exact14(unittest.TestCase):
+    def rows(self):
+        return [dict(minute(t),via='REST',reason='LOW_COUNT') for t in range(60,841,60)]
+    def test_thin_is_diagnostic_only(self):
+        from research.volume14 import audit
+        rows=self.rows()
+        for r in rows:r['ohlcv'][3]=99
+        saved=deepcopy(rows)
+        w=window(rows,840,14)
+        self.assertEqual((w['trades'],w['thin'],w['delta']),(84,14,28))
+        self.assertEqual(audit(rows),dict(windows=1,exact=1,thin=1,opposite=1))
+        self.assertEqual(rows,saved)
+        self.assertTrue(all(not r['valid'] and r['delta'] is None for r in rows))
+        self.assertEqual(window(rows+[dict(rows[0],at=900,reason='AMBIGUOUS')],840,14),w)
+    def test_gap_disagreement_and_partial(self):
+        rows=self.rows()
+        self.assertEqual(window(rows[:-1],840,14)['reason'],'GAP')
+        self.assertEqual(window(rows+rows[:1],840,14)['reason'],'DUPLICATE')
+        for bad in [dict(buy=3.99),dict(disputed=True),dict(reason='CONFLICT_ID'),dict(via=None),
+                    dict(reason='SOURCE_DISAGREEMENT'),dict(trades=0),dict(buy=float('nan'))]:
+            self.assertIsNone(window([dict(rows[0],**bad)]+rows[1:],840,14)['delta'])
+    def test_exact_opposed_sources(self):
+        from zenalgo_data import reconcile
+        rest=dict(at=60,buy=4,sell=2,trades=6,valid=False,coverage=1,delta=None)
+        r=reconcile(rest,dict(buy=2,sell=4,n=6),Bar(0,1,1,1,1,6),1)
+        self.assertTrue(r['disputed'])
+        self.assertEqual(r['reason'],'LOW_COUNT')
+        self.assertFalse(r['valid'])

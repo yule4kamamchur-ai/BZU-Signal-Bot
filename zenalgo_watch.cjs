@@ -56,6 +56,26 @@ function gapTracker(state){
   }
   return {receive,summary:()=>({lastVerified,fullGapMs:percentiles(gaps),handoffMs:bridges})};
 }
+function recordHour(stats,ack){
+  const r=(stats.pendingHour??={})[ack.k]??={opened:ack.opened,first:ack.at,count:0,maxGap:0,maxAge:0};
+  if(r.opened!==ack.opened||ack.at<=r.last)return;
+  if(r.last)r.maxGap=Math.max(r.maxGap,ack.at-r.last);
+  r.last=ack.at;r.count++;r.maxAge=Math.max(r.maxAge,ack.age);
+  if(ack.pending_hour!=='INSIDE')r[ack.pending_hour]??={at:ack.at,price:ack.price};
+}
+// Count fresh decisions for each armed plan separately. A busy symbol, a
+// previous cycle or a cached quote cannot fill another plan's missing interval.
+function surveyPlans(stats,plans,now){
+  for(const list of Object.values(plans))for(const a of list){
+    if(!a.armed||a.retired||a.priceRetired||!a.setup_id||a.expires*1000<=now)continue;
+    const id=a.setup_id,v=stats.priceChecks?.[id];
+    const r=(stats.planSurvey??={})[id]??={checks:0,missing:0,maxGap:0};
+    const fresh=v&&v.last>(r.last||0)&&v.last<=now&&now-v.exchange<=2000;
+    if(r.last)r.maxGap=Math.max(r.maxGap,now-r.last);
+    r.last=now;r.checks++;
+    if(!fresh)r.missing++;
+  }
+}
 function recorder(state){
   const latest={},tape={},seen=new Map(),events={},stats={start:Date.now(),reconnects:0,errors:0,duplicate:0,stale:0,rest:0,http429:0,samples:0,maxGap:0};
   const plans={};
@@ -152,7 +172,14 @@ function observe(state,until,path){
     require('node:readline').createInterface({input:worker.stdout}).on('line',line=>{
       try{
         const ack=JSON.parse(line);
+        if(ack.pending_hour){
+          recordHour(stats,ack);
+          return;
+        }
         if(ack.setup){
+          const target=plans[ack.k]?.find(a=>a.armed&&a.setup_id===ack.setup);
+          if(!target||target.retired||target.priceRetired)return;
+          if(['INVALIDATED','SEQUENCE_EXPIRED','INACTIVE'].includes(ack.check))target.priceRetired=true;
           const v=(stats.priceChecks??={})[ack.setup]??={count:0,maxGap:0,reasons:{}};
           const prev=v.last||priorChecks[ack.setup]?.last;
           if(prev&&ack.at>prev){
@@ -161,7 +188,7 @@ function observe(state,until,path){
           }
           if(!firstSeen.has(ack.setup)){v.first=ack.at;firstSeen.add(ack.setup);}
           planAges.push(ack.age);
-          v.count++;v.last=ack.at;
+          v.count++;v.last=ack.at;v.exchange=ack.at-ack.age;
           v.reasons[ack.check]=(v.reasons[ack.check]||0)+1;
           return;
         }
@@ -231,6 +258,7 @@ function observe(state,until,path){
     // A gap is a missing observation, never a repeated quote or simulated execution.
     if(!stats.lastSurvey||now-stats.lastSurvey>=1900){
       stats.lastSurvey=now;
+      surveyPlans(stats,plans,now);
       for(const k of symbols.filter(monitored)){
         const a=(stats.coverage??={})[k]??={checks:0,missing:0};
         a.checks++;
@@ -276,7 +304,7 @@ function observe(state,until,path){
     process.exit(0);
   },Math.max(1,until-Date.now()));
 }
-module.exports={gapTracker,recorder,spotTrades,observe,percentiles};
+module.exports={gapTracker,recordHour,surveyPlans,recorder,spotTrades,observe,percentiles};
 if(require.main===module){
   const state=JSON.parse(fs.readFileSync(process.argv[2]));
   observe(state,Math.min(Date.now()+120000,(state.updated+state.interval-1)*1000),process.argv[3]);
