@@ -13,11 +13,12 @@ from zenalgo_suite import SYSTEMS
 import zenalgo_config as C
 
 MODES=('common','independent','m1','w2','w3','w5','oi2')
-def frames(ref,count):
+def frames(ref,count,observer=None):
     out=[];quality=defaultdict(Counter);seen=set();audit=[];codes=Counter()
     for rev in git('rev-list','--reverse',f'--max-count={count}',ref).decode().split():
         st=json.loads(git('show',rev+':zenalgo_state.json'))
         if st.get('ledger')!=C.LEDGER or st.get('mode')!='PAPER':continue
+        if observer:observer.snapshot(st)
         now=st['updated'];codes[st.get('revision_sha') or 'unknown']+=1
         for k,d in st['rows'].items():
             suite=d.get('suite',{});v=suite.get('tape');eng=d.get('engine');q=d.get('quote')
@@ -32,6 +33,7 @@ def frames(ref,count):
             history=st.get('measurements',{}).get(k,[])
             windows={n:window(history,end,n) for n in (1,2,3,5)}
             for n,w in windows.items():quality[n][w['reason'] or ('THIN_WINDOW' if w['thin'] else 'COMPLETE')]+=1
+            if observer:observer.inspect(st,k,d,at)
             plans=[]
             for p in suite.get('candidates',[]):
                 s=p['side'];x=eng['sides'][str(s)]
@@ -46,6 +48,7 @@ def frames(ref,count):
                         if w['direction']==s:flags.add('m1' if n==1 else 'w'+str(n))
                     if 'w2' in flags and d['oi'].get('bars')==2 and s*(d['oi'].get('price_pct') or 0)>C.PRICE_FLAT and abs(d['oi'].get('oi_pct') or 0)>C.OI_FLAT:
                         flags.add('oi2')
+                if observer:observer.classify(st,k,d,plan,flags)
                 plans.append((plan,flags))
                 if st.get('funnel_v3',{}).get('verified_since') and common:
                     key=f"{p['system']}/{p['family']}/{s}"
@@ -61,8 +64,8 @@ def frames(ref,count):
     return sorted(out,key=lambda r:r['t']),quality,audit,codes
 
 
-def replay(rows,bars,rates,start,end):
-    books={(n,v):Book() for n in SYSTEMS for v in MODES}
+def replay(rows,bars,rates,start,end,modes=MODES):
+    books={(n,v):Book() for n in SYSTEMS for v in modes}
     used={};prev={};cursor=start
     def step(through):
         nonlocal cursor
