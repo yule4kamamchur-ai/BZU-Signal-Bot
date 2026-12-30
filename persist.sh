@@ -29,7 +29,7 @@ fi
 printf '%s\n' "$next" > runtime/parent.tmp
 mv runtime/parent.tmp runtime/parent
 
-# Pin both pre-upgrade backups, once. Never replace an existing Git tag.
+# Pin pre-upgrade backups, once. Never replace an existing Git tag.
 if [[ "${GITHUB_REF:-}" == refs/heads/main && "${GITHUB_JOB:-}" == scan ]]; then
   pin_backup() {
     local name=$1 branch=$2 expected=$3
@@ -39,6 +39,7 @@ if [[ "${GITHUB_REF:-}" == refs/heads/main && "${GITHUB_JOB:-}" == scan ]]; then
       git push origin "$expected:refs/tags/$name" || return 1
     fi
   }
+  pin_backup moon-final-pre-6fcda60 backup/moon-final-6fcda60 6fcda607615e2a0c6fbb4f6a7ae29f3ab9bfd8cf || echo "::warning::Check MOON final backup tag"
   pin_backup rollback-bzu-v2-d45ff44 backup/bzu-v2-code-d45ff44 d45ff441656770561a829e3509d9bb43ecbdb433 || echo "::warning::Check code backup tag"
   pin_backup rollback-bzu-v2-d45ff44-state backup/bzu-v2-state-e417669 e41766943934e01eb54afc218a5f3b013ae09725 || echo "::warning::Check ledger backup tag"
 fi

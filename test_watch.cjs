@@ -16,3 +16,20 @@ console.log('Observer OK');
 const pct=require('./zenalgo_watch.cjs').percentiles;
 require('node:assert/strict').deepEqual(pct([1,5,2,9]),{n:4,p50:2,p95:9,p99:9,max:9});
 require('node:assert/strict').equal(pct([]),null);
+
+const {gapTracker}=require('./zenalgo_watch.cjs');
+const previous={positions:{K:{opened:1},Y:{opened:2}},watch:{stats:{lastVerified:{
+  K:{opened:1,at:1000},Y:{opened:1,at:1000}}}}};
+const tracker=gapTracker(previous);
+tracker.receive('K',16000);tracker.receive('K',17000);tracker.receive('Y',20000);
+assert.deepEqual(tracker.summary().handoffMs,[15000]);
+assert.equal(tracker.summary().fullGapMs.max,15000);
+assert.equal(tracker.summary().fullGapMs.n,2);
+const zoneA={setup_id:'A',direction:1,zone:{lo:91,hi:93},expires_at:t/1000+120,invalidation_level:90};
+const zoneB={...zoneA,setup_id:'B',invalidation_level:89};
+const two=recorder({rows:{[k]:{}},positions:{},scenarios:{[k]:{a:zoneA,b:zoneB}}});
+two.accept(k,92,t,'ticker');
+assert.equal(Object.keys(two.events).length,2);
+two.accept(k,89.5,t,'ticker');
+assert.equal(Object.values(two.events).find(e=>e.status==='ZONE_INVALID').setup_id,'A');
+console.log('MOON handoff and zone isolation OK');

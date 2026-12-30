@@ -93,14 +93,18 @@ def advance_setup(a,at,bar,px,hit,reaction,flow,oi,missing,ready,strong):
         if 'reaction' not in marks:transition(a,'REACTION_DETECTED',at)
         marks.setdefault('reaction',at)
     if 'reaction' in marks:
+        # Migrate pre-upgrade marks conservatively. A candle estimate was not a trade.
+        if 'flow' in marks and a.get('verified_flow_at')!=marks['flow']:
+            marks.pop('flow')
         for k,v in [('flow',flow),('oi',oi)]:
             if v is True:marks.setdefault(k,at)
             elif v is False:marks.pop(k,None)
+    a['verified_flow_at']=marks.get('flow')
     a.update(confirmed_conditions=sorted(marks),pending_conditions=list(missing))
     a['sequence_confirmed']=all(k in marks for k in ('touch','reaction','flow','oi'))
     if 'reaction' not in marks:
         transition(a,'ZONE_REACHED' if 'touch' in marks else 'ZONE_IDENTIFIED',at)
-    elif not ready or missing or 'flow' not in marks:
+    elif not ready or missing or not a['sequence_confirmed']:
         transition(a,'CONFIRMATION_PENDING',at)
     else:
         transition(a,'STRONG' if strong and 'oi' in marks else 'READY',at)
@@ -130,7 +134,14 @@ def observe(state,k,d,frame,now):
         recent.append([old['setup_id'],now,reason])
         del recent[:-160]
     for key,a in list(book.items()):
-        if a['expires_at']<=now:retire(key,'EXPIRED')
+        a['watch_ready']=False
+        if a['expires_at']<=now:
+            retire(key,'EXPIRED');continue
+        if any(event.get('setup_id')==a['setup_id'] and event.get('status')=='ZONE_INVALID'
+               and a['created_at']*1000<=event['t']<=now*1000
+               and a['direction']*(event['x']-a['invalidation_level'])<=0
+               for event in state.get('watch',{}).get('events',[])):
+            retire(key,'INVALIDATED')
     if not d.get('engine') or not d.get('suite'):return
     e=d['engine'];suite=d['suite'];bar=frame['m1'][-1];atr=frame['atr']
     e.update(long_readiness=e['long'],short_readiness=e['short'],
@@ -139,7 +150,7 @@ def observe(state,k,d,frame,now):
     if d['market_state']=='UNKNOWN':
         d['confirmation_source']='UNKNOWN'
         return
-    flow=tape['delta'] if tape.get('valid') else e['flow']['delta']
+    flow=tape['delta'] if tape.get('valid') else None
     d['confirmation_source']='DEALS' if tape.get('valid') else 'OHLCV_PROXY'
     for side,x in e['sides'].items():
         s=int(side); ev=x['evidence']
@@ -171,14 +182,16 @@ def observe(state,k,d,frame,now):
                         if a['fast_touch']<=bar.t:touch=True
                 react=(bar.c-bar.o)*s>0 and s*(bar.c-zone['hi' if s>0 else 'lo'])>=-r*.25
                 same=bool(z and zone['name']==z['name'] and abs(zone['center']-(z['lo']+z['hi'])/2)<=a['buffer'])
-                if same and ev.get(loc) and not a['confirmation_timestamps'].get('touch') and len(frame['m1'])>1:
+                if a['created_at']<now and same and ev.get(loc) and not a['confirmation_timestamps'].get('touch') and len(frame['m1'])>1:
                     prev=frame['m1'][-2]
-                    touch=touch or (prev.l<=zone['hi']+r and prev.h>=zone['lo']-r)
-                oi=x['votes']['oi'] if d['oi']['valid'] else None
+                    touch=touch or (prev.t+60>=a['created_at'] and prev.l<=zone['hi']+r and prev.h>=zone['lo']-r)
+                oi=suite['modules']['Engine']['metrics']['research_v2'][side]['tape_oi_vote'] if d['oi']['valid'] else None
                 a.update(distance=abs(d['price']-zone['center']),flow_source=d['confirmation_source'])
                 missing=list(branch['missing'])
                 if chosen and not zone_side_ok(d['price'],chosen,s):missing.append('zone_side')
-                advance_setup(a,now,bar.t,d['price'],touch,react,flow*s>0,oi,
+                if flow is None:missing.append('TAPE_UNKNOWN')
+                if oi is None:missing.append('OI_UNKNOWN')
+                advance_setup(a,now,bar.t,d['price'],touch,react,flow*s>0 if flow is not None else None,oi,
                               missing,same and bool(chosen),x['score']>=C.TIER_A)
                 if a['current_state'] in FINAL:
                     retire(key,a['current_state']);continue
@@ -186,6 +199,18 @@ def observe(state,k,d,frame,now):
                         p['family']==family and p['zone']==chosen),None)
                 a['entry_plan']={i:c.get(i) for i in ('entry','sl','tp','reject')} if c else None
                 a['risk_plan']={i:c.get(i) for i in ('net_rr','cost_r','risk_usdt','reward_usdt')} if c else None
+                # A missing sample can preserve history but cannot authorize a fast check.
+                guards=[]
+                if not a.get('sequence_confirmed'):guards.append('SEQUENCE')
+                if flow is None or flow*s<=0:guards.append('TAPE')
+                if oi is not True:guards.append('OI')
+                if not same or not chosen or a['current_state'] not in ('STRONG','READY'):guards.append('ROUTE')
+                if not c or c.get('reject') or c.get('risk_usdt') is None:guards.append('PLAN')
+                if not x['regime']['allowed'] or x['veto']:guards.append('REGIME')
+                if x['score']<C.READY_SCORE or x['score']-e['sides'][str(-s)]['score']<C.DIRECTION_GAP:
+                    guards.append('READINESS')
+                a['review_blocks']=guards
+                a['watch_ready']=not guards
     if book:
         def rank(a):
             return (a['strategy_id']==d.get('system') and a['direction']==d.get('side')
@@ -225,20 +250,22 @@ def manage_thesis(p,d,now):
         if not own['regime']['allowed']:reasons.append('REGIME')
         if own['score']<opp['score']:reasons.append('DIRECTION')
         if flow*s<0:reasons.append('DELTA')
-        if opp['votes']['oi']:reasons.append('OI')
+        votes=d['suite']['modules']['Engine']['metrics'].get('research_v2',{})
+        oi_for=votes.get(str(s),{}).get('tape_oi_vote')
+        if votes.get(str(-s),{}).get('tape_oi_vote'):reasons.append('OI')
         if waves['divergence'].get('regular')==-s:reasons.append('DIVERGENCE')
         if against:reasons.append('OPPOSITE')
         if (p['tp']-px)*s<=0:reasons.append('TARGET')
         if old['entry_invalidation'] is not None and (px-old['entry_invalidation'])*s<=0:
             health='INVALIDATED';reasons.append('INVALIDATION')
-        elif not d['oi'].get('valid') or not real:reasons.append('MISSING')
+        elif not d['oi'].get('valid') or not real or oi_for is None:reasons.append('MISSING')
         elif broken and opp['votes']['structure'] and flow*s<0:health='INVALIDATED'
         elif against or len(reasons)>=3:health='AT_RISK'
         elif reasons or own['score']<(old['entry_readiness'] or 0):health='WEAKENING'
-        elif own['score']>(old['entry_readiness'] or 0) and own['votes']['oi'] and flow*s>0:health='STRONG'
+        elif own['score']>(old['entry_readiness'] or 0) and oi_for and flow*s>0:health='STRONG'
         else:health='VALID'
         p['review']=dict(score=own['score'],regime=d['market_state'],delta=flow,
-                         source=d['confirmation_source'],oi=d['oi']['tag'],distance_tp=(p['tp']-px)*s)
+                         source=d['confirmation_source'],oi=d['suite']['modules']['Advanced Open Interest']['metrics'].get('research_v2',{}).get('tag_by_tape'),distance_tp=(p['tp']-px)*s)
     else:
         reasons.append('MISSING')
         p.pop('review',None)
@@ -263,10 +290,16 @@ def link(state,k,p,d,now):
 
 def count_funnel(state,rows,now):
     log=state.setdefault('funnel_v3',dict(since=now,last={},systems={}))
+    log.setdefault('verified_since',now)
+    tape_log=log.setdefault('tape_counts',{})
     for k,d in rows.items():
         bar=d.get('trigger_bar')
         if bar is None or log['last'].get(k,-1)>=bar:continue
         log['last'][k]=bar
+        tape=d['suite']['tape']
+        label='DEALS' if tape.get('valid') else tape.get('reason') or 'UNKNOWN'
+        counts=tape_log.setdefault(k,{})
+        counts[label]=counts.get(label,0)+1
         book=state.get('scenarios',{}).get(k,{})
         p=state['positions'].get(k)
         filled=p and p.get('entry_cycle')==now
@@ -285,4 +318,11 @@ def count_funnel(state,rows,now):
                         zone=bool(a),touch='touch' in marks,reaction='reaction' in marks,
                         sequence=a.get('sequence_confirmed'),native=not b['missing'],
                         geometry=bool(c),economic=c and not c.get('reject'),executed=owned)
+                    # Separate the new common/independent comparison from legacy totals.
+                    flags.update(deals=good and d.get('confirmation_source')=='DEALS',
+                                 watch_ready=good and a.get('watch_ready'),
+                                 independent_plan=good and c and not c.get('reject') and
+                                     x['regime']['allowed'] and not x['veto'],
+                                 common_plan=good and c and not c.get('reject') and flags['direction']
+                                     and x['regime']['allowed'] and not x['veto'])
                     for key,value in flags.items():row[key]=row.get(key,0)+int(bool(value))

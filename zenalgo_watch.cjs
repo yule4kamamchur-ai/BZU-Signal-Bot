@@ -37,16 +37,45 @@ function percentiles(gaps){
   const q=p=>sorted[Math.ceil(p*sorted.length)-1];
   return {n:sorted.length,p50:q(.5),p95:q(.95),p99:q(.99),max:q(1)};
 }
+function gapTracker(state){
+  const previous=state.watch?.stats?.lastVerified||{}, lastVerified={}, gaps=[], bridges=[];
+  for(const [k,p] of Object.entries(state.positions)){
+    if(previous[k]?.opened===p.opened)lastVerified[k]=previous[k];
+  }
+  const first=new Set();
+  function receive(k,at){
+    const prior=lastVerified[k],p=state.positions[k];
+    if(!p||!Number.isSafeInteger(at)||prior&&prior.at>=at)return;
+    if(prior){
+      const gap=at-prior.at;
+      gaps.push(gap);
+      if(!first.has(k))bridges.push(gap);
+    }
+    lastVerified[k]={opened:p.opened,at};
+    first.add(k);
+  }
+  return {receive,summary:()=>({lastVerified,fullGapMs:percentiles(gaps),handoffMs:bridges})};
+}
 function recorder(state){
   const latest={},tape={},seen=new Set(),events={},stats={start:Date.now(),reconnects:0,errors:0,duplicate:0,stale:0,rest:0,http429:0,samples:0,maxGap:0};
   const plans={};
   for(const [k,d] of Object.entries(state.rows)){
-    plans[k]=state.positions[k]?[state.positions[k]]:d.suite?.candidates?.filter(p=>!p.reject)||[];
-    const a=d.scenario;
-    if(!state.positions[k]&&a?.zone&&a.expires_at*1000>Date.now()&&
-       !plans[k].some(p=>p.system===a.strategy_id&&p.side===a.direction&&p.family===a.signal_family)){
+    const active=state.positions[k];
+    plans[k]=active?[active]:[];
+    if(active)continue;
+    const zones=Object.values(state.scenarios?.[k]||{});
+    if(!zones.length&&d.scenario)zones.push(d.scenario);
+    for(const a of zones){
+      if(!a.zone||a.expires_at*1000<=Date.now())continue;
+      const armed=a.watch_ready===true&&d.data_quality?.quality==='OK'&&
+        d.trigger_bar===a.last_bar&&a.updated_at===d.data_quality.decision_timestamp;
       plans[k].push({system:a.strategy_id,family:a.signal_family,side:a.direction,zone:a.zone,
-                     setup_id:a.setup_id,expires:a.expires_at,trigger_bar:a.last_bar});
+        setup_id:a.setup_id,expires:a.expires_at,trigger_bar:a.last_bar,armed,
+        invalidation:a.invalidation_level,sl:a.entry_plan?.sl,tp:a.entry_plan?.tp});
+    }
+    for(const c of d.suite?.candidates||[]){
+      if(!c.reject&&!plans[k].some(a=>a.system===c.system&&a.family===c.family&&a.side===c.side))
+        plans[k].push(c);
     }
   }
   function accept(k,x,t,src){
@@ -56,8 +85,24 @@ function recorder(state){
     latest[k]={x,t,src};
     for(const p of plans[k]){
       if(p.expires&&t>=p.expires*1000)continue;
-      const id=k+'/'+(p.opened||[p.system,p.family,p.side,p.trigger_bar].join('/'));
-      const status=p.side*(x-p.sl)<=0?'STOP_TOUCH':p.side*(x-p.tp)>=0?'TARGET_TOUCH':
+      const id=k+'/'+(p.opened||p.setup_id||[p.system,p.family,p.side,p.trigger_bar].join('/'));
+      if(p.setup_id){
+        if(t<(p.trigger_bar+60)*1000||p.retired)continue;
+        if(p.side*(x-p.invalidation)<=0){
+          p.retired=true;
+          events[id+'/invalid']={k,status:'ZONE_INVALID',t,x,src,setup_id:p.setup_id};
+          continue;
+        }
+        if(p.armed){
+          const r=(stats.reviews??={})[id]??={n:0,maxGap:0};
+          if(r.at)r.maxGap=Math.max(r.maxGap,t-r.at);
+          r.n++;r.at=t;
+          r.status=p.side*(x-p.sl)<=0||p.side*(x-p.tp)>=0?'OUTSIDE_PLAN':
+            p.zone.lo<=x&&x<=p.zone.hi?'RECHECK':'WAIT';
+          if(r.status==='OUTSIDE_PLAN')p.retired=true;
+        }
+      }
+      const status=!p.setup_id&&p.side*(x-p.sl)<=0?'STOP_TOUCH':!p.setup_id&&p.side*(x-p.tp)>=0?'TARGET_TOUCH':
          p.zone&&p.zone.lo<=x&&x<=p.zone.hi?'ZONE_TOUCH':null;
       if(status&&!events[id+'/'+status])events[id+'/'+status]={k,status,t,x,src,setup_id:p.setup_id};
     }
@@ -65,7 +110,8 @@ function recorder(state){
   function trade(src,{k,t,i,v,p,T}){
     if(!state.rows[k]||!i||![1,2].includes(T)||!Number.isSafeInteger(t)||!(v>0&&Number.isFinite(v)&&p>0&&Number.isFinite(p)))return;
     if(t<stats.start||t>Date.now())return;
-    const key=src+k+i;
+    if(typeof i==='number'&&!Number.isSafeInteger(i)){stats.unsafeIds=(stats.unsafeIds||0)+1;return;}
+    const key=JSON.stringify([src,k,String(i)]);
     if(seen.has(key)){stats.duplicate++;return;}
     seen.add(key);
     const at=Math.floor(t/60000)*60;
@@ -78,21 +124,31 @@ function recorder(state){
 function observe(state,until,path){
   if(state.mode!=='PAPER'||until<=Date.now())return;
   const symbols=Object.keys(state.rows),{stats,latest,plans,tape,events,trade,accept}=recorder(state);
+  const tracker=gapTracker(state);
   const fast=[],lastBook={},lastAck={},ackGaps=[];
   let worker;
-  if(Object.keys(state.positions).length){
+  const monitored=k=>state.positions[k]||plans[k]?.some(a=>a.armed&&!a.retired);
+  if(symbols.some(monitored)){
     worker=require('node:child_process').spawn('python3',['-u','zenalgo_fast.py',process.argv[2]],{stdio:['pipe','pipe','inherit']});
     worker.on('error',()=>stats.workerErrors=(stats.workerErrors||0)+1);
     worker.stdin.on('error',()=>stats.workerErrors=(stats.workerErrors||0)+1);
     require('node:readline').createInterface({input:worker.stdout}).on('line',line=>{
       try{
         const ack=JSON.parse(line);
+        if(ack.setup){
+          const v=(stats.priceChecks??={})[ack.setup]??={count:0,maxGap:0,reasons:{}};
+          if(v.last)v.maxGap=Math.max(v.maxGap,ack.at-v.last);
+          v.count++;v.last=ack.at;
+          v.reasons[ack.check]=(v.reasons[ack.check]||0)+1;
+          return;
+        }
         stats.fastVerified=(stats.fastVerified||0)+1;
         if(lastAck[ack.k]){
           const gap=ack.at-lastAck[ack.k];
           if(gap>=0)ackGaps.push(gap);
           stats.fastMaxGap=Math.max(stats.fastMaxGap||0,gap);
         }
+        tracker.receive(ack.k,ack.at);
         lastAck[ack.k]=ack.at;
         stats.fastMaxAge=Math.max(stats.fastMaxAge||0,ack.age);
         if(ack.event)fast.push(ack);
@@ -100,7 +156,7 @@ function observe(state,until,path){
     });
   }
   function quote(k,d,t){
-    if(Date.now()>=until||!worker||!state.positions[k]||!worker.stdin.writable||worker.stdin.writableNeedDrain)return;
+    if(Date.now()>=until||!worker||!monitored(k)||!worker.stdin.writable||worker.stdin.writableNeedDrain)return;
     const now=Date.now(),bid=+d.bid1,ask=+d.ask1;
     if(!Number.isSafeInteger(t)||!(bid>0&&ask>=bid)||now<t||now-t>2000||t<=(lastBook[k]||0))return;
     lastBook[k]=t;
@@ -117,13 +173,14 @@ function observe(state,until,path){
       else for(const symbol of symbols){
         send({method:'sub.deal',param:{symbol,compress:false},gzip:false});
         send({method:'sub.ticker',param:{symbol},gzip:false});
-        if(state.positions[symbol])send({method:'sub.depth.full',param:{symbol,limit:5},gzip:false});
+        if(monitored(symbol))send({method:'sub.depth.full',param:{symbol,limit:5},gzip:false});
       }
     };
     ws.onmessage=e=>{
       try{
         if(spot){if(typeof e.data!=='string')for(const t of spotTrades(Buffer.from(e.data)))trade('spot',t);return;}
-        const m=JSON.parse(e.data),d=m.data,k=m.symbol||d?.symbol;
+        const m=e.data.includes('push.deal')?JSON.parse(e.data,(key,value,context)=>
+          key==='i'&&typeof value==='number'&&!Number.isSafeInteger(value)&&context?.source?context.source:value):JSON.parse(e.data),d=m.data,k=m.symbol||d?.symbol;
         if(m.channel==='push.depth.full'&&d.bids?.[0]?.[1]>0&&d.asks?.[0]?.[1]>0){
           quote(k,{bid1:d.bids[0][0],ask1:d.asks[0][0]},+d.cts);
         }
@@ -138,7 +195,7 @@ function observe(state,until,path){
   let next=0,busy=false;
   setInterval(async()=>{
     const now=Date.now();stats.samples++;
-    if(busy||now<next||!symbols.some(k=>state.positions[k]?now-(lastBook[k]||0)>1800:plans[k].length&&now-(latest[k]?.t||0)>1800))return;
+    if(busy||now<next||!symbols.some(k=>monitored(k)?now-(lastBook[k]||0)>1800:plans[k].length&&now-(latest[k]?.t||0)>1800))return;
     busy=true;next=now+2000;stats.rest++;
     try{
       const r=await fetch('https://api.mexc.com/api/v1/contract/ticker',{signal:AbortSignal.timeout(4000)});
@@ -162,13 +219,13 @@ function observe(state,until,path){
       }
     }
     stats.fastGapMs=percentiles(ackGaps);
-    const result={parent:state.updated,fast,stats:{...stats,end:Date.now()},latest,events:Object.values(events),tape:Object.values(tape)};
+    const result={parent:state.updated,fast,stats:{...stats,...tracker.summary(),end:Date.now()},latest,events:Object.values(events),tape:Object.values(tape)};
     fs.writeFileSync(path+'.tmp',JSON.stringify(result));fs.renameSync(path+'.tmp',path);
     console.log('PAPER observer',result.stats,'symbols',Object.keys(latest).length,'buckets',result.tape.length);
     process.exit(0);
   },Math.max(1,until-Date.now()));
 }
-module.exports={recorder,spotTrades,observe,percentiles};
+module.exports={gapTracker,recorder,spotTrades,observe,percentiles};
 if(require.main===module){
   const state=JSON.parse(fs.readFileSync(process.argv[2]));
   observe(state,Math.min(Date.now()+120000,(state.updated+state.interval-3)*1000),process.argv[3]);

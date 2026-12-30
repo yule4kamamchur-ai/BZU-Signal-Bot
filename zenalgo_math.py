@@ -120,12 +120,14 @@ def extended(d,f,history,flow):
         vs_alts=ret-mean(peers) if peers and ret is not None else None)
     out['Dominator']=dict(percentile=mean((v<ret)+.5*(v==ret) for v in peers) if peers and ret is not None else None,
         dispersion=pstdev(peers) if peers else None,peer_count=len(peers))
-    obs={r['at']:r for r in chain}
+    # A gap AFTER a closed M5 must not erase the already measured M5.
+    obs={r['at']:r for r in history if r.get('valid') and r['at']<=flow['at']}
     def real(window):
         a=[obs.get(b.t+60) for b in window]
-        return sum(x['delta'] for x in a) if a and all(a) else None
+        if not a or not all(a) or any(y.t-x.t!=60 for x,y in zip(window,window[1:])):return None
+        return sum(x['delta'] for x in a)
     group=[b for b in m if last.t<=b.t<last.t+300]
-    delta5=real(group) if len(group)==5 else None
+    delta5=real(group) if len(group)==5 and group[0].t==last.t else None
     out['Heavy Delta']=dict(actual_m5=delta5,imbalance=delta5/last.v if delta5 is not None and last.v else None,
         absorption=-sign(delta5) if delta5 is not None and (last.c-last.o)*delta5<0 else None)
     interval=d['oi'].get('bars',0)
@@ -145,8 +147,14 @@ def extended(d,f,history,flow):
         waves[tf],mars[tf]=oscillators(seq)
         tail=seq[-C.DELTA_LENGTH:]
         vol=sum(b.v for b in tail)
+        end=seq[-1].t+step
+        samples=step*C.DELTA_LENGTH//60
+        tape_sum=None
+        if samples<=C.OBSERVATIONS and end-tail[0].t==samples*60:
+            tape_window=[b for b in m if tail[0].t<=b.t<end]
+            if len(tape_window)==samples:tape_sum=real(tape_window)
         ultimate[tf]=dict(close=seq[-1].t+step,proxy_ratio=sum(map(signed_volume,tail))/vol if vol else None,
-            actual_ratio=real(m[-C.DELTA_LENGTH:])/vol if tf=='M1' and delta14 is not None and vol else None)
+            actual_ratio=tape_sum/vol if tape_sum is not None and vol else None)
     out['Ultimate']=ultimate
     out['Waves']=dict(frames=waves,consensus=mean(sign(x['spread']) for x in waves.values()))
     out['Mars']=dict(frames=mars,consensus=mean(x['alignment'] for x in mars.values()))
@@ -164,5 +172,20 @@ def extended(d,f,history,flow):
     gravity=mean(e['anchors'].values());spread=pstdev(e['anchors'].values())
     out['Zen']=dict(gravity=gravity,orbit_sd=spread,displacement=(px-gravity)/spread if spread else None,
         orbit=[gravity-spread,gravity+spread],distance_atr=(px-gravity)/f['atr'])
+    metric('Boxer')['distance_atr']={k:[(px-level)/f['atr'] for level in metric('Boxer')[k]] for k in ('W','M')}
+    metric('Control')['location']={name:dict(poc_atr=(px-level['POC'])/f['atr'],
+        area=1 if px>level['VAH'] else -1 if px<level['VAL'] else 0)
+        for name,level in f['controls'].items() if level and all(level.get(k) is not None for k in ('POC','VAH','VAL'))}
+    metric('Crypto Trend')['breadth_net']=d['macro']['breadth']-d['macro']['down_breadth']
+    out['Delta']['against_proxy']=flow['delta']*flow['proxy']<0 if flow['valid'] else None
+    for key,x in e['sides'].items():
+        s=int(key)
+        tape_vote=delta14*s>0 and flow['delta']*s>0 if delta14 is not None else None
+        tag_vote=tag in (('LONG_ENTER','SHORT_CLOSE') if s>0 else ('SHORT_ENTER','LONG_CLOSE')) if tag is not None else None
+        verified_score=None
+        if tape_vote is not None and tag_vote is not None:
+            verified_score=x['score']+C.WEIGHTS['delta']*(tape_vote-x['votes']['delta'])+C.WEIGHTS['oi']*(tag_vote-x['votes']['oi'])
+        out['Engine'][key].update(tape_delta_vote=tape_vote,tape_oi_vote=tag_vote,tape_score=verified_score)
+    # Separate mathematical diagnostics from the established routing votes.
     for name,value in out.items():metric(name)['research_v2']=value
     return out

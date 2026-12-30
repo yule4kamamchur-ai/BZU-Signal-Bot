@@ -34,6 +34,33 @@ def apply(p,q,tick,trail):
         return dict(tick=tick,opened=p['opened'],previous=old,stop=p['sl'],
                     action=reason or p['stop_reason'],terminal=bool(reason))
 
+def inspect_plan(state,k,a,tick,at):
+    """Read-only BBO check. Decisions expire at the next scan, never place an order."""
+    from zenalgo_engine import size
+    from zenalgo_systems import zone_side_ok
+    d=state['rows'][k]
+    if not quote(tick,at) or not state['updated']*1000<tick[0]<=at<(state['updated']+C.CYCLE_SECONDS)*1000:
+        return 'STALE'
+    if not a.get('watch_ready') or a.get('review_blocks') or at>=a['expires_at']*1000:
+        return 'INACTIVE'
+    if (a['updated_at']!=d['data_quality']['decision_timestamp'] or
+        d['data_quality']['quality']!='OK' or a['last_bar']!=d['trigger_bar'] or
+        a['updated_at']*1000>tick[0] or d['confirmation_source']!='DEALS'):
+        return 'DATA'
+    if k in state['positions'] or len(state['positions'])>=C.SLOTS:return 'SLOTS'
+    if state.get('used',{}).get(k) in (a['last_bar'],(a['last_bar']+60)//300*300-300):return 'USED'
+    s=a['direction'];bid,ask=tick[2:]
+    px=ask if s>0 else bid
+    if not zone_side_ok(px,a['zone'],s):return 'ZONE_SIDE'
+    if abs(px-a['zone']['center'])>a['buffer']+(a['zone']['hi']-a['zone']['lo'])/2:return 'DISTANCE'
+    reg=d['engine']['sides'][str(s)]['regime']
+    plan=dict(a['entry_plan'],side=s,risk_target=reg['risk'])
+    sized=size(plan,dict(d['quote'],bid=bid,ask=ask,price=px),state['stats']['free'])
+    if not sized:return plan['reject']
+    if sized['risk']+sum(x['risk'] for x in state['positions'].values())>C.RISK_CAP:return 'RISK_CAP'
+    return 'PRICE_OK'
+
+
 def observe(state,lines,clock):
     if state.get('mode')!='PAPER' or state.get('ledger')!=C.LEDGER:return
     parent=state['updated'];book=deepcopy(state['positions']);last={}
@@ -41,6 +68,12 @@ def observe(state,lines,clock):
         try:
             k,tick=json.loads(line)
             at=clock()
+            if k not in state['positions'] and quote(tick,at) and tick[0]>last.get(k,0):
+                last[k]=tick[0]
+                for a in state.get('scenarios',{}).get(k,{}).values():
+                    if a.get('watch_ready'):
+                        yield dict(k=k,at=at,setup=a['setup_id'],check=inspect_plan(state,k,a,tick,at))
+                continue
             if k not in book or not quote(tick,at):continue
             p=book[k];t=tick[0]
             if not last.get(k,parent*1000)<t<=(parent+C.CYCLE_SECONDS)*1000:continue
