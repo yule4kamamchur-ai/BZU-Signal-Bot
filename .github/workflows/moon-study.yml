@@ -1,0 +1,23 @@
+name: MOON frozen study
+on:
+  push:
+    branches: [moon/final-flow-6fcda60]
+    paths: [research/final_v3.py, .github/workflows/moon-study.yml]
+permissions:
+  contents: read
+jobs:
+  study:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          git fetch --depth=142 origin 6b213d90895ac779155da5b2ff1949cc0878a28e
+          python3 -m research.final_v3 FETCH_HEAD cache
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MOON-final-study
+          path: cache/final.json
+          retention-days: 30

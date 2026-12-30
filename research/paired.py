@@ -14,7 +14,7 @@ import zenalgo_config as C
 # Hypotheses identified in this discovery interval. Retest on later data only.
 RELAX={'Momentum Scalp':{'cross','extreme'},'Market Regime':{'trend','vein'}}
 SUPPORT={f'support_{x:g}':x for x in C.RESEARCH_SUPPORT}
-VARIANTS=('common','independent','independent_flow','soft','conditional','strict','no_gap','no_score',*SUPPORT)
+VARIANTS=('common','verified','memory','independent','independent_flow','soft','conditional','strict','no_gap','no_score',*SUPPORT)
 
 def eligible(r,b):
     t=r['t'];q=r['q'];v=r['tape'];end=b.t+60
@@ -98,6 +98,8 @@ def simulate(rows,bars,rates,start,end):
                 if name!=n or extra and v!='exploratory':continue
                 if v in SUPPORT and (p.get('support') is None or p['support']<SUPPORT[v]):
                     book.block('SUPPORT');continue
+                if v in ('verified','memory') and side*r['tape']['delta']<=0:continue
+                if v=='memory' and not p.get('remembered'):continue
                 if not permits(r,side,v):book.block('FILTER');continue
                 if used.get((n,v,k))==setup:book.block('USED');continue
                 if book.enter(k,max(r['t'],q['asof']),p,q):used[n,v,k]=setup
