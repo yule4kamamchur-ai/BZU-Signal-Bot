@@ -266,6 +266,25 @@
         if(a.fast_touch)view.push(['Швидкий дотик',new Date(a.fast_touch*1000).toLocaleTimeString('uk-UA',{timeZone:'Europe/Kyiv'})]);
         if(!pos&&a.pending_conditions.length)view.push(['Очікуємо',a.pending_conditions.slice(0,2).map(k=>({TAPE_UNKNOWN:'бракує угод',OI_UNKNOWN:'немає OI',zone_side:'ціна за межею зони'})[k]||latestData.zen.detectors?.labels?.[k]||k).join(' · ')]);
       }
+      const five=pos?pos.signal?.execution_review?.five:a?.five;
+      if(five&&five.setup===a?.setup_id){
+        const label={volume:'Обсяг',delta:'Δ14',oi:'OI',basis:'Базис',stable:'USDC/USDT'};
+        const stage={TOUCH:'Дотик',REACTION:'Реакція',FLOW:'Угоди M1',OI:'Відкритий інтерес',ROUTE:'Умови стратегії',
+          PLAN:'Геометрія та витрати',REGIME:'Режим',READINESS:'Готовність',SEQUENCE:'Чинна послідовність',
+          NATIVE:'Сигнал поточного циклу',DELTA14:'Підтверджена Δ14',SCORE:'Оцінка 50/8 за угодами',PRICE_REVIEW:'Перевірка ціни'};
+        view.push(['Five Elements · '+five.family+(pos?' при вході':' · виміряно '+five.observed+'/5'),
+          Object.entries(label).map(([k,v])=>v+' '+(five.factors[k]==null?'?':five.factors[k]?'✓':'×')).join(' · ')]);
+        if(!pos)view.push([a.provisional?'Зону помічено до сигналу':'Наступна перевірка Five Elements',stage[five.next]||five.next]);
+      }
+      if(!pos){
+        const causes={RECLAIM:'Потрібне повернення до межі',ZONE_OUTSIDE_IMPULSE:'Зона поза імпульсом M15',
+          NO_PIVOT_PAIR:'Бракує пари екстремумів',INVALID_IMPULSE:'Некоректний імпульс',NO_FORWARD_TARGET:'Немає цілі за напрямком',
+          INVALID_STOP:'Некоректний стоп',INVALID_TARGET:'Некоректна ціль'};
+        for(const r of row.suite?.geometry_rejections||[]){
+          view.push([r.system+' · '+r.family+' · '+(r.side>0?'LONG':'SHORT')+' · '+r.zone.name,
+            (causes[r.cause]||r.reason)+(r.edge!=null?' '+fmt(r.edge):'')]);
+        }
+      }
       const tape=row.suite?.tape;
       if(tape?.via){
         const quality={AMBIGUOUS:'невизначений знак Δ',LOW_COUNT:'мало угод',COVERAGE:'неповний обсяг',CONFLICT_ID:'конфлікт ID',SOURCE_DISAGREEMENT:'розбіжність WS і REST'};
@@ -329,7 +348,7 @@
         ['Напрямок оцінки',direction(side)],['Готовність',e.ready?'Умови узгоджено · '+e.tier:'Очікуємо'],
         ['Сесії',Object.keys(e.sessions).join(' + ')||'Між сесіями'],
         ['Market Regime',x.regime.allowed?'Ризик до '+amt(x.regime.risk)+' USDT':'Вхід заблоковано'],
-        ['Five Elements',status('Five Elements')+' · '+Object.values(x.votes).filter(Boolean).length+' з 10 умов'],
+        ['Five Elements',status('Five Elements')],['Спільна оцінка напрямку',Object.values(x.votes).filter(Boolean).length+' з 10 умов'],
         ['Avenger Flow',a.trend?status('Avenger Flow'):'Немає тренду за H4 / H1'],
         ['Sniper Entry',e.sessions.EU||e.sessions.US?status('Sniper Entry'):'Поза сесією Європи / США'],
         ['Breakout Expansion',e.flow.z==null?'Немає повного базису':status('Breakout Expansion')],

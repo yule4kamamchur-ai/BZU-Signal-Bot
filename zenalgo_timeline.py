@@ -47,10 +47,19 @@ def account(state,rows,now):
                            i['family']==family and i['side']==int(side) and i['zone']==z),None)
                 p=state['positions'].get(k)
                 owned=not attributed and p and p.get("entry_cycle",p["opened"])==now and p['signal']['system']==name and p['side']==int(side) and p['signal']['family']==family
+                detail={}
                 if owned:stage,reason,attributed='EXECUTED',None,True
                 elif not idea:
                     reason=missing_plan(d,z,int(side))
                     stage='LOCATION' if reason=='ZONE_SIDE' else 'GEOMETRY'
+                    for r in d['suite'].get('geometry_rejections',[]):
+                        if (r['system'],r['family'],r['side'],r['zone'])!=(name,family,int(side),z):continue
+                        detail={i:r[i] for i in ('zone','cause','edge','distance') if i in r}
+                        a=state.get('scenarios',{}).get(k,{}).get(f'{name}/{family}/{side}')
+                        if (a and a['symbol']==k and a['last_bar']==current and a['zone']['name']==z['name']
+                            and max(abs(a['zone'][i]-z[i]) for i in ('lo','hi'))<=a['buffer']):
+                            detail['setup_id']=a['setup_id']
+                        break
                 elif idea.get('reject'):stage,reason='ECONOMICS',idea['reject']
                 elif d.get('reason'):stage,reason='RISK' if d['reason'] in ('SLOTS','RISK_CAP','MARGIN','USED') else 'CONFIRMATION',d['reason']
                 elif p:stage,reason='RISK','OCCUPIED' if p.get('entry_cycle',p['opened'])!=now else 'RANK'
@@ -62,5 +71,5 @@ def account(state,rows,now):
                     count['rejected']+=1
                     count['reasons'][reason]=count['reasons'].get(reason,0)+1
                 book['recent'].append(dict(system=name,side=int(side),family=family,symbol=k,stage=stage,reason=reason,
-                                          at=now,trigger=current,lag=now-current-60))
+                                          at=now,trigger=current,lag=now-current-60,**detail))
     book['recent']=book['recent'][-C.RESEARCH_HISTORY:]

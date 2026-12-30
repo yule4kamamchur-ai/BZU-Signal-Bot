@@ -192,8 +192,11 @@ def triggers(d,f,p,s,trend,r,tilt,trace=None):
     # Accept the impulse close or the first clean return, not every nearby bar.
     after=[t for t in m[:-1] if t.t>=leg.t+300]
     clean=all(s*(extreme(t)-edge)>r for t in after)
-    breaking=(leg.c*s>edge*s and prior[-1].c*s<=edge*s and near(edge_zone) and
-              (b.t==leg.t+240 or clean))
+    impulse=leg.c*s>edge*s and prior[-1].c*s<=edge*s and (b.t==leg.t+240 or clean)
+    breaking=impulse and near(edge_zone)
+    # Observing a level never substitutes for reaction() in routes().
+    watch_reverse=next((z for z in points if s*(z["lo" if s>0 else "hi"]-band)<=r
+                        and z["lo"]-r<=d["price"]<=z["hi"]+r and zone_side_ok(d["price"],z,s)),None)
     level=next((z for z in hits if "VWAP" in z["name"] or z["name"] in ("LOC","VAH","VAL") or z["fresh"]),None)
     swing=next((z for z in hits if "Boxer" in z["name"] or "Control" in z["name"] or "Swing" in z["name"]),None)
     orderflow=next((z for z in hits if "Order Block" in z["name"] or "POC" in z["name"]),None)
@@ -217,6 +220,7 @@ def triggers(d,f,p,s,trend,r,tilt,trace=None):
     stack=sum((d["price"]-v)*s>=-r for v in d["vwap"]["anchors"].values())>=2
     features={"level":level,"swing":swing,"orderflow":orderflow,"stack":stack,"trend":trend,"value":value,"pullback":pullback,"pressure":pressure,
               "shift":divergence or p["cross"]==s or s*signed(a)<=0 or s*p["wave"]>0,
+              "watch_break":edge_zone if impulse else None,"watch_reversal":watch_reverse,
               "break":edge_zone if breaking else None,"reversal":reverse,"divergence":divergence,
               "steep_against":tilt*s < -C.CHANNEL_TILT,
               "sniper":sniper,"detector":s*p["cumulative"]>0 and p["volume"]>=1,
@@ -239,19 +243,24 @@ def missing_plan(d,z,side):
     return 'NO_STRUCTURE'
 
 
-def geometry(d,f,z,s,route):
+def geometry(d,f,z,s,route,*,audit=None):
+    def reject(code):
+        if audit is not None:audit['cause']=code
+        return None
     # Chronological X -> A impulse, B correction. Only closed, confirmed pivots.
     px=d["price"]
     piv=swings(f["m15"])
     want="L" if s>0 else "H"
     b=z["lo" if s>0 else "hi"]
     pairs=[]
+    impulse=False
     for i,a,kind in reversed(piv):
         if kind.endswith(want):
             continue
         earlier=[(j,x) for j,x,k in piv if j<i and k.endswith(want) and s*(a-x)>0]
         if not earlier:
             continue
+        impulse=True
         j,x=earlier[-1]
         if s*(b-x)>0 and s*(a-b)>0:
             pairs.append((x,a,f["m15"][j].t,f["m15"][i].t))
@@ -265,9 +274,9 @@ def geometry(d,f,z,s,route):
     elif pairs:
         x,a,xt,at=pairs[0]
     else:
-        return None
+        return reject('ZONE_OUTSIDE_IMPULSE' if impulse else 'NO_PIVOT_PAIR')
     if s*(a-x)<=0:
-        return None
+        return reject('INVALID_IMPULSE')
     grid=[a-(a-x)*v for v in C.GRID]
     projections=[b+(a-x)*v for v in C.ABC]
     # A retest is invalid beyond the local swing or zone, whichever is farther.
@@ -286,14 +295,13 @@ def geometry(d,f,z,s,route):
     levels.extend(("H1 swing",v) for _,v,k in swings(f["h1"])[-6:]
                   if not k.endswith(want))
     ahead=[(name,v) for name,v in levels if s*(v-px)>0]
-    if not ahead or s*(px-stop)<=0 or stop<=0:
-        return None
+    if not ahead:return reject('NO_FORWARD_TARGET')
+    if s*(px-stop)<=0 or stop<=0:return reject('INVALID_STOP')
     risk_dist=abs(px-stop)
     min_reward=risk_dist*C.MIN_NET_RR
     qualified=[(n,v) for n,v in ahead if s*(v-px)>=min_reward]
     name,tp=min(qualified or ahead,key=lambda pair:abs(pair[1]-px))
-    if tp<=0:
-        return None
+    if tp<=0:return reject('INVALID_TARGET')
     return dict(sl=stop,tp=tp,target_source=name,abc=[x,a,b],grid=grid,
                 grid_match=any(abs(b-v)<=C.NEAR_ATR*f["atr"] for v in grid),
                 geometry=dict(points=[[xt,x,"X"],[at,a,"A"],[f["m1"][-1].t+60 if f.get("m1") else f["m5"][-1].t+300,b,"B"]],
@@ -359,12 +367,23 @@ def evaluate(h1,d,f):
                             "short":next((b for a,b,_ in results[-1]["choices"] if a==name),None),
                             "support":best["supports"][name]} for name in SYSTEMS}
     # Preserve potential confirmed geometry even when a common guard blocks execution.
+    plans=suite.setdefault("candidates",[])
+    rejected=suite["geometry_rejections"]=[]
     for s,x in results.items():
-        suite.setdefault("candidates",[]).extend(
-            dict(system=route,family=family,side=s,zone=z,**g,entry=px,
-                 trigger_bar=m[-1].t,support=x["supports"][route]["score"])
-            for route,family,z in x["choices"] if zone_side_ok(px,z,s)
-            for g in [geometry(d,f,z,s,route)] if g)
+        for route,family,z in x["choices"]:
+            meta=dict(system=route,family=family,side=s,zone=z)
+            if not zone_side_ok(px,z,s):
+                edge=z['lo' if s>0 else 'hi']
+                rejected.append(dict(meta,reason='ZONE_SIDE',cause='RECLAIM',edge=edge,
+                                     distance=abs(px-edge)))
+                continue
+            audit={}
+            g=geometry(d,f,z,s,route,audit=audit)
+            if not g:
+                rejected.append(dict(meta,reason='NO_STRUCTURE',**audit))
+                continue
+            plans.append(dict(meta,**g,entry=px,trigger_bar=m[-1].t,
+                              support=x["supports"][route]["score"]))
     suite["candidates"].sort(key=lambda x:(x["side"]==win,x["support"],x["grid_match"]),reverse=True)
     base=dict(engine=report,suite=suite,trigger_bar=m[-1].t)
 
