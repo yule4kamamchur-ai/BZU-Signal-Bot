@@ -6,7 +6,7 @@ import zenalgo_config as C
 from research.flow_audit import frames,load,download,Bar,replay,SYSTEMS
 from research.portfolio_core import portfolio
 
-MODES=('common','score_only','gap_only','independent')
+MODES=('common','score_only','gap_only','independent','dual','flow_only')
 
 
 def gates(score,opposite):
@@ -48,6 +48,12 @@ class Study:
         test=gates(x[str(s)]['score'],x[str(-s)]['score'])
         assert ('common' in test)==('common' in flags)
         flags.clear();flags.update(test)
+        # Separate the initial candle gate from the archived final flow vote.
+        core=d.get('core') or {}
+        if core.get('passed',{}).get(str(s)) is True:
+            flags.add('flow_only')
+            if 'common' in test:flags.add('dual')
+        if core.get('passed',{}).get(str(s)) is not None:flags.add('known')
 
 
 def metrics(b):
@@ -84,6 +90,12 @@ def run(tip,count):
         for p,f in r['plans']:
             c=obs.counts[p['system']]
             c['economic']+=1
+            if 'known' in f:
+                c['known']+=1
+                if 'common' in f and 'flow_only' not in f:c['later_block']+=1
+                if 'common' not in f and 'flow_only' in f:c['early_block']+=1
+                if 'dual' in f:c['dual']+=1
+            f.discard('known')
             c['pass' if 'common' in f else 'gap' if 'score_only' in f else 'score' if 'gap_only' in f else 'both']+=1
     print('SKIP',dict(excluded))
     full=replay(rows,bars,rates,start,end,MODES)
