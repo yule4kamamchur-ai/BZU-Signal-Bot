@@ -73,3 +73,16 @@ armed.K[0].retired=true;
 surveyPlans(priceStats,armed,8000);
 assert.deepEqual(priceStats.planSurvey.A,{checks:3,missing:2,maxGap:2000,last:6000});
 assert.deepEqual(priceStats.planSurvey.B,{checks:2,missing:2,maxGap:2000,last:4000});
+
+const {bookInvalidation}=require('./zenalgo_watch.cjs');
+for(const side of [-1,1]){
+  const events={},plan={setup_id:'Z',side,armed:true,trigger_bar:0,expires:120,invalidation:100};
+  const ack={k,setup:'Z',check:'INVALIDATED',at:70000,age:20,book:[69980,69999,99,101]};
+  for(const bad of [{setup:'Y'},{age:21},{at:72000,age:2020},{book:[69980,70001,99,101]},
+                    {book:[69980,69999,101,99]},{book:[69980,69999,100+side,100+side]}]){
+    bookInvalidation(events,plan,{...ack,...bad});
+  }
+  assert.deepEqual(events,{});
+  bookInvalidation(events,plan,ack);
+  assert.deepEqual(Object.values(events),[{k,status:'ZONE_INVALID',t:69980,x:100-side,src:'BBO',setup_id:'Z'}]);
+}

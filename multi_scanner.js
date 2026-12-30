@@ -254,6 +254,13 @@
           view.push(['Перевірка сетапу',a.review_blocks.length?a.review_blocks.map(k=>names[k]||k).join(' · '):'Готовий до перевірки ціни'],
             ['Межа інвалідації',fmt(a.invalidation_level)]);
         }
+        if(!pos){
+          const watcher=latestData.zen.watch?.stats;
+          const survey=watcher?.planSurvey?.[a.setup_id];
+          const checks=watcher?.priceChecks?.[a.setup_id];
+          if(survey)view.push(['Минулий цикл · періоди зі свіжою ціною',(survey.checks-survey.missing)+' / '+survey.checks]);
+          if(checks?.reasons?.FLOW_UNVERIFIED)view.push(['Перевірки без повної Δ14 та OI',String(checks.reasons.FLOW_UNVERIFIED)]);
+        }
         if(a.intermediate?.reaction&&a.intermediate.close===a.last_bar)
           view.push(['Проміжна M1','Реакція між циклами']);
         if(a.fast_touch)view.push(['Швидкий дотик',new Date(a.fast_touch*1000).toLocaleTimeString('uk-UA',{timeZone:'Europe/Kyiv'})]);
@@ -273,6 +280,12 @@
         const real=core.basis==='DEALS_14_OI';
         view.push(['Перевірка 50/8 · '+(real?'Δ14 угод та OI':'свічкова оцінка'),
           'LONG '+core.scores['1']+' · SHORT '+core.scores['-1']]);
+        const fallback={SHORT_CHAIN:'неповні 14 хвилин',NO_VOTE:'бракує голосу потоку або OI',NO_OI:'немає OI',
+          STALE:'час стрічки не збігається',DATA:'проблема якості даних',NO_TAPE:'немає угод',
+          LOW_COUNT:'мало угод',COVERAGE:'неповний обсяг',SOURCE_DISAGREEMENT:'розбіжність джерел',
+          AMBIGUOUS:'невизначений знак',CONFLICT_ID:'конфлікт ID'};
+        if(!real&&core.fallback_reason)view.push(['Чому використано оцінку',
+          (fallback[core.fallback_reason]||'бракує даних')+' · '+Math.min(core.minutes,14)+'/14 хв']);
         const blocked={BBO_UNAVAILABLE:'Немає свіжої ціни купівлі та продажу',FLOW_READINESS:'Потік не підтвердив готовність',
           SEQUENCE_EXPIRED:'Послідовність застаріла',INVALIDATED:'Сценарій втратив чинність'};
         if(!pos&&blocked[row.reason])view.push(['Причина відмови',blocked[row.reason]]);
@@ -280,6 +293,13 @@
       const proof=pos?.signal?.execution_review;
       if(proof)view.push(['Ціна перед входом',proof.age_ms+' мс · '+(proof.via==='REST'?'REST':'WebSocket')],
         ['Сигнал',proof.sequence?'Підтверджено послідовність':'Умови поточного циклу']);
+      if(proof){
+        const signal=pos.signal,delta=signal.entry_flow;
+        view.push(['50/8 при вході',(proof.basis==='DEALS_14_OI'?'Δ14 та OI':'свічкова оцінка')+' · '+proof.score]);
+        if(delta?.source==='DEALS')view.push(['Δ M1 при вході',fmt(delta.delta,2)+' · '+(delta.delta*pos.side>0?'за напрямком':'проти напрямку')]);
+        if(proof.marks)view.push(['Від дотику до входу',Math.round(proof.at-proof.marks.touch)+' с']);
+        if(proof.net_rr!=null)view.push(['Чистий RR / витрати при вході',fmt(proof.net_rr,2)+' / '+fmt(proof.cost_r,3)+' R']);
+      }
       const flow=row.entry_flow;
       if(flow)view.push(['Δ M1 · '+(flow.source==='DEALS'?'угоди':'оцінка'),fmt(flow.delta,2)],['OI · оцінка за свічками',row.oi.valid?row.oi.tag:'Немає даних']);
       if(pos){

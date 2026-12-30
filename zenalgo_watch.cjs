@@ -56,6 +56,19 @@ function gapTracker(state){
   }
   return {receive,summary:()=>({lastVerified,fullGapMs:percentiles(gaps),handoffMs:bridges})};
 }
+// Retire only the checked setup. A price on the executable side can cross
+// invalidation before the last trade changes. Preserve its exchange time.
+function bookInvalidation(events,plan,ack){
+  const [t,received,bid,ask]=ack.book||[];
+  if(ack.check!=='INVALIDATED'||!plan.armed||ack.setup!==plan.setup_id||
+     ![t,received,ack.at].every(Number.isSafeInteger)||t>received||received>ack.at||
+     ack.at-t>2000||ack.age!==ack.at-t||t<(plan.trigger_bar+60)*1000||
+     ack.at>=plan.expires*1000||!(bid>0&&ask>=bid&&Number.isFinite(ask)))return;
+  const x=plan.side>0?bid:ask;
+  if(!(plan.side*(x-plan.invalidation)<=0))return;
+  const id=ack.k+'/'+ack.setup+'/invalid';
+  events[id]??={k:ack.k,status:'ZONE_INVALID',t,x,src:'BBO',setup_id:ack.setup};
+}
 function recordHour(stats,ack){
   const r=(stats.pendingHour??={})[ack.k]??={opened:ack.opened,first:ack.at,count:0,maxGap:0,maxAge:0};
   if(r.opened!==ack.opened||ack.at<=r.last)return;
@@ -179,6 +192,7 @@ function observe(state,until,path){
         if(ack.setup){
           const target=plans[ack.k]?.find(a=>a.armed&&a.setup_id===ack.setup);
           if(!target||target.retired||target.priceRetired)return;
+          if(ack.check==='INVALIDATED')bookInvalidation(events,target,ack);
           if(['INVALIDATED','SEQUENCE_EXPIRED','INACTIVE'].includes(ack.check))target.priceRetired=true;
           const v=(stats.priceChecks??={})[ack.setup]??={count:0,maxGap:0,reasons:{}};
           const prev=v.last||priorChecks[ack.setup]?.last;
@@ -304,7 +318,7 @@ function observe(state,until,path){
     process.exit(0);
   },Math.max(1,until-Date.now()));
 }
-module.exports={gapTracker,recordHour,surveyPlans,recorder,spotTrades,observe,percentiles};
+module.exports={bookInvalidation,gapTracker,recordHour,surveyPlans,recorder,spotTrades,observe,percentiles};
 if(require.main===module){
   const state=JSON.parse(fs.readFileSync(process.argv[2]));
   observe(state,Math.min(Date.now()+120000,(state.updated+state.interval-1)*1000),process.argv[3]);

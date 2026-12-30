@@ -16,7 +16,17 @@ def flow_review(d):
               d['data_quality']['quality']=='OK' and d['oi']['valid'] and
               all(type(x) in (int,float) and 0<=x<=100 for x in scores.values()))
     if not verified:scores={s:x['score'] for s,x in d['engine']['sides'].items()}
+    delta=d['suite']['modules'].get('Delta',{}).get('metrics',{}).get('research_v2',{})
+    if verified:reason=None
+    elif d['data_quality']['quality']!='OK':reason='DATA'
+    elif not tape.get('valid'):reason=tape.get('reason') or 'NO_TAPE'
+    elif tape['at']!=d['trigger_bar']+60:reason='STALE'
+    elif not d['oi']['valid']:reason='NO_OI'
+    elif delta.get('actual14') is None:reason='SHORT_CHAIN'
+    elif abs(delta['actual14'])<=delta.get('unmatched14',0):reason='AMBIGUOUS'
+    else:reason='NO_VOTE'
     return dict(basis='DEALS_14_OI' if verified else 'OHLCV_PROXY',scores=scores,
+                fallback_reason=reason,minutes=delta.get('contiguous',0),
                 passed={s:v>=C.READY_SCORE and v-scores[str(-int(s))]>=C.DIRECTION_GAP
                         for s,v in scores.items()})
 
@@ -101,6 +111,14 @@ def final_plan(state,k,d,q,free,at,bar_close,atr):
         proof=dict(at=at,via=q.get('via'),exchange=q['asof'],received=q['received'],bid=q['bid'],ask=q['ask'],
                    price=q['price'],age_ms=round(1000*(at-q['asof'])),basis=d['core']['basis'],
                    score=d['core']['scores'][str(s)],sequence=a['setup_id'] if certified else None)
+        proof['fallback_reason']=d['core'].get('fallback_reason')
+        proof['flow_minutes']=d['core'].get('minutes')
+        proof['setup_bar']=plan['setup_bar']
+        proof['net_rr']=p['net_rr']
+        proof['cost_r']=p['cost_r']
+        proof['risk']=p['risk']
+        if certified:
+            proof['marks']=dict(a['confirmation_timestamps'])
         d.update(original)
         d.update(cost_r=p['cost_r'],net_rr=p['net_rr'],execution_review=proof)
         return p,None

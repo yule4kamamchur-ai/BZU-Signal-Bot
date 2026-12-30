@@ -58,9 +58,10 @@ def inspect_plan(state,k,a,tick,at):
         zone=ref['zone']
         plan=dict(system=a['strategy_id'],family=a['signal_family'],side=s,zone=zone)
         if not sequence(a,plan,d,at/1000):return 'SEQUENCE_EXPIRED'
-        if not ref['native_ready']:return 'NATIVE'
-        if d['core'].get('basis')!='DEALS_14_OI' or not d['core']['passed'][str(s)]:return 'FLOW_READINESS'
         if s*(tick[2 if s>0 else 3]-a['invalidation_level'])<=0:return 'INVALIDATED'
+        if not ref['native_ready']:return 'NATIVE'
+        if d['core'].get('basis')!='DEALS_14_OI':return 'FLOW_UNVERIFIED'
+        if not d['core']['passed'][str(s)]:return 'FLOW_READINESS'
         if not within_drift(mid,px,ref['close'],ref['atr']):return 'DRIFT'
     if k in state['positions'] or len(state['positions'])>=C.SLOTS:return 'SLOTS'
     setup=ref['setup_bar'] if ref else a['last_bar']
@@ -88,7 +89,9 @@ def observe(state,lines,clock,*,monitor_hour=False):
                     if a.get('watch_ready') and a['setup_id'] not in retired:
                         check=inspect_plan(state,k,a,tick,at)
                         if check in ('INVALIDATED','SEQUENCE_EXPIRED','INACTIVE'):retired.add(a['setup_id'])
-                        yield dict(k=k,at=at,age=at-tick[0],setup=a['setup_id'],check=check)
+                        ack=dict(k=k,at=at,age=at-tick[0],setup=a['setup_id'],check=check)
+                        if check=='INVALIDATED':ack['book']=tick
+                        yield ack
                 continue
             if k not in book or not quote(tick,at):continue
             p=book[k];t=tick[0]

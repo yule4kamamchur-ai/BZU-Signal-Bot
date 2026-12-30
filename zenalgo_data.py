@@ -66,13 +66,14 @@ def reconcile(rest, ws, bar, contract):
         except (KeyError,ValueError,TypeError,OverflowError):
             pass
     best=max(options,key=lambda x:(x['valid'],-abs(1-x['coverage']),x['trades']))
-    # Two complete but inconsistent sides cannot establish the low-count
-    # diagnostic. Preserve existing decision rules and record uncertainty.
+    # A total-volume match cannot certify incompatible aggressor splits.
     if len(options)==2 and all(math.isclose(x['buy']+x['sell'],bar.v,rel_tol=1e-10) for x in options):
         if not math.isclose(options[0]['buy'],options[1]['buy'],rel_tol=1e-10,abs_tol=1e-10*bar.v):
             best['disputed']=True
     reason=None
     if all(x['valid'] for x in options) and len(options)==2 and options[0]['delta']*options[1]['delta']<0:
+        reason='SOURCE_DISAGREEMENT'
+    elif best.get('disputed') and best['valid']:
         reason='SOURCE_DISAGREEMENT'
     elif not best['valid']:
         reason='LOW_COUNT' if best['trades']<C.TAPE_MIN_TRADES else 'COVERAGE'
@@ -106,6 +107,8 @@ def enrich(state,k,d,f,h,q,feed):
                 math.isclose(x.get('buy',0)+x.get('sell',0),b.v,rel_tol=1e-10) for x in (old,rec)):
             if abs(old['buy']-rec['buy'])>1e-10*b.v:old['disputed']=True
         if rec.get('disputed'):old['disputed']=True
+        if old.get('disputed') and (rec['valid'] or old.get('valid')) and rec.get('reason')!='CONFLICT_ID':
+            rec.update(valid=False,delta=None,reason='SOURCE_DISAGREEMENT')
         if old.get('valid') and rec['valid'] and old.get('delta')*rec['delta']<0:
             rec.update(reason='SOURCE_DISAGREEMENT',valid=False,delta=None)
         if old.get('valid') and bar_exact and (
@@ -122,6 +125,8 @@ def enrich(state,k,d,f,h,q,feed):
     history[:]=[hist[t] for t in sorted(hist)[-C.OBSERVATIONS:]]
     prev=total=None;curves=[];run=0
     for r in history:
+        if r.get('disputed') and r.get('valid'):
+            r.update(valid=False,delta=None,reason='SOURCE_DISAGREEMENT')
         if not r['valid']:
             total=None;run=0;curves=[];continue
         if prev!=r['at']-60 or total is None:total=0.;run=0;curves=[]
