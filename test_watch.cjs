@@ -45,3 +45,12 @@ r.trade('perp',{...x,T:1});
 assert.equal(Object.values(r.tape)[0].conflict,true);
 assert.equal(r.stats.conflicts,1);
 console.log('MOON executable BBO and conflicting IDs OK');
+
+// Omitting a watch file during runner handoff must not erase a prior live gap.
+const resumed=gapTracker({positions:previous.positions,observer_resume:previous.watch.stats.lastVerified});
+resumed.receive('K',151000);resumed.receive('Y',151000);
+assert.deepEqual(resumed.summary().handoffMs,[150000]);
+assert.equal(resumed.summary().fullGapMs.n,1);
+const latest=gapTracker({...previous,observer_resume:{K:{opened:1,at:300}}});
+latest.receive('K',1800);
+assert.deepEqual(latest.summary().handoffMs,[800]);
