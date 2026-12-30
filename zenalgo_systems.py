@@ -239,19 +239,24 @@ def missing_plan(d,z,side):
     return 'NO_STRUCTURE'
 
 
-def geometry(d,f,z,s,route):
+def geometry(d,f,z,s,route,*,audit=None):
+    def reject(code):
+        if audit is not None:audit['cause']=code
+        return None
     # Chronological X -> A impulse, B correction. Only closed, confirmed pivots.
     px=d["price"]
     piv=swings(f["m15"])
     want="L" if s>0 else "H"
     b=z["lo" if s>0 else "hi"]
     pairs=[]
+    impulse=False
     for i,a,kind in reversed(piv):
         if kind.endswith(want):
             continue
         earlier=[(j,x) for j,x,k in piv if j<i and k.endswith(want) and s*(a-x)>0]
         if not earlier:
             continue
+        impulse=True
         j,x=earlier[-1]
         if s*(b-x)>0 and s*(a-b)>0:
             pairs.append((x,a,f["m15"][j].t,f["m15"][i].t))
@@ -265,9 +270,9 @@ def geometry(d,f,z,s,route):
     elif pairs:
         x,a,xt,at=pairs[0]
     else:
-        return None
+        return reject('ZONE_OUTSIDE_IMPULSE' if impulse else 'NO_PIVOT_PAIR')
     if s*(a-x)<=0:
-        return None
+        return reject('INVALID_IMPULSE')
     grid=[a-(a-x)*v for v in C.GRID]
     projections=[b+(a-x)*v for v in C.ABC]
     # A retest is invalid beyond the local swing or zone, whichever is farther.
@@ -286,14 +291,13 @@ def geometry(d,f,z,s,route):
     levels.extend(("H1 swing",v) for _,v,k in swings(f["h1"])[-6:]
                   if not k.endswith(want))
     ahead=[(name,v) for name,v in levels if s*(v-px)>0]
-    if not ahead or s*(px-stop)<=0 or stop<=0:
-        return None
+    if not ahead:return reject('NO_FORWARD_TARGET')
+    if s*(px-stop)<=0 or stop<=0:return reject('INVALID_STOP')
     risk_dist=abs(px-stop)
     min_reward=risk_dist*C.MIN_NET_RR
     qualified=[(n,v) for n,v in ahead if s*(v-px)>=min_reward]
     name,tp=min(qualified or ahead,key=lambda pair:abs(pair[1]-px))
-    if tp<=0:
-        return None
+    if tp<=0:return reject('INVALID_TARGET')
     return dict(sl=stop,tp=tp,target_source=name,abc=[x,a,b],grid=grid,
                 grid_match=any(abs(b-v)<=C.NEAR_ATR*f["atr"] for v in grid),
                 geometry=dict(points=[[xt,x,"X"],[at,a,"A"],[f["m1"][-1].t+60 if f.get("m1") else f["m5"][-1].t+300,b,"B"]],

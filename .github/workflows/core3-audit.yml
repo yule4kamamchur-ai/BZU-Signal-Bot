@@ -1,0 +1,22 @@
+name: MOON setup continuity
+on:
+  push:
+    branches: [moon/core3-retests-65c5d6d]
+    paths: ['.github/workflows/core3-audit.yml']
+permissions:
+  contents: read
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      TIP: d2c254704a811236f7e3e56c7d7c031358430bd9
+    steps:
+      - uses: actions/checkout@v4
+      - run: git fetch --no-tags --depth=700 origin "$TIP"
+      - run: python3 -u -m research.retests "$TIP" 700
+      - uses: actions/upload-artifact@v4
+        with:
+          name: matched-zone-returns
+          path: returns.json
+          retention-days: 14
