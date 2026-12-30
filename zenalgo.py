@@ -1,6 +1,7 @@
 """One atomic, restartable PAPER cycle. No account, keys or order API."""
 import argparse, os
 from zenalgo_data import enrich, load_watch
+from zenalgo_evidence import evidence, record as record_evidence
 from zenalgo_fast import verified, reconcile
 from zenalgo_v3 import observe, manage_thesis, link, transition, quality
 from math import ceil
@@ -160,6 +161,7 @@ def cycle(state, feed, manual=None):
             from zenalgo_events import journal as record_events
             record_events(state,k,d,frame,decision)
         observe(state,k,d,frame,decision)
+        evidence(state,k,d)
         if d.get('suite'):
             tape=d['suite']['tape']
             d['entry_flow']=dict(source=tape['source'],delta=tape['delta'] if tape['valid'] else tape['proxy'],
@@ -241,6 +243,7 @@ def cycle(state, feed, manual=None):
     count_funnel(state,rows,feed.now)
     record(state,rows,feed.now)
     account(state,rows,feed.now)
+    record_evidence(state,rows,feed.now)
     research(state,rows,candles,feed)
     state["revision_sha"]=os.environ.get("GITHUB_SHA")
     state["limits"]=dict(rr=C.MIN_NET_RR,cap=C.RISK_CAP,target=C.RISK_TARGET,leverage=C.LEVERAGE,
