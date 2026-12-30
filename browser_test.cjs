@@ -15,6 +15,14 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
  Object.assign(x,{side:1,status:'IN_TRADE',entry,stop:entry*.97,tp:entry*1.04,phase:'OPEN',pnl_usd:1,current_price:entry,stop_reason:'BE_STOP',sizing:{position_usdt:100,leverage:5,margin_usdt:20,risk_usdt:2,reward_usdt:3}});
  data.cm_slot.active_positions=[x];data.zen.positions[k]={...x,opened:now/1000,sl:x.stop,
     signal:{system:'Five Elements',family:'TV',geometry:{points:[[data.zen.rows[k].chart.at(-5)[0],entry*.96,'X'],[data.zen.rows[k].chart.at(-3)[0],entry*1.02,'A'],[data.zen.rows[k].chart.at(-1)[0],entry,'B']],grid:[entry*1.005,entry,entry*.995],targets:[entry*1.04]}}};
+ const link=data.zen.rows.LINK_USDT;
+ const zone={name:'D VWAP',lo:link.price,hi:link.price};
+ link.scenario={setup_id:'test-cv',strategy_id:'Five Elements',signal_family:'CV',direction:1,zone,
+    created_at:link.trigger_bar,expires_at:link.trigger_bar+900,invalidation_level:link.price*.99,
+    pending_conditions:[],current_state:'ZONE_IDENTIFIED',confirmation_timestamps:{},provisional:true,
+    five:{setup:'test-cv',family:'CV',observed:3,next:'TOUCH',
+          factors:{volume:true,delta:null,oi:null,basis:false,stable:true}}};
+ link.suite.geometry_rejections=[{system:'Starter',family:'PBV',side:-1,zone,cause:'ZONE_OUTSIDE_IMPULSE'}];
  await page.route('**/*',route=>{
   const file=new URL(route.request().url()).pathname.split('/').pop();
   if(file.endsWith('_USDT.json')){
@@ -60,7 +68,12 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
    assert.ok((await page.locator('#systems').innerText()).includes(system));
  }
  assert.match(await page.locator('.bz-score').innerText(),/LONG \d+\/100.*SHORT \d+\/100/s);
- assert.match(await page.locator('#moon-thesis').innerText(),/Ринок/);
+ const thesis=await page.locator('#moon-thesis').innerText();
+ assert.match(thesis,/Ринок/);
+ assert.match(thesis,/виміряно 3\/5/);
+ assert.match(thesis,/Δ14 \?/);
+ assert.match(thesis,/Зона поза імпульсом M15/);
+ assert.match(thesis,/Зону помічено до сигналу/);
  for(const id of ['observatory','suite-catalog','suite-performance','system-performance','v2-budget','route-checks','v2-research']){
    assert.equal(await page.locator('#'+id).count(),0);
  }

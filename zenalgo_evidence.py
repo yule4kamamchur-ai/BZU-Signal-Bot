@@ -87,6 +87,23 @@ def record(state,rows,now):
         bar=d.get('trigger_bar')
         if not suite.get('windows') or bar is None or report['last'].get(k,-1)>=bar:continue
         report['last'][k]=bar
+        # One record per branch, asset and closed minute. Include the winning
+        # setup removed from the watch book when ownership moved to a position.
+        active=list(state.get('scenarios',{}).get(k,{}).values())
+        pos=state.get('positions',{}).get(k,{})
+        if pos.get('entry_cycle')==now and pos.get('scenario'):active.append(pos['scenario'])
+        for a in active:
+            f=a.get('five')
+            if not f or f['at']!=d['data_quality']['decision_timestamp'] or a['last_bar']!=bar:continue
+            audit=report.setdefault('five',dict(since=now,branches={}))
+            branch=f['family']+'/'+str(f['side'])
+            totals=audit['branches'].setdefault(branch,dict(samples=0,provisional=0,next={},unknown={}))
+            totals['samples']+=1
+            totals['provisional']+=int(bool(a.get('provisional')))
+            counts=totals['next']
+            counts[f['next']]=counts.get(f['next'],0)+1
+            for name,value in f['factors'].items():
+                if value is None:totals['unknown'][name]=totals['unknown'].get(name,0)+1
         if 'core' in d:
             counters=report.setdefault('core',dict(since=now))
             if d['core'].get('fallback_reason'):

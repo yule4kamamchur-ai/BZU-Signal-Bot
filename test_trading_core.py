@@ -17,14 +17,14 @@ def scenario(s=1):
     d=dict(status='READY',side=s,system='Five Elements',family='TV',trigger_bar=300,setup_bar=300,
         data_quality=dict(quality='OK',decision_timestamp=363),sl=100-2*s,tp=100+7*s,
         risk_target=2.5,zone=z,oi=dict(valid=True),engine=dict(sides={str(i):dict(score=55 if i==s else 40) for i in (1,-1)}),
-        suite=dict(tape=dict(at=360,valid=True),modules=dict(Engine=dict(metrics=dict(
-            research_v2={str(i):dict(tape_score=60 if i==s else 38) for i in (1,-1)})))))
+        suite=dict(tape=dict(at=360,valid=True,delta=s),modules=dict(Engine=dict(metrics=dict(
+            research_v2={str(i):dict(tape_score=60 if i==s else 38,tape_oi_vote=i==s,tape_delta_vote=i==s) for i in (1,-1)})))))
     d['core']=flow_review(d)
     a=dict(watch_ready=True,setup_id='id',created_at=130,updated_at=363,expires_at=730,current_state='READY',
         direction=s,strategy_id=d['system'],signal_family=d['family'],zone=dict(z,center=100),
         review_price=dict(setup_bar=300,close=100,atr=1,zone=z,native_ready=True),
         buffer=.2,invalidation_level=100-.6*s,last_bar=300,sequence_confirmed=True,
-        confirmation_timestamps=dict(touch=180,reaction=240,flow=240,oi=363),verified_flow_at=240)
+        confirmation_timestamps=dict(touch=180,reaction=240,flow=363,oi=363),verified_flow_at=363,flow_close=360)
     state=dict(used={},positions={},scenarios={'X':{f'Five Elements/TV/{s}':a}})
     return state,d,a,dict(Q,received=363.9,asof=363.8)
 
