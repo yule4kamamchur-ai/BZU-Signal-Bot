@@ -82,6 +82,14 @@ def season(h1,now):
                 method="hour+weekday" if xs is same else "hour")
 def periods_value(bars):
     return dict(zip(("mid","variance"),weighted(bars)))
+def q_trail(rma):
+    qwidth=wild(wild([0]+[abs(b-a) for a,b in zip(rma,rma[1:])],C.SUITE_QQE_LENGTH),C.SUITE_QQE_LENGTH)
+    qtrail=[rma[0]]
+    for x,w in zip(rma[1:],qwidth[1:]):
+        old=qtrail[-1]; band=w*C.SUITE_QQE_FACTOR
+        qtrail.append(max(old,x-band) if x>=old else min(old,x+band))
+    return qtrail
+
 def compute(d,f,p,anchors,vein,relative,local):
     bars=f["m5"]; xs=[b.c for b in bars]; h1=f["h1"]; h4=f["h4"]; px=d["price"]
     n=C.SUITE_SERIES_LENGTH
@@ -91,11 +99,7 @@ def compute(d,f,p,anchors,vein,relative,local):
     def direction(a,b): return sign(a-b)
     avgfast,avslow=[ema(xs,i) for i in C.SUITE_AVENGER]
     rs=rsi(xs,C.SUITE_RSI_LENGTH); rma=ema(rs,C.SUITE_RSI_SMOOTH); rm=ema(rma,C.SUITE_RSI_SMOOTH)
-    qwidth=wild(wild([0]+[abs(b-a) for a,b in zip(rma,rma[1:])],C.SUITE_QQE_LENGTH),C.SUITE_QQE_LENGTH)
-    qtrail=[rma[0]]
-    for x,w in zip(rma[1:],qwidth[1:]):
-        old=qtrail[-1]; band=w*C.SUITE_QQE_FACTOR
-        qtrail.append(max(old,x-band) if x>=old else min(old,x+band))
+    qtrail=q_trail(rma)
     typical=[(b.h+b.l+b.c)/3 for b in bars]
     center=ema(typical,C.SUITE_WAVE_FAST)
     dev=ema([abs(x-y) for x,y in zip(typical,center)],C.SUITE_WAVE_FAST)
