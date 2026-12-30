@@ -261,15 +261,32 @@
       }
       const tape=row.suite?.tape;
       if(tape?.via){
-        const quality={LOW_COUNT:'мало угод',COVERAGE:'неповний обсяг',CONFLICT_ID:'конфлікт ID',SOURCE_DISAGREEMENT:'розбіжність WS і REST'};
+        const quality={AMBIGUOUS:'невизначений знак Δ',LOW_COUNT:'мало угод',COVERAGE:'неповний обсяг',CONFLICT_ID:'конфлікт ID',SOURCE_DISAGREEMENT:'розбіжність WS і REST'};
         view.push(['Стрічка '+tape.via,(tape.trades??0)+' угод · '+(tape.valid?'підтверджено':quality[tape.reason]||'без підтвердження')]);
         if(tape.valid)view.push(['CVD за '+tape.minutes+' хв',fmt(tape.cvd,2)]);
       }
+      const divs=row.suite?.modules?.Delta?.metrics?.research_v2?.cvd_divergence;
+      if(divs&&(divs.regular||divs.hidden))view.push(['Дивергенція ціни й CVD',
+        (divs.regular?'Звичайна':'Прихована')+' · '+((divs.regular||divs.hidden)>0?'LONG':'SHORT')]);
+      const core=row.core;
+      if(core){
+        const real=core.basis==='DEALS_14_OI';
+        view.push(['Перевірка 50/8 · '+(real?'Δ14 угод та OI':'свічкова оцінка'),
+          'LONG '+core.scores['1']+' · SHORT '+core.scores['-1']]);
+        const blocked={BBO_UNAVAILABLE:'Немає свіжої ціни купівлі та продажу',FLOW_READINESS:'Потік не підтвердив готовність',
+          SEQUENCE_EXPIRED:'Послідовність застаріла',INVALIDATED:'Сценарій втратив чинність'};
+        if(!pos&&blocked[row.reason])view.push(['Причина відмови',blocked[row.reason]]);
+      }
+      const proof=pos?.signal?.execution_review;
+      if(proof)view.push(['Ціна перед входом',proof.age_ms+' мс · '+(proof.via==='REST'?'REST':'WebSocket')],
+        ['Сигнал',proof.sequence?'Підтверджено послідовність':'Умови поточного циклу']);
       const flow=row.entry_flow;
       if(flow)view.push(['Δ M1 · '+(flow.source==='DEALS'?'угоди':'оцінка'),fmt(flow.delta,2)],['OI · оцінка за свічками',row.oi.valid?row.oi.tag:'Немає даних']);
       if(pos){
         const gaps=latestData.zen.watch?.stats?.fullGapMs;
         const watch=latestData.zen.watch?.stats;
+        const coverage=watch?.coverage?.[chosen.symbol];
+        if(coverage)view.push(['Без свіжої ціни · останній цикл',coverage.missing+' з '+coverage.checks+' перевірок']);
         if(watch?.scanChecks)view.push(['Перевірки під час аналізу',String(watch.scanChecks)],
           ['Повторна перевірка · затримка до',(watch.maxReplayDelay/1000).toFixed(2)+' с']);
         if(gaps)view.push(['Інтервал спостережень · P95 / макс.',(gaps.p95/1000).toFixed(2)+' / '+(gaps.max/1000).toFixed(2)+' с']);

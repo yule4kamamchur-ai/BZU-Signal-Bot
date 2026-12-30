@@ -19,7 +19,7 @@ def window(history,end,minutes):
     for t in range(first,end+1,60):
         r=rows.get(t)
         if not r:return missing('GAP')
-        if r.get('reason') in ('SOURCE_DISAGREEMENT','CONFLICT_ID'):return missing(r['reason'])
+        if r.get('reason') in ('SOURCE_DISAGREEMENT','CONFLICT_ID','AMBIGUOUS'):return missing(r['reason'])
         try:
             b,s,c=r['buy'],r['sell'],r['trades']
             vol=r['ohlcv'][4]
@@ -80,6 +80,11 @@ def record(state,rows,now):
         bar=d.get('trigger_bar')
         if not suite.get('windows') or bar is None or report['last'].get(k,-1)>=bar:continue
         report['last'][k]=bar
+        if 'core' in d:
+            counters=report.setdefault('core',dict(since=now))
+            for label in [d['core']['basis'],d.get('reason'),('SEQUENCE_FILL' if d.get('execution_review',{}).get('sequence') else 'NATIVE_FILL')
+                          if state.get('positions',{}).get(k,{}).get('entry_cycle')==now else None]:
+                if label:counters[label]=counters.get(label,0)+1
         for n,w in suite['windows'].items():
             counts=report['windows'].setdefault(n,{})
             label=w['reason'] or ('AGGREGATED' if w['thin'] else 'COMPLETE')
@@ -93,6 +98,8 @@ def record(state,rows,now):
             outcome=next((r for r in reversed(state['execution_audit']['recent']) if r['at']==now and
                           (r['symbol'],r['system'],r['family'],r['side'])==(k,name,p['family'],side)),None)
             execution=(outcome['reason'] or 'EXECUTED') if outcome else 'UNATTRIBUTED'
+            if execution=='EXECUTED' and d.get('execution_review'):
+                a['execution_review']=d['execution_review']
             result=report['systems'].setdefault(name,dict(plans=0,common=0,ready=0,execution={},conditions={}))
             result['plans']+=1;result['common']+=int(common);result['ready']+=int(a['ready'])
             for field,keys in [('execution',[execution]),('conditions',a['reasons'])]:

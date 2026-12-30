@@ -1,0 +1,101 @@
+"""Final PAPER checks. No independent account writer or order API."""
+import math
+import time, json, subprocess
+from pathlib import Path
+import zenalgo_config as C
+from zenalgo_engine import size
+from zenalgo_systems import zone_side_ok
+
+
+def flow_review(d):
+    """Use both measured votes together. A tape score can never promote a blocked route."""
+    tape=d['suite']['tape']
+    data=d['suite']['modules']['Engine']['metrics']['research_v2']
+    scores={s:data[s].get('tape_score') for s in ('1','-1')}
+    verified=(tape.get('valid') and tape['at']==d['trigger_bar']+60 and
+              d['data_quality']['quality']=='OK' and d['oi']['valid'] and
+              all(type(x) in (int,float) and 0<=x<=100 for x in scores.values()))
+    if not verified:scores={s:x['score'] for s,x in d['engine']['sides'].items()}
+    return dict(basis='DEALS_14_OI' if verified else 'OHLCV_PROXY',scores=scores,
+                passed={s:v>=C.READY_SCORE and v-scores[str(-int(s))]>=C.DIRECTION_GAP
+                        for s,v in scores.items()})
+
+
+def sequence(a,plan,d,at):
+    """Revalidate a saved proof at decision time, not just at observation time."""
+    if not a or not a.get('watch_ready') or a.get('review_blocks'):return False
+    if not (a['created_at']<=a['updated_at']<=at<a['expires_at'] and
+            a['last_bar']==d['trigger_bar'] and a['updated_at']==d['data_quality']['decision_timestamp']
+            and a['current_state'] in ('STRONG','READY') and a.get('sequence_confirmed')):return False
+    if (a['strategy_id'],a['signal_family'],a['direction'])!=(plan['system'],plan['family'],plan['side']):return False
+    z=plan['zone'];old=a['zone']
+    if old['name']!=z['name'] or max(abs(old[x]-z[x]) for x in ('lo','hi'))>a['buffer']:return False
+    marks=a['confirmation_timestamps']
+    if not all(x in marks for x in ('touch','reaction','flow','oi')):return False
+    return (max(a['created_at'],at-300)<=marks['touch']<=marks['reaction']<=min(marks['flow'],marks['oi'])
+            and max(marks['flow'],marks['oi'])<=at and marks['flow']==a.get('verified_flow_at'))
+
+
+def public_book(k):
+    try:
+        data=subprocess.run(['node',str(Path(__file__).with_name('zenalgo_quote.cjs')),k],
+            timeout=5,capture_output=True,check=True)
+        return json.loads(data.stdout)
+    except (OSError,ValueError,subprocess.SubprocessError):
+        return None
+
+
+def refresh(feed,k,q,clock=time.time,reader=public_book):
+    """On demand only. Reject stale CDN ticker replies and crossed or older books."""
+    def validate(row):
+        received=clock()
+        if not row or row['symbol']!=k:return None
+        bid,ask=map(float,(row['bid1'],row['ask1']))
+        ts=float(row['timestamp'])/1000
+        if not (math.isfinite(ask) and 0<bid<=ask and q['asof']<=ts<=received and
+                (received-ts)*1000<=C.WATCH_MAX_AGE_MS):return None
+        return dict(q,bid=bid,ask=ask,price=(bid+ask)/2,asof=ts,received=received,
+                    via=row.get('via','REST'))
+    try:
+        book=validate(reader(k))
+        if book:return book
+        feed.cache.pop('https://api.mexc.com/api/v1/contract/ticker',None)
+        return validate(next((r for r in feed.get('ticker') if r['symbol']==k),None))
+    except (OSError,KeyError,TypeError,ValueError,OverflowError):
+        return None
+
+
+def final_plan(state,k,d,q,free,at,bar_close,atr):
+    """Native plans only, original preference order. Never alter structural SL or TP."""
+    if not q or not (0<q['bid']<=q['ask'] and math.isfinite(q['ask']) and q['price']>0 and
+                     math.isfinite(q['price']) and 0<=at-q['asof']<=C.WATCH_MAX_AGE_MS/1000 and q['asof']<=q['received']<=at):
+        return None,'BBO_UNAVAILABLE'
+    s=d['side']
+    if not d['core']['passed'][str(s)]:return None,'FLOW_READINESS'
+    if d['status']!='READY' or d['data_quality']['quality']!='OK':return None,'DATA_QUALITY'
+    px=q['ask'] if s>0 else q['bid']
+    if max(abs(x-bar_close) for x in (q['price'],px))>C.MAX_SIGNAL_DRIFT*atr:return None,'DRIFT'
+    book=state.get('scenarios',{}).get(k,{})
+    why='SIZE'
+    for original in [d]+d.get('alternatives',[]):
+        plan=dict(original)
+        if plan['side']!=s or state['used'].get(k)==plan['setup_bar']:
+            why='USED';continue
+        if not all(zone_side_ok(x,plan['zone'],s) for x in (px,q['price'])):
+            why='ZONE_SIDE';continue
+        a=book.get(f"{plan['system']}/{plan['family']}/{s}")
+        certified=sequence(a,plan,d,at)
+        if a and a.get('watch_ready') and not certified:
+            why='SEQUENCE_EXPIRED';continue
+        if a and (s*(px-a['invalidation_level'])<=0 or s*(q['price']-a['invalidation_level'])<=0):
+            why='INVALIDATED';continue
+        p=size(plan,q,free)
+        if not p:
+            why=plan['reject'];continue
+        proof=dict(at=at,via=q.get('via'),exchange=q['asof'],received=q['received'],bid=q['bid'],ask=q['ask'],
+                   price=q['price'],age_ms=round(1000*(at-q['asof'])),basis=d['core']['basis'],
+                   score=d['core']['scores'][str(s)],sequence=a['setup_id'] if certified else None)
+        d.update(original)
+        d.update(cost_r=p['cost_r'],net_rr=p['net_rr'],execution_review=proof)
+        return p,None
+    return None,why

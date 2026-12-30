@@ -57,7 +57,7 @@ function gapTracker(state){
   return {receive,summary:()=>({lastVerified,fullGapMs:percentiles(gaps),handoffMs:bridges})};
 }
 function recorder(state){
-  const latest={},tape={},seen=new Set(),events={},stats={start:Date.now(),reconnects:0,errors:0,duplicate:0,stale:0,rest:0,http429:0,samples:0,maxGap:0};
+  const latest={},tape={},seen=new Map(),events={},stats={start:Date.now(),reconnects:0,errors:0,duplicate:0,stale:0,rest:0,http429:0,samples:0,maxGap:0};
   const plans={};
   for(const [k,d] of Object.entries(state.rows)){
     const active=state.positions[k];
@@ -112,10 +112,18 @@ function recorder(state){
     if(t<stats.start||t>Date.now())return;
     if(typeof i==='number'&&!Number.isSafeInteger(i)){stats.unsafeIds=(stats.unsafeIds||0)+1;return;}
     const key=JSON.stringify([src,k,String(i)]);
-    if(seen.has(key)){stats.duplicate++;return;}
-    seen.add(key);
     const at=Math.floor(t/60000)*60;
     const row=tape[src+k+at]??={k,at,src,buy:0,sell:0,n:0};
+    const prior=seen.get(key);
+    if(prior){
+      stats.duplicate++;
+      if(prior.t!==t||prior.v!==v||prior.p!==p||prior.T!==T){
+        prior.row.conflict=row.conflict=true;
+        stats.conflicts=(stats.conflicts||0)+1;
+      }
+      return;
+    }
+    seen.set(key,{row,t,v,p,T});
     row[T===1?'buy':'sell']+=v;row.n++;
     if(src==='perp')accept(k,p,t,'deal');
   }
@@ -125,7 +133,9 @@ function observe(state,until,path){
   if(state.mode!=='PAPER'||until<=Date.now())return;
   const symbols=Object.keys(state.rows),{stats,latest,plans,tape,events,trade,accept}=recorder(state);
   const tracker=gapTracker(state);
-  const fast=[],lastBook={},lastAck={},ackGaps=[];
+  const fast=[],lastBook={},lastAck={},ackGaps=[],planGaps=[],planAges=[],liveAges=[],processing=[];
+  const firstSeen=new Set();
+  const priorChecks=state.watch?.stats?.priceChecks||{};
   const liveTracker=gapTracker(state);
   // Stop the auxiliary socket only after the new observer has started.
   const prior=state.watch?.parent;
@@ -144,7 +154,13 @@ function observe(state,until,path){
         const ack=JSON.parse(line);
         if(ack.setup){
           const v=(stats.priceChecks??={})[ack.setup]??={count:0,maxGap:0,reasons:{}};
-          if(v.last)v.maxGap=Math.max(v.maxGap,ack.at-v.last);
+          const prev=v.last||priorChecks[ack.setup]?.last;
+          if(prev&&ack.at>prev){
+            planGaps.push(ack.at-prev);
+            v.maxGap=Math.max(v.maxGap,ack.at-prev);
+          }
+          if(!firstSeen.has(ack.setup)){v.first=ack.at;firstSeen.add(ack.setup);}
+          planAges.push(ack.age);
           v.count++;v.last=ack.at;
           v.reasons[ack.check]=(v.reasons[ack.check]||0)+1;
           return;
@@ -154,7 +170,11 @@ function observe(state,until,path){
           stats.maxReplayDelay=Math.max(stats.maxReplayDelay||0,ack.replayed_at-ack.at);
           if(ack.event)stats.scanEvents=(stats.scanEvents||0)+1;
           delete ack.replayed_at;
-        }else liveTracker.receive(ack.k,ack.at);
+        }else{
+          liveTracker.receive(ack.k,ack.at);
+          liveAges.push(ack.age);
+          processing.push(Math.max(0,Date.now()-ack.at));
+        }
         stats.fastVerified=(stats.fastVerified||0)+1;
         if(lastAck[ack.k]){
           const gap=ack.at-lastAck[ack.k];
@@ -201,14 +221,23 @@ function observe(state,until,path){
         if(m.channel==='push.ticker'){const t=+(d.timestamp||m.ts);accept(k,+d.lastPrice,t,'ticker');quote(k,d,t);}
       }catch{stats.errors++;}
     };
-    ws.onclose=()=>{clearInterval(ping);stats.reconnects++;setTimeout(()=>stream(spot),2500);};
+    ws.onclose=()=>{clearInterval(ping);stats.reconnects++;setTimeout(()=>stream(spot),Math.min(5000,750*stats.reconnects));};
     ws.onerror=()=>{stats.errors++;ws.close();};
   }
   stream(false);stream(true);
   let next=0,busy=false;
   setInterval(async()=>{
     const now=Date.now();stats.samples++;
-    if(busy||now<next||!symbols.some(k=>monitored(k)?now-(lastBook[k]||0)>1800:plans[k].length&&now-(latest[k]?.t||0)>1800))return;
+    // A gap is a missing observation, never a repeated quote or simulated execution.
+    if(!stats.lastSurvey||now-stats.lastSurvey>=1900){
+      stats.lastSurvey=now;
+      for(const k of symbols.filter(monitored)){
+        const a=(stats.coverage??={})[k]??={checks:0,missing:0};
+        a.checks++;
+        if(now-(lastBook[k]||0)>2000)a.missing++;
+      }
+    }
+    if(busy||now<next||!symbols.some(k=>monitored(k)?now-(lastBook[k]||0)>1400:plans[k].length&&now-(latest[k]?.t||0)>1800))return;
     busy=true;next=now+2000;stats.rest++;
     try{
       const r=await fetch('https://api.mexc.com/api/v1/contract/ticker',{signal:AbortSignal.timeout(4000)});
@@ -217,7 +246,7 @@ function observe(state,until,path){
       if(+j.code===429){stats.http429++;next=until;return;}
       for(const d of j.data)if(plans[d.symbol]?.length){accept(d.symbol,+d.lastPrice,+d.timestamp,'REST');quote(d.symbol,d,+d.timestamp);}
     }catch{stats.restErrors=(stats.restErrors||0)+1;}finally{busy=false;}
-  },1000);
+  },500);
   setTimeout(async()=>{
     if(worker){
       const finished=new Promise(resolve=>worker.once('close',resolve));
@@ -232,6 +261,13 @@ function observe(state,until,path){
       }
     }
     stats.fastGapMs=percentiles(ackGaps);
+    stats.planGapMs=percentiles(planGaps);
+    stats.planAgeMs=percentiles(planAges);
+    stats.liveBookAgeMs=percentiles(liveAges);
+    stats.workerReplyMs=percentiles(processing);
+    for(const k of symbols)for(const a of plans[k]){
+      if(a.armed&&!stats.priceChecks?.[a.setup_id])stats.noPlanQuote=(stats.noPlanQuote||0)+1;
+    }
     stats.unbufferedHandoffMs=liveTracker.summary().handoffMs;
     const result={parent:state.updated,fast,stats:{...stats,...tracker.summary(),end:Date.now()},latest,events:Object.values(events),tape:Object.values(tape)};
     fs.writeFileSync(path+'.tmp',JSON.stringify(result));fs.renameSync(path+'.tmp',path);

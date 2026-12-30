@@ -1,5 +1,6 @@
 """One atomic, restartable PAPER cycle. No account, keys or order API."""
 import argparse, os
+from zenalgo_core import flow_review, refresh, final_plan
 from zenalgo_data import enrich, load_watch
 from zenalgo_evidence import evidence, record as record_evidence
 from zenalgo_fast import verified, reconcile
@@ -44,7 +45,7 @@ def stats(state):
 
 
 def snapshot(d):
-    return {key:d.get(key) for key in ("market_state","entry_flow","data_quality","trend","macro","flow","oi","channel","zone",
+    return {key:d.get(key) for key in ("market_state","core","execution_review","entry_flow","data_quality","trend","macro","flow","oi","channel","zone",
                                        "proof","system","family","engine","abc","target_source","net_rr","price","near","daily","bar","status","reason","reject","geometry","trigger_bar","grid","sl","tp")}
 
 
@@ -109,6 +110,7 @@ def cycle(state, feed, manual=None):
     quotes = feed.quotes()
     rows = {}
     candles = {}
+    bounds = {}
     returns={k:100*(v[-1].c/v[-C.MACRO_LOOKBACK-1].c-1) for k,v in data.items()}
     moni={}
     for k in C.SYMBOLS:
@@ -149,7 +151,8 @@ def cycle(state, feed, manual=None):
             projection(d,frame,state.get("rows",{}).get(k,{}))
             d["suite"]["intermediate"]=between(bars,d,frame,state.get("updated"))
         for candidate in d.get("suite",{}).get("candidates",[]):
-            plan=dict(candidate,risk_target=C.RISK_TARGET)
+            regime=d["engine"]["sides"][str(candidate["side"])]["regime"]
+            plan=dict(candidate,risk_target=regime["risk"])
             projected=size(plan,q,C.START)
             candidate.update(net_rr=plan.get("net_rr"),cost_r=plan.get("cost_r"),reject=plan.get("reject"))
             if projected:
@@ -163,6 +166,8 @@ def cycle(state, feed, manual=None):
         observe(state,k,d,frame,decision)
         evidence(state,k,d)
         if d.get('suite'):
+            d['core']=flow_review(d)
+            bounds[k]=(frame['m1'][-1].c,frame['atr'])
             tape=d['suite']['tape']
             d['entry_flow']=dict(source=tape['source'],delta=tape['delta'] if tape['valid'] else tape['proxy'],
                                  at=tape['at'],spot_delta=tape.get('spot_delta'))
@@ -210,7 +215,18 @@ def cycle(state, feed, manual=None):
                 d.update(status="WAIT_CONFIRM",reason="SLOTS")
             else:
                 free=stats(state)["free"]
-                p = size(d,quotes[k],free)
+                entry_quote=quotes[k]
+                if type(feed) is Market:
+                    entry_quote=refresh(feed,k,entry_quote)
+                    if feed.limited:raise RuntimeError("429 cooldown")
+                    at=time.time()
+                    if k not in bounds or quality(d,at)['quality']!='OK':
+                        d.update(status="WAIT_CONFIRM",reason="DATA_QUALITY");continue
+                    p,why=final_plan(state,k,d,entry_quote,free,at,*bounds[k])
+                    if not p:
+                        d.update(status="WAIT_CONFIRM",reason=why);continue
+                    setup=d["setup_bar"]
+                else:p = size(d,entry_quote,free)
                 if not p:
                     for alt in d.get("alternatives",[]):
                         if state["used"].get(k)==alt.get("setup_bar"):
@@ -226,12 +242,13 @@ def cycle(state, feed, manual=None):
                     d.update(status="WAIT_CONFIRM",reason="RISK_CAP")
                     continue
                 if p:
-                    if type(feed) is Market:d['data_quality']=quality(d,at)
+                    if type(feed) is Market:
+                        d['data_quality']['execution_timestamp']=at
                     p.update(symbol=k,opened=ceil(at),entry_cycle=feed.now,checked=feed.now,signal=snapshot(d))
                     e=d.get('engine',{})
                     p["signal"].update(regime=e.get("sides",{}).get(str(p["side"]),{}).get("regime",{}).get("mode"),
                                        session="+".join(e.get("sessions",{})) or "OTHER")
-                    p["unrealized"] = exit_value(p,(quotes[k]["ask"]+quotes[k]["bid"])/2,quotes[k])[2]
+                    p["unrealized"] = exit_value(p,(entry_quote["ask"]+entry_quote["bid"])/2,entry_quote)[2]
                     link(state,k,p,d,at)
                     positions[k] = p
                     state["used"][k] = setup
