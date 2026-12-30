@@ -5,7 +5,8 @@ from research.detectors import git
 from research.core2 import frame
 from zenalgo_systems import geometry,missing_plan
 from zenalgo_engine import size
-from zenalgo_core import sequence
+from zenalgo_core import sequence,flow_review
+from zenalgo_events import after_timing
 import zenalgo_config as C
 
 
@@ -19,6 +20,8 @@ class Returns:
         self.pending={}
         self.counts=defaultdict(Counter)
         self.five=defaultdict(Counter)
+        self.stats=Counter()
+        self.paths=defaultdict(set)
         self.seen=set()
         self.events=[]
 
@@ -59,7 +62,12 @@ class Returns:
         if sized:c['economic']+=1
         if sized and leader and x['regime']['allowed'] and not x['veto']:c['common']+=1
         if owned:c['executed']+=1
-        if 0<=at-q['asof']<=C.WATCH_MAX_AGE_MS/1000:c['fresh_scan_quote']+=1
+        fresh=0<=at-q['asof']<=C.WATCH_MAX_AGE_MS/1000
+        if fresh:c['fresh_scan_quote']+=1
+        if sized and leader and x['regime']['allowed'] and not x['veto']:
+            if fresh:c['common_and_fresh']+=1
+            if sequence(a,p,d,at):c['sequence']+=1
+            if flow_review(d)['basis']=='DEALS_14_OI':c['measured']+=1
         self.events.append(dict(symbol=k,key=key,setup=a['setup_id'],reason=reason,start=start,at=at,
              delay=at-start,scan_age_ms=round((at-q['asof'])*1000),reject=None if sized else idea['reject'],
              sl=p['sl'],tp=p['tp'],executed=owned))
@@ -73,8 +81,10 @@ class Returns:
             self.seen.add(stamp)
             quality=d.get('data_quality',{})
             at=quality.get('decision_timestamp')
+            self.stats['unique']+=1
             if quality.get('quality')!='OK' or not at or not d['trigger_bar']+60<=st['updated']<d['trigger_bar']+120:continue
             if not d['quote']['asof']<=at:continue
+            self.stats['included']+=1
             pos=st['positions'].get(k,{})
             entered=pos.get('entry_cycle')==st['updated']
             book=dict(st.get('scenarios',{}).get(k,{}))
@@ -84,6 +94,16 @@ class Returns:
             self.check(k,book,at)
             for side,x in d['engine']['sides'].items():
                 s=int(side)
+                missing=x['checks']['Momentum Scalp'][0]['missing']
+                for n in (1,2,3,5):
+                    seq=st.get('momentum_events',{}).get(k,{}).get(f'{s}/{n}',{})
+                    for row in after_timing(seq,n,d['trigger_bar']+60,missing):
+                        uid=k,s,row['timing']
+                        self.paths[n,'observed'].add(uid)
+                        if row['reacted']:self.paths[n,'reaction'].add(uid)
+                        if row['native']:self.paths[n,'native'].add(uid)
+                        if not row['pending']:self.paths[n,'window'].add(uid)
+                        for stage in row['pending']:self.paths[n,'missing_'+stage].add(uid)
                 for name,family,z in x['choices']:
                     key=f'{name}/{family}/{s}';a=book.get(key)
                     owned=entered and pos['side']==s and pos['signal']['system']==name and pos['signal']['family']==family and pos['signal']['zone']==z
@@ -97,7 +117,9 @@ class Returns:
                             for label in ('touch','reaction','flow','oi'):c[label]+=label in marks
                             c['sequence']+=bool(a.get('sequence_confirmed'))
                             c['watch_ready']+=bool(a.get('watch_ready'))
-                            if p and not owned:c['proof']+=sequence(a,p,d,at)
+                            if p and not owned and sequence(a,p,d,at):
+                                c['proof']+=1
+                                if flow_review(d)['basis']=='DEALS_14_OI':c['measured_proof']+=1
                         c['executed']+=owned
                     if p:
                         self.recover(k,key,a,z,at,d,p,owned);continue
@@ -111,6 +133,9 @@ class Returns:
                         self.counts[reason][audit.get('cause','UNVERIFIED')]+=1
 
     def report(self):
+        print('SLICES',dict(self.stats))
+        for n in (1,2,3,5):
+            print('LATER',n,{stage:len(v) for (w,stage),v in self.paths.items() if w==n})
         for reason,c in self.counts.items():
             remaining=sum(why==reason for _,_,why in self.pending.values())
             assert c['episodes']==remaining+sum(c[x] for x in ('returned_geometry','retired','expired','timeout'))

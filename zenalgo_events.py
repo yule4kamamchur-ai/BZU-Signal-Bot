@@ -94,7 +94,8 @@ def journal(state,k,d,f,now):
         for window in (1,2,3,5):
             seq=a[f'{s}/{window}']
             seq['pending']=[i for i in missing if i not in ('cross','extreme')]
-            seq['sequence_ready']=bool('timing' in seq and not seq['pending'])
+            seq['after_timing']=after_timing(seq,window,f['m1'][-1].t+60,missing)
+            seq['sequence_ready']=any(not r['pending'] for r in seq['after_timing'])
             seq['common']=side['score']>=READY_SCORE and side['score']-d['engine']['sides'][str(-s)]['score']>=DIRECTION_GAP
     # Define a sweep against a level already present before this minute.
     old=state.get('rows',{}).get(k,{})
@@ -114,3 +115,23 @@ def journal(state,k,d,f,now):
         else:
             events.append(dict(at=v.t+300,lo=entry,hi=top,kind=label,tests=tests))
     metrics('Avenger')['vectors']=events[-6:]
+
+
+def after_timing(seq,window,close,missing):
+    """Each completed M5 path can be checked only against a later M1 close.
+    The window starts at the extreme. Never roll the deadline at a new poll.
+    """
+    stamp=seq.get('last')
+    if stamp is None or stamp!=close//300*300:return []
+    rows={}
+    for p in seq.get('paths',[seq]):
+        times=[p.get(i) for i in ('extreme','cross','money','mars','timing')]
+        if any(type(t)!=int or t%300 for t in times):continue
+        origin,cross,flow,mars,timing=times
+        if not origin<cross<=flow<=mars<=timing<=stamp<origin+300*(window+1):continue
+        if close<=timing:continue
+        # A newer valid origin for the same timing is not a second signal.
+        pending=[m for m in missing if m not in ('cross','extreme')]
+        rows[timing]=dict(timing=timing,close=close,pending=pending,reacted='reverse' not in pending,
+                          native=not missing)
+    return list(rows.values())
