@@ -1,43 +1,51 @@
-name: MOON Core 4 cross checks
+name: Core 4 isolated public feed
 on:
   push:
     branches: [moon/core4-flow-4bfa5fb]
     paths: ['.github/workflows/core4-audit.yml']
 permissions:
   contents: read
-  actions: read
+env:
+  TIP: 4f5a4ebc9f3abc5a285bf2ff7e8528e255b0f69a
 jobs:
-  compare:
+  pressure:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          github-token: ${{ github.token }}
-          run-id: 52759014416
-          name: matched-zone-returns
-          path: old
-      - uses: actions/download-artifact@v4
-        with:
-          github-token: ${{ github.token }}
-          run-id: 52812147154
-          name: moon4-audit
-          path: new
-      - run: python3 -m research.follow4
-  timing:
+      - run: |
+          git fetch --no-tags --depth=330 origin "$TIP"
+          python3 -m research.pressure4 "$TIP" 330
+  continue-paper:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 6
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
         with:
-          github-token: ${{ github.token }}
-          run-id: 52753747189
-          name: core2-momentum
-          path: history
-      - run: python3 -m research.momentum_history 1798596698
-      - uses: actions/upload-artifact@v4
+          persist-credentials: false
+      - uses: actions/checkout@v4
         with:
-          name: core4-momentum
-          path: history/timing.json
+          ref: ${{ env.TIP }}
+          path: runtime
+          persist-credentials: false
+      - run: |
+          node zenalgo_tape.cjs &
+          tape_pid=$!
+          trap 'kill "$tape_pid" 2>/dev/null || true' EXIT
+          sleep 133
+          python3 - <<'PY'
+          from pathlib import Path
+          import time,json
+          from zenalgo_market import Market
+          from zenalgo_data import read_tape
+          from zenalgo_config import SYMBOLS
+          now=time.time()
+          table=read_tape(Path('runtime'),now)
+          feed=Market(int(now))
+          print('COLLECT',len(table))
+          for k in SYMBOLS:
+              bars=feed.bars(k,60,5)
+              matches=[r for b in bars if (r:=table.get((k,b.t))) and abs(r['buy']+r['sell']-b.v)<1e-6 and r['n'] and not r.get('conflict')]
+              print('LIVE',k,len(matches),sum(r['n'] for r in matches))
+          assert table
+          PY

@@ -7,25 +7,53 @@ from zenalgo_engine import size
 from zenalgo_systems import zone_side_ok
 
 
+def measured_pressure(flow,tape,delta):
+    """Replace just the perpetual part. Spot is still the original candle estimate."""
+    volume=delta.get('volume14')
+    total=delta.get('actual14')
+    err=delta.get('unmatched14')
+    last=tape.get('delta')
+    if (not flow or not tape.get('valid') or tape.get('disputed') or
+            delta.get('contiguous',0)<C.DELTA_LENGTH or
+            not all(type(v) in (int,float) and math.isfinite(v) for v in (volume,total,err,last))
+            or volume<=0 or err<0 or abs(total)<=err+volume*1e-10 or not last):return
+    divisor=2 if flow['spot'] else 1
+    blend=flow['flow']+(total-flow['cumulative'])/(volume*divisor)
+    return dict(last=last,total=total,blend=blend,spot_proxy=flow['spot'],
+                uncertain=abs(blend)<=err/(volume*divisor)+1e-10)
+
+
+def pressure_block(core,system,s):
+    # Every native route requires pressure. Only Sniper also uses Detector.
+    # This can reject a contradiction, never create a route or upgrade a fallback.
+    vote=core.get('measured')
+    if core['basis']!='DEALS_14_OI' or not vote:return None
+    if vote['last']*s<=0 and (vote['uncertain'] or vote['blend']*s<=0):
+        return 'FLOW_PRESSURE'
+    if system=='Sniper Entry' and vote['total']*s<=0:return 'FLOW_DETECTOR'
+
+
 def flow_review(d):
     """Use both measured votes together. A tape score can never promote a blocked route."""
     tape=d['suite']['tape']
     data=d['suite']['modules']['Engine']['metrics']['research_v2']
     scores={s:data[s].get('tape_score') for s in ('1','-1')}
-    verified=(tape.get('valid') and tape['at']==d['trigger_bar']+60 and
+    verified=(tape.get('valid') and not tape.get('disputed') and tape['at']==d['trigger_bar']+60 and
               d['data_quality']['quality']=='OK' and d['oi']['valid'] and
               all(type(x) in (int,float) and 0<=x<=100 for x in scores.values()))
     if not verified:scores={s:x['score'] for s,x in d['engine']['sides'].items()}
     delta=d['suite']['modules'].get('Delta',{}).get('metrics',{}).get('research_v2',{})
     if verified:reason=None
     elif d['data_quality']['quality']!='OK':reason='DATA'
+    elif tape.get('disputed'):reason='SOURCE_DISAGREEMENT'
     elif not tape.get('valid'):reason=tape.get('reason') or 'NO_TAPE'
     elif tape['at']!=d['trigger_bar']+60:reason='STALE'
     elif not d['oi']['valid']:reason='NO_OI'
     elif delta.get('actual14') is None:reason='SHORT_CHAIN'
     elif abs(delta['actual14'])<=delta.get('unmatched14',0):reason='AMBIGUOUS'
     else:reason='NO_VOTE'
-    return dict(basis='DEALS_14_OI' if verified else 'OHLCV_PROXY',scores=scores,
+    measured=measured_pressure(d['engine'].get('flow'),tape,delta) if verified else None
+    return dict(measured=measured,basis='DEALS_14_OI' if verified else 'OHLCV_PROXY',scores=scores,
                 fallback_reason=reason,minutes=delta.get('contiguous',0),
                 passed={s:v>=C.READY_SCORE and v-scores[str(-int(s))]>=C.DIRECTION_GAP
                         for s,v in scores.items()})
@@ -105,6 +133,9 @@ def final_plan(state,k,d,q,free,at,bar_close,atr):
             why='USED';continue
         if not all(zone_side_ok(x,plan['zone'],s) for x in (px,q['price'])):
             why='ZONE_SIDE';continue
+        conflict=pressure_block(d['core'],plan['system'],s)
+        if conflict:
+            why=conflict;continue
         a=book.get(f"{plan['system']}/{plan['family']}/{s}")
         certified=sequence(a,plan,d,at)
         if a and a.get('watch_ready') and not certified:
@@ -118,6 +149,7 @@ def final_plan(state,k,d,q,free,at,bar_close,atr):
                    price=q['price'],age_ms=round(1000*(at-q['asof'])),basis=d['core']['basis'],
                    score=d['core']['scores'][str(s)],sequence=a['setup_id'] if certified else None)
         proof['fallback_reason']=d['core'].get('fallback_reason')
+        if d['core'].get('measured'):proof['measured']=dict(d['core']['measured'])
         proof['flow_minutes']=d['core'].get('minutes')
         proof['setup_bar']=plan['setup_bar']
         proof['net_rr']=p['net_rr']

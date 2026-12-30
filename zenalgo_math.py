@@ -95,6 +95,7 @@ def extended(d,f,history,flow):
     uncertainty=sum(abs(b.v-x['buy']-x['sell']) for b,x in zip(m[-C.DELTA_LENGTH:],chain[-C.DELTA_LENGTH:])) if delta14 is not None else None
     actual_ma=ema(actual,C.FLOW_EMA) if len(actual)>=C.FLOW_EMA else []
     out['Delta']=dict(aggressor_ratio=signed,actual14=delta14,contiguous=len(chain),
+        volume14=sum(b.v for b in m[-C.DELTA_LENGTH:]) if delta14 is not None else None,
         cvd_divergence=cvd_div,unmatched14=uncertainty,
         actual_ma=actual_ma[-1] if actual_ma else None,
         cross=crossing(actual,actual_ma) if len(actual_ma)>C.FLOW_EMA else None)
