@@ -113,7 +113,30 @@ def reconcile(p,q,events,trail,bar=None):
         if event['terminal']:return True
     return False
 
+def continuous(state,lines,clock,root):
+    """Re-evaluate already observed BBOs using the new snapshot before live input.
+
+    The original arrival and observation times are retained. Only changes that
+    independently pass verified() and reconcile() reach the PAPER owner.
+    """
+    from zenalgo_bridge import read_window
+    from itertools import chain
+    history=read_window(state,root,clock())
+    times=iter(at for _,at in history)
+    def when():
+        at=next(times,None)
+        return clock() if at is None else at
+    current=clock()
+    for ack in observe(state,chain((line for line,_ in history),lines),when):
+        if ack['at']<current:
+            yield dict(ack,replayed_at=current)
+        else:
+            yield ack
+
+
 if __name__=='__main__':
     with open(sys.argv[1]) as src:state=json.load(src)
-    for message in observe(state,sys.stdin,lambda:time.time_ns()//1000000):
+    def clock():return time.time_ns()//1000000
+    stream=continuous(state,sys.stdin,clock,sys.argv[2]) if len(sys.argv)>2 else observe(state,sys.stdin,clock)
+    for message in stream:
         print(json.dumps(message,allow_nan=False),flush=True)

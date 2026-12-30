@@ -267,7 +267,10 @@
       if(flow)view.push(['Δ M1 · '+(flow.source==='DEALS'?'угоди':'оцінка'),fmt(flow.delta,2)],['OI · оцінка за свічками',row.oi.valid?row.oi.tag:'Немає даних']);
       if(pos){
         const gaps=latestData.zen.watch?.stats?.fullGapMs;
-        if(gaps)view.push(['Супровід усіх позицій · P95 / макс.',(gaps.p95/1000).toFixed(2)+' / '+(gaps.max/1000).toFixed(2)+' с']);
+        const watch=latestData.zen.watch?.stats;
+        if(watch?.scanChecks)view.push(['Перевірки під час аналізу',String(watch.scanChecks)],
+          ['Повторна перевірка · затримка до',(watch.maxReplayDelay/1000).toFixed(2)+' с']);
+        if(gaps)view.push(['Інтервал спостережень · P95 / макс.',(gaps.p95/1000).toFixed(2)+' / '+(gaps.max/1000).toFixed(2)+' с']);
         view.push(['Стан гіпотези',healthUA[pos.health]||'Бракує даних'],['Підстава входу',[pos.signal?.system,pos.signal?.family,pos.entry_thesis?.entry_zone?.name].filter(Boolean).join(' · ')],
           ['Результат',fmt(pos.unrealized,3)+' USDT · '+fmt(pos.unrealized/pos.risk,2)+' R']);
         if(pos.health_reasons?.length)view.push(['Причини',pos.health_reasons.map(k=>why[k]||k).join(' · ')]);

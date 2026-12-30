@@ -126,10 +126,17 @@ function observe(state,until,path){
   const symbols=Object.keys(state.rows),{stats,latest,plans,tape,events,trade,accept}=recorder(state);
   const tracker=gapTracker(state);
   const fast=[],lastBook={},lastAck={},ackGaps=[];
+  const liveTracker=gapTracker(state);
+  // Stop the auxiliary socket only after the new observer has started.
+  const prior=state.watch?.parent;
+  if(Number.isSafeInteger(prior)){
+    const marker=path+'.bridge.'+prior+'.done';
+    try{fs.writeFileSync(marker,'');}catch{stats.markerError=true;}
+  }
   let worker;
   const monitored=k=>state.positions[k]||plans[k]?.some(a=>a.armed&&!a.retired);
   if(symbols.some(monitored)){
-    worker=require('node:child_process').spawn('python3',['-u','zenalgo_fast.py',process.argv[2]],{stdio:['pipe','pipe','inherit']});
+    worker=require('node:child_process').spawn('python3',['-u','zenalgo_fast.py',process.argv[2],path+'.bridge'],{stdio:['pipe','pipe','inherit']});
     worker.on('error',()=>stats.workerErrors=(stats.workerErrors||0)+1);
     worker.stdin.on('error',()=>stats.workerErrors=(stats.workerErrors||0)+1);
     require('node:readline').createInterface({input:worker.stdout}).on('line',line=>{
@@ -142,6 +149,12 @@ function observe(state,until,path){
           v.reasons[ack.check]=(v.reasons[ack.check]||0)+1;
           return;
         }
+        if(ack.replayed_at!==undefined){
+          stats.scanChecks=(stats.scanChecks||0)+1;
+          stats.maxReplayDelay=Math.max(stats.maxReplayDelay||0,ack.replayed_at-ack.at);
+          if(ack.event)stats.scanEvents=(stats.scanEvents||0)+1;
+          delete ack.replayed_at;
+        }else liveTracker.receive(ack.k,ack.at);
         stats.fastVerified=(stats.fastVerified||0)+1;
         if(lastAck[ack.k]){
           const gap=ack.at-lastAck[ack.k];
@@ -219,6 +232,7 @@ function observe(state,until,path){
       }
     }
     stats.fastGapMs=percentiles(ackGaps);
+    stats.unbufferedHandoffMs=liveTracker.summary().handoffMs;
     const result={parent:state.updated,fast,stats:{...stats,...tracker.summary(),end:Date.now()},latest,events:Object.values(events),tape:Object.values(tape)};
     fs.writeFileSync(path+'.tmp',JSON.stringify(result));fs.renameSync(path+'.tmp',path);
     console.log('PAPER observer',result.stats,'symbols',Object.keys(latest).length,'buckets',result.tape.length);
@@ -228,5 +242,5 @@ function observe(state,until,path){
 module.exports={gapTracker,recorder,spotTrades,observe,percentiles};
 if(require.main===module){
   const state=JSON.parse(fs.readFileSync(process.argv[2]));
-  observe(state,Math.min(Date.now()+120000,(state.updated+state.interval-3)*1000),process.argv[3]);
+  observe(state,Math.min(Date.now()+120000,(state.updated+state.interval-1)*1000),process.argv[3]);
 }
