@@ -105,17 +105,19 @@ def update_history(hist,m,raw,ws_rows,k,contract,now,rolling=None):
     # A REST page may span many quiet minutes. Bucket it once. Never apply
     # an overlapping WS total as extra volume or infer missing aggressors.
     pages={};seen={};disputed=set()
+    window=m[-C.DELTA_LENGTH:]
+    if not window:return []
     for trade in raw or ():
         try:minute=int(trade['t'])//60000*60
         except (TypeError,KeyError,OverflowError,ValueError):continue
-        if not m[-C.DELTA_LENGTH:][0].t<=minute<=m[-1].t:continue
+        if not window[0].t<=minute<=m[-1].t:continue
         ident=trade.get('i')
         if ident is not None:
             other=seen.setdefault(str(ident),minute)
             if other!=minute:disputed.update((other,minute))
         pages.setdefault(minute,[]).append(trade)
     restored=[]
-    for b in m[-C.DELTA_LENGTH:]:
+    for b in window:
         old=hist.get(b.t+60,{})
         if b.t+60>now:continue
         previous=old.get('valid')
@@ -139,7 +141,7 @@ def update_history(hist,m,raw,ws_rows,k,contract,now,rolling=None):
         if (bar_exact and old.get('reason')=='LOW_COUNT' and not old.get('disputed')
                 and rec.get('reason') in ('LOW_COUNT','COVERAGE') and
                 abs(1-old.get('coverage',0))<abs(1-rec.get('coverage',0))):continue
-        if older and not rec['valid'] and rec.get('reason') not in ('CONFLICT_ID','SOURCE_DISAGREEMENT'):
+        if older and not rec['valid'] and rec.get('reason') not in ('CONFLICT_ID','SOURCE_DISAGREEMENT','AMBIGUOUS'):
             if bar_exact or not old:continue
         if old.get('valid') and bar_exact and (
                 rec['reason'] in ('LOW_COUNT','COVERAGE') or

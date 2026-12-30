@@ -45,6 +45,6 @@ if [[ "${GITHUB_REF:-}" == refs/heads/main && "${GITHUB_JOB:-}" == scan ]]; then
   pin_backup rollback-bzu-v2-d45ff44 backup/bzu-v2-code-d45ff44 d45ff441656770561a829e3509d9bb43ecbdb433 || echo "::warning::Check code backup tag"
   pin_backup rollback-bzu-v2-d45ff44-state backup/bzu-v2-state-e417669 e41766943934e01eb54afc218a5f3b013ae09725 || echo "::warning::Check ledger backup tag"
 fi
-if [[ "${GITHUB_JOB:-}" == continue-paper ]]; then
+if [[ "${GITHUB_JOB:-}" == continue-paper && "${1:-}" != --final ]]; then
   bash zenalgo_observe.sh
 fi

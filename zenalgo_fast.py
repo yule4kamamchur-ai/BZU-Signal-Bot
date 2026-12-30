@@ -53,7 +53,7 @@ def inspect_plan(state,k,a,tick,at):
     ref=a.get('review_price')
     zone=a['zone']
     if 'core' in d:
-        from zenalgo_core import sequence,within_drift
+        from zenalgo_core import sequence,within_drift,pressure_block
         if not ref:return 'DATA'
         zone=ref['zone']
         plan=dict(system=a['strategy_id'],family=a['signal_family'],side=s,zone=zone)
@@ -62,6 +62,8 @@ def inspect_plan(state,k,a,tick,at):
         if not ref['native_ready']:return 'NATIVE'
         if d['core'].get('basis')!='DEALS_14_OI':return 'FLOW_UNVERIFIED'
         if not d['core']['passed'][str(s)]:return 'FLOW_READINESS'
+        conflict=pressure_block(d['core'],a['strategy_id'],s)
+        if conflict:return conflict
         if not within_drift(mid,px,ref['close'],ref['atr']):return 'DRIFT'
     if k in state['positions'] or len(state['positions'])>=C.SLOTS:return 'SLOTS'
     setup=ref['setup_bar'] if ref else a['last_bar']
@@ -76,9 +78,32 @@ def inspect_plan(state,k,a,tick,at):
     return 'PRICE_OK'
 
 
+def preview(state,k,a,tick,at):
+    """Run the owner's final choice on this quote without changing the PAPER book."""
+    from zenalgo_core import final_plan,flow_review
+    if state.get('mode')!='PAPER' or state.get('ledger')!=C.LEDGER or state.get('handoff'):return
+    d=state['rows'][k]
+    if not d.get('core') or not d.get('system') or not d.get('quote'):return
+    if d.get('status')!='READY' and not (d.get('status')=='WAIT_CONFIRM' and
+            d.get('reason') in ('BBO_UNAVAILABLE','DRIFT','ZONE_SIDE','NET_RR','COST_R','SIZE')):return
+    if at>=(d['trigger_bar']+120)*1000 or tick[0]//3600000!=state['updated']//3600:return
+    if inspect_plan(state,k,a,tick,at)!='PRICE_OK':return
+    current=flow_review(d)
+    if current!=d['core'] or not current.get('measured'):return
+    row=dict(d,status='READY')
+    t,received,bid,ask=tick
+    q=dict(d['quote'],bid=bid,ask=ask,price=(bid+ask)/2,received=received/1000,asof=t/1000,via='BBO')
+    ref=a['review_price']
+    p,why=final_plan(state,k,row,q,state['stats']['free'],at/1000,ref['close'],ref['atr'])
+    if why or not p or row['execution_review']['sequence']!=a['setup_id']:return
+    if p['risk']+sum(x['risk'] for x in state['positions'].values())>C.RISK_CAP:return
+    return dict(parent=state['updated'],setup=a['setup_id'],at=at,book=tick,
+                model={i:p[i] for i in ('entry','sl','tp','qty','risk','net_rr','cost_r')})
+
+
 def observe(state,lines,clock,*,monitor_hour=False):
     if state.get('mode')!='PAPER' or state.get('ledger')!=C.LEDGER:return
-    parent=state['updated'];book=deepcopy(state['positions']);last={};retired=set()
+    parent=state['updated'];book=deepcopy(state['positions']);last={};retired=set();proposed=set()
     for line in lines:
         try:
             k,tick=json.loads(line)
@@ -91,6 +116,11 @@ def observe(state,lines,clock,*,monitor_hour=False):
                         if check in ('INVALIDATED','SEQUENCE_EXPIRED','INACTIVE'):retired.add(a['setup_id'])
                         ack=dict(k=k,at=at,age=at-tick[0],setup=a['setup_id'],check=check)
                         if check=='INVALIDATED':ack['book']=tick
+                        if check=='PRICE_OK' and a['setup_id'] not in proposed:
+                            model=preview(state,k,a,tick,at)
+                            if model:
+                                ack['preview']=model
+                                proposed.add(a['setup_id'])
                         yield ack
                 continue
             if k not in book or not quote(tick,at):continue

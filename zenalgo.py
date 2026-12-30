@@ -1,7 +1,7 @@
 """One atomic, restartable PAPER cycle. No account, keys or order API."""
 import argparse, os
 from zenalgo_core import flow_review, refresh, final_plan
-from zenalgo_data import enrich, load_watch
+from zenalgo_data import enrich, load_watch, read_tape
 from zenalgo_evidence import evidence, record as record_evidence
 from zenalgo_fast import verified, reconcile
 from zenalgo_v3 import observe, manage_thesis, link, transition, quality
@@ -96,7 +96,7 @@ def advance(p,k,q,feed,trail,manual,fast=(),prior_trail=None):
     return False
 
 
-def cycle(state, feed, manual=None):
+def cycle(state, feed, manual=None, *, handoff=False):
     if state.get("schema")!=SCHEMA or state["start"]!=C.START or feed.now<=state["updated"]:
         raise ValueError("wrong ledger or non-monotonic cycle")
     positions = state["positions"]
@@ -204,6 +204,9 @@ def cycle(state, feed, manual=None):
         if k in positions:
             d.update(status="IN_TRADE")
         elif d["status"]=="READY":
+            if handoff:
+                d.update(status="WAIT_CONFIRM",reason="HANDOFF")
+                continue
             at=time.time() if type(feed) is Market else feed.now
             if type(feed) is Market and quality(d,at)['quality']!='OK':
                 d.update(status="WAIT_CONFIRM",reason="DATA_QUALITY")
@@ -262,6 +265,7 @@ def cycle(state, feed, manual=None):
     account(state,rows,feed.now)
     record_evidence(state,rows,feed.now)
     research(state,rows,candles,feed)
+    state["handoff"]=handoff
     state["revision_sha"]=os.environ.get("GITHUB_SHA")
     state["limits"]=dict(rr=C.MIN_NET_RR,cap=C.RISK_CAP,target=C.RISK_TARGET,leverage=C.LEVERAGE,
                          readiness=C.READY_SCORE,gap=C.DIRECTION_GAP)
@@ -281,7 +285,7 @@ def dump(path,obj):
     tmp.replace(path)
 
 
-def run(root, smoke=False, manual=None):
+def run(root, smoke=False, manual=None, *, handoff=False):
     root.mkdir(parents=True,exist_ok=True)
     file = root/"zenalgo_state.json"
     with (root/".lock").open("w") as lock:
@@ -305,7 +309,8 @@ def run(root, smoke=False, manual=None):
             raise RuntimeError("429 cooldown")
         try:
             load_watch(root,state)
-            cycle(state,feed,manual)
+            if not smoke:feed.rolling=read_tape(root,time.time())
+            cycle(state,feed,manual,handoff=handoff)
         finally:
             if feed.limited:
                 cooldown.write_text(str(time.time()+C.COOL_OFF))
@@ -324,6 +329,8 @@ if __name__=="__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--dir",type=Path,default=Path("runtime"))
     parser.add_argument("--smoke",action="store_true")
-    parser.add_argument("--manual",choices=C.SYMBOLS)
+    mode=parser.add_mutually_exclusive_group()
+    mode.add_argument("--manual",choices=C.SYMBOLS)
+    mode.add_argument("--handoff",action="store_true")
     args = parser.parse_args()
-    run(args.dir,args.smoke,args.manual)
+    run(args.dir,args.smoke,args.manual,handoff=args.handoff)

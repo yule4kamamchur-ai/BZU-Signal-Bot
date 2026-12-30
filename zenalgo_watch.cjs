@@ -177,7 +177,7 @@ function observe(state,until,path){
     try{fs.writeFileSync(marker,'');}catch{stats.markerError=true;}
   }
   let worker;
-  const monitored=k=>state.positions[k]||plans[k]?.some(a=>a.armed&&!a.retired);
+  const monitored=k=>state.positions[k]||plans[k]?.some(a=>a.armed&&!a.retired&&!a.priceRetired);
   if(symbols.some(monitored)){
     worker=require('node:child_process').spawn('python3',['-u','zenalgo_fast.py',process.argv[2],path+'.bridge'],{stdio:['pipe','pipe','inherit']});
     worker.on('error',()=>stats.workerErrors=(stats.workerErrors||0)+1);
@@ -195,6 +195,8 @@ function observe(state,until,path){
           if(ack.check==='INVALIDATED')bookInvalidation(events,target,ack);
           if(['INVALIDATED','SEQUENCE_EXPIRED','INACTIVE'].includes(ack.check))target.priceRetired=true;
           const v=(stats.priceChecks??={})[ack.setup]??={count:0,maxGap:0,reasons:{}};
+          if(ack.preview&&ack.preview.setup===ack.setup&&ack.preview.parent===state.updated&&
+             ack.check==='PRICE_OK'&&!ack.replayed_at&&!v.preview)v.preview=ack.preview;
           const prev=v.last||priorChecks[ack.setup]?.last;
           if(prev&&ack.at>prev){
             planGaps.push(ack.at-prev);
@@ -279,7 +281,7 @@ function observe(state,until,path){
         if(now-(lastBook[k]||0)>2000)a.missing++;
       }
     }
-    if(busy||now<next||!symbols.some(k=>monitored(k)?now-(lastBook[k]||0)>1400:plans[k].length&&now-(latest[k]?.t||0)>1800))return;
+    if(busy||now<next||!symbols.some(k=>monitored(k)?now-(lastBook[k]||0)>1000:plans[k].length&&now-(latest[k]?.t||0)>1800))return;
     busy=true;next=now+2000;stats.rest++;
     try{
       const r=await fetch('https://api.mexc.com/api/v1/contract/ticker',{signal:AbortSignal.timeout(4000)});
@@ -311,7 +313,9 @@ function observe(state,until,path){
     for(const k of symbols)for(const a of plans[k]){
       if(a.armed&&!stats.priceChecks?.[a.setup_id])stats.noPlanQuote=(stats.noPlanQuote||0)+1;
     }
-    stats.unbufferedHandoffMs=liveTracker.summary().handoffMs;
+    const live=liveTracker.summary();
+    stats.unbufferedHandoffMs=live.handoffMs;
+    stats.unbufferedGapMs=live.fullGapMs;
     const result={parent:state.updated,fast,stats:{...stats,...tracker.summary(),end:Date.now()},latest,events:Object.values(events),tape:Object.values(tape)};
     fs.writeFileSync(path+'.tmp',JSON.stringify(result));fs.renameSync(path+'.tmp',path);
     console.log('PAPER observer',result.stats,'symbols',Object.keys(latest).length,'buckets',result.tape.length);

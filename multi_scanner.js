@@ -289,6 +289,8 @@
       if(tape?.via){
         const quality={AMBIGUOUS:'невизначений знак Δ',LOW_COUNT:'мало угод',COVERAGE:'неповний обсяг',CONFLICT_ID:'конфлікт ID',SOURCE_DISAGREEMENT:'розбіжність WS і REST'};
         view.push(['Стрічка '+tape.via,(tape.trades??0)+' угод · '+(tape.valid?'підтверджено':quality[tape.reason]||'без підтвердження')]);
+        if(tape.continuous_minutes!=null)view.push(['Безперервна стрічка · внесок у 14 хв',tape.continuous_minutes+' хв'+
+          (tape.recovered?.length?' · відновлено '+tape.recovered.length:'')]);
         if(tape.valid)view.push(['CVD за '+tape.minutes+' хв',fmt(tape.cvd,2)]);
       }
       const divs=row.suite?.modules?.Delta?.metrics?.research_v2?.cvd_divergence;
@@ -305,7 +307,10 @@
           AMBIGUOUS:'невизначений знак',CONFLICT_ID:'конфлікт ID'};
         if(!real&&core.fallback_reason)view.push(['Чому використано оцінку',
           (fallback[core.fallback_reason]||'бракує даних')+' · '+Math.min(core.minutes,14)+'/14 хв']);
-        const blocked={BBO_UNAVAILABLE:'Немає свіжої ціни купівлі та продажу',FLOW_READINESS:'Потік не підтвердив готовність',
+        if(core.measured)view.push(['Δ14 угод · перевірка напрямку',fmt(core.measured.total,2)+
+          (core.measured.spot_proxy?' · спот оцінено за свічками':' · ф’ючерси')]);
+        const blocked={FLOW_PRESSURE:'Фактичний потік не підтверджує тиск',FLOW_DETECTOR:'Δ14 суперечить Detector',
+          HANDOFF:'Зміна версії · тільки супровід',BBO_UNAVAILABLE:'Немає свіжої ціни купівлі та продажу',FLOW_READINESS:'Потік не підтвердив готовність',
           SEQUENCE_EXPIRED:'Послідовність застаріла',INVALIDATED:'Сценарій втратив чинність'};
         if(!pos&&blocked[row.reason])view.push(['Причина відмови',blocked[row.reason]]);
       }
@@ -331,7 +336,9 @@
           pending.count+' перевірок'+(pending.STOP?' · дотик SL':'')+(pending.TARGET?' · дотик TP':'')]);
         if(watch?.scanChecks)view.push(['Перевірки під час аналізу',String(watch.scanChecks)],
           ['Повторна перевірка · затримка до',(watch.maxReplayDelay/1000).toFixed(2)+' с']);
-        if(gaps)view.push(['Інтервал спостережень · P95 / макс.',(gaps.p95/1000).toFixed(2)+' / '+(gaps.max/1000).toFixed(2)+' с']);
+        const direct=watch?.unbufferedGapMs;
+        if(direct)view.push(['Без відкладених перевірок · P95 / макс.',(direct.p95/1000).toFixed(2)+' / '+(direct.max/1000).toFixed(2)+' с']);
+        if(gaps)view.push(['Із відтворенням · P95 / макс.',(gaps.p95/1000).toFixed(2)+' / '+(gaps.max/1000).toFixed(2)+' с']);
         view.push(['Стан гіпотези',healthUA[pos.health]||'Бракує даних'],['Підстава входу',[pos.signal?.system,pos.signal?.family,pos.entry_thesis?.entry_zone?.name].filter(Boolean).join(' · ')],
           ['Результат',fmt(pos.unrealized,3)+' USDT · '+fmt(pos.unrealized/pos.risk,2)+' R']);
         if(pos.health_reasons?.length)view.push(['Причини',pos.health_reasons.map(k=>why[k]||k).join(' · ')]);
@@ -1397,11 +1404,11 @@ function chartPlan(d,p){
   return d.suite?.candidates?.[0]||null;
 }
 const paneMap={
-  'Advanced RSI':['Advanced RSI','RSI MA','MFI'],Q:['Q RSI','Q'],Waves:['Waves','Wave signal'],
+  'Advanced RSI':['Advanced RSI','RSI MA','MFI'],Q:['Q RSI','Q','Q EMA100'],Waves:['Waves','Wave signal'],
   Mars:['Mars','Mars signal'],ADX:['ADX','+DI','-DI'],Squeeze:['Squeeze'],
   'Advanced Open Interest':['OI'],Bender:['Bender'],Ultimate:['Ultimate'],
   'Heavy Delta':['M5 proxy'],Delta:['M1 proxy14'],Detector:['Perp','Spot'],
-  'Five Elements':['Basis'],Engine:['LONG','SHORT'],'Coin X':['vs BTC'],Dominator:['Ранг'],
+  'Five Elements':['Volume Z','Delta Z','Open interest Z','Basis Z','USDC Z'],Engine:['LONG','SHORT'],'Coin X':['vs BTC'],Dominator:['Ранг'],
   'Crypto Trend':['Ширина'],Platinum:['Згода'],Zen:['Відхилення ATR'],MoniThor:['OI Z'],
   'Seasonality Match':['Сезонність']
 };
@@ -1453,16 +1460,18 @@ function refreshOscillators(d){
   if(layers.has('actual'))active.add('Фактична Δ');
   const labels=[];let pane=0;
   for(const name of active){
-    const keys=paneMap[name]||({'Обсяг':['M5 volume'],'Потік':['Delta'],'Фактична Δ':['Perp','CVD']})[name];
+    const keys=name==='Five Elements'&&!curves['Volume Z']?['Basis']:paneMap[name]||({'Обсяг':['M5 volume'],'Потік':['Delta'],'Фактична Δ':['Perp','CVD']})[name];
     let added=0;const values=[];
     for(const [i,key] of keys.entries()){
-      const isSample=names.includes(key)||key==='OI';
-      const data=bucketData(curves[key],!isSample);
+      const isSample=names.includes(key)||key==='OI'||key.endsWith(' Z');
+      const series=curves[key]||[];
+      const tail=name==='Five Elements'&&key.endsWith(' Z')?series.slice(1+series.findLastIndex(x=>x[1]==null)):series;
+      const data=bucketData(tail,!isSample);
       if(!data.length)continue;
       if(!added++)pane++;
-      const color=['#76ccdb','#e0b77a','#ee859b'][i];
+      const color=['#76ccdb','#e0b77a','#ee859b','#ab95ed','#77d8a2'][i];
       const hist=['M5 proxy','M5 volume','Delta','Perp','Spot','M1 proxy14','Згода'].includes(key);
-      const label=({'M5 proxy':'Δ оц. M5','M1 proxy14':'Δ14 оц. M1','M5 volume':'Обсяг M5','Delta':'Потік оц. M5','Wave signal':'Сигнал','Ultimate':'Потік M5','Bender':'EMA потоку','Basis':'Базис %','Perp':'Δ Perp','Spot':'Δ Spot'})[key]||key;
+      const label=({'Volume Z':'Обсяг Z','Delta Z':'Δ угод Z','Open interest Z':'OI Z','Basis Z':'Базис Z','USDC Z':'USDC Z','M5 proxy':'Δ оц. M5','M1 proxy14':'Δ14 оц. M1','M5 volume':'Обсяг M5','Delta':'Потік оц. M5','Wave signal':'Сигнал','Ultimate':'Потік M5','Bender':'EMA потоку','Basis':'Базис %','Perp':'Δ Perp','Spot':'Δ Spot'})[key]||key;
       const opts={color,lineWidth:1,priceLineVisible:false,lastValueVisible:true,title:label,
         priceFormat:{type:'price',precision:Math.abs(data.at(-1).value)<1?4:2,minMove:Math.abs(data.at(-1).value)<1?.0001:.01},
         pointMarkersVisible:data.length<=3||key==='Spot',pointMarkersRadius:2};
@@ -1473,12 +1482,13 @@ function refreshOscillators(d){
       if(i===0&&['Advanced RSI','Q','Mars'].includes(name)){
         for(const price of [30,70])item.createPriceLine({price,color:'#8398ac88',lineWidth:1,lineStyle:L.LineStyle.Dotted,axisLabelVisible:false});
       }
-      if(i===0&&['Waves','Mars'].includes(name)&&L.createSeriesMarkers){
+      if(i===0&&['Waves','Mars','Advanced RSI'].includes(name)&&L.createSeriesMarkers){
         const a=curves[key]||[],b=curves[keys[1]]||[],signals=[];
         for(let j=1;j<a.length;j++){
           if(!b[j]||a[j][0]!==b[j][0]||a[j-1][0]!==b[j-1][0])continue;
           const now=a[j][1]-b[j][1],old=a[j-1][1]-b[j-1][1];
           if(!now||old*now>0)continue;
+          if(name==='Advanced RSI'&&(now>0?a[j][1]>30:a[j][1]<70))continue;
           const time=bucketData([a[j]])[0]?.time;
           if(time!=null&&signals.at(-1)?.time!==time)signals.push({time,shape:'circle',size:.45,
             position:now>0?'belowBar':'aboveBar',color:now>0?'#65d8ae':'#fa8192'});
@@ -1791,7 +1801,13 @@ function paint(history=false,overlayOnly=false){
       if(indicatorChoice==='Channel'&&d.suite?.channel?.Ditch)caption.push('Ditch '+d.suite.channel.Ditch.map(x=>fmt(x)).join('–'));
       if(indicatorChoice==='Haze')caption.push('хмара +30 M5');
       if(indicatorChoice==='Golden Vein')caption.push('композит за H1 · ±1σ');
-      if(indicatorChoice==='Doji')caption.push(m?.metrics?.active?'підтверджено M5':'немає активного Doji M5');
+      if(indicatorChoice==='Doji'){
+        const ok=m?.metrics?.research_v2?.confirmed;
+        caption.push(!m?.metrics?.active?'немає активного Doji M5':ok?'Doji M5 · розворот Δ підтверджено':ok===false?'Doji M5 · без розвороту Δ':'Doji M5 · бракує угод');
+      }
+      if(indicatorChoice==='Q')caption.push('одна модель RSI · EMA 100');
+      if(indicatorChoice==='Advanced RSI')caption.push('мітки перетину в зонах 30/70');
+      if(indicatorChoice==='Waves'&&m?.metrics?.mfi_change!=null)caption.push('Зміна MFI '+fmt(m.metrics.mfi_change,2));
       if(indicatorChoice==='Squeeze'&&m)caption.push(({ACTIVE:'стиснення',WARNING:'звуження',RELEASE:'розширення'})[m.metrics.state]||'');
       if(indicatorChoice==='Ultimate'&&m?.metrics.mtf)caption.push(Object.entries(m.metrics.mtf).map(([k,v])=>k+' '+fmt(v,2)).join(' / '));
       if(indicatorChoice==='Five Elements'&&d.engine)caption.push('LONG '+d.engine.long+'% · SHORT '+d.engine.short+'%');
