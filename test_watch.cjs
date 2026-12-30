@@ -54,3 +54,22 @@ assert.equal(resumed.summary().fullGapMs.n,1);
 const latest=gapTracker({...previous,observer_resume:{K:{opened:1,at:300}}});
 latest.receive('K',1800);
 assert.deepEqual(latest.summary().handoffMs,[800]);
+
+const {recordHour}=require('./zenalgo_watch.cjs'),pending={};
+for(const [at,pending_hour] of [[10,'INSIDE'],[25,'STOP'],[26,'STOP'],[26,'TARGET']]){
+  recordHour(pending,{k,opened:1,at,pending_hour,age:3,price:88});
+}
+assert.deepEqual(pending.pendingHour[k],{opened:1,first:10,last:26,maxAge:3,maxGap:15,count:3,STOP:{at:25,price:88}});
+assert.equal(pending.fastVerified,undefined);
+
+const {surveyPlans}=require('./zenalgo_watch.cjs');
+const priceStats={priceChecks:{A:{last:1990,exchange:1850}}};
+const armed={K:[{armed:true,setup_id:'A',expires:9},{armed:true,setup_id:'B',expires:6}]};
+surveyPlans(priceStats,armed,2000);
+surveyPlans(priceStats,armed,4000);
+priceStats.priceChecks.A={last:5900,exchange:3999};
+surveyPlans(priceStats,armed,6000);
+armed.K[0].retired=true;
+surveyPlans(priceStats,armed,8000);
+assert.deepEqual(priceStats.planSurvey.A,{checks:3,missing:2,maxGap:2000,last:6000});
+assert.deepEqual(priceStats.planSurvey.B,{checks:2,missing:2,maxGap:2000,last:4000});

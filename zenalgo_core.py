@@ -65,6 +65,12 @@ def refresh(feed,k,q,clock=time.time,reader=public_book):
         return None
 
 
+def within_drift(mid,executable,bar_close,atr):
+    return (all(type(x) in (float,int) and math.isfinite(x) and x>0
+                for x in (mid,executable,bar_close,atr)) and
+            max(abs(x-bar_close) for x in (mid,executable))<=C.MAX_SIGNAL_DRIFT*atr)
+
+
 def final_plan(state,k,d,q,free,at,bar_close,atr):
     """Native plans only, original preference order. Never alter structural SL or TP."""
     if not q or not (0<q['bid']<=q['ask'] and math.isfinite(q['ask']) and q['price']>0 and
@@ -74,7 +80,7 @@ def final_plan(state,k,d,q,free,at,bar_close,atr):
     if not d['core']['passed'][str(s)]:return None,'FLOW_READINESS'
     if d['status']!='READY' or d['data_quality']['quality']!='OK':return None,'DATA_QUALITY'
     px=q['ask'] if s>0 else q['bid']
-    if max(abs(x-bar_close) for x in (q['price'],px))>C.MAX_SIGNAL_DRIFT*atr:return None,'DRIFT'
+    if not within_drift(q['price'],px,bar_close,atr):return None,'DRIFT'
     book=state.get('scenarios',{}).get(k,{})
     why='SIZE'
     for original in [d]+d.get('alternatives',[]):

@@ -22,6 +22,7 @@ def scenario(s=1):
     d['core']=flow_review(d)
     a=dict(watch_ready=True,setup_id='id',created_at=130,updated_at=363,expires_at=730,current_state='READY',
         direction=s,strategy_id=d['system'],signal_family=d['family'],zone=dict(z,center=100),
+        review_price=dict(setup_bar=300,close=100,atr=1,zone=z,native_ready=True),
         buffer=.2,invalidation_level=100-.6*s,last_bar=300,sequence_confirmed=True,
         confirmation_timestamps=dict(touch=180,reaction=240,flow=240,oi=363),verified_flow_at=240)
     state=dict(used={},positions={},scenarios={'X':{f'Five Elements/TV/{s}':a}})
@@ -175,3 +176,34 @@ class Core(unittest.TestCase):
         self.assertEqual(len(verified_chain(h[:12]+h[13:],bars,840)),1)
         h[13].update(buy=49,sell=47,delta=2)
         self.assertFalse(verified_chain(h,bars,840))
+
+class PriceReview(unittest.TestCase):
+    def check(self,s,used=None,bid=99.99,ask=100.01,**updates):
+        st,d,a,q=scenario(s)
+        st.update(updated=360,rows={'X':d},stats=dict(free=100),used={'X':used})
+        d.update(quote=q,confirmation_source='DEALS')
+        d['engine']['sides'][str(s)]['regime']=dict(risk=2.5)
+        a['entry_plan']=dict(sl=d['sl'],tp=d['tp'])
+        a['review_price'].update(updates)
+        before=deepcopy(st)
+        result=inspect_plan(st,'X',a,[364000,364100,bid,ask],364110)
+        self.assertEqual(before,st)
+        return result
+
+    def test_route_specific_reuse(self):
+        from zenalgo_systems import setup_time
+        frame=dict(m1=[Mock(t=300)],m5=[Mock(t=0)])
+        self.assertEqual(setup_time(frame,dict(name='VWAP')),300)
+        self.assertEqual(setup_time(frame,dict(name='M5')),0)
+        for s in (1,-1):
+            self.assertEqual(self.check(s,used=0),'PRICE_OK')
+            self.assertEqual(self.check(s,used=300),'USED')
+            self.assertEqual(self.check(s,used=300,setup_bar=0),'PRICE_OK')
+            self.assertEqual(self.check(s,used=0,setup_bar=0),'USED')
+    def test_mid_and_executable(self):
+        for s in (1,-1):
+            self.assertEqual(self.check(s,native_ready=False),'NATIVE')
+            self.assertEqual(self.check(s,atr=.005),'DRIFT')
+            self.assertEqual(self.check(s,close=104),'DRIFT')
+            self.assertEqual(self.check(s,bid=99.7 if s>0 else 100,ask=100 if s>0 else 100.3),'ZONE_SIDE')
+            self.assertEqual(self.check(s,zone=dict(name='VWAP',lo=99.9+.12*s,hi=100.1+.12*s)),'ZONE_SIDE')

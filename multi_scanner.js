@@ -287,6 +287,9 @@
         const watch=latestData.zen.watch?.stats;
         const coverage=watch?.coverage?.[chosen.symbol];
         if(coverage)view.push(['Без свіжої ціни · останній цикл',coverage.missing+' з '+coverage.checks+' перевірок']);
+        const pending=watch?.pendingHour?.[chosen.symbol];
+        if(pending&&pending.opened===pos.opened)view.push(['Звірка funding · лише спостереження',
+          pending.count+' перевірок'+(pending.STOP?' · дотик SL':'')+(pending.TARGET?' · дотик TP':'')]);
         if(watch?.scanChecks)view.push(['Перевірки під час аналізу',String(watch.scanChecks)],
           ['Повторна перевірка · затримка до',(watch.maxReplayDelay/1000).toFixed(2)+' с']);
         if(gaps)view.push(['Інтервал спостережень · P95 / макс.',(gaps.p95/1000).toFixed(2)+' / '+(gaps.max/1000).toFixed(2)+' с']);
@@ -319,7 +322,7 @@
         ['Чистий RR',fmt(signal.net_rr,2)],['ABC',signal.abc?.map(v=>fmt(v)).join(' → ')||'—']];
       const audit=latestData.zen.flow_audit;
       if(audit&&row.suite?.windows){
-        const labels={LOW_COUNT:'замало угод',AMBIGUOUS:'невизначений напрямок',COVERAGE:'розбіжність обсягу',INVALID:'неповні поля',
+        const labels={UNVERIFIED:'непідтверджене джерело',LOW_COUNT:'замало угод',AMBIGUOUS:'невизначений напрямок',COVERAGE:'розбіжність обсягу',INVALID:'неповні поля',
           SOURCE_DISAGREEMENT:'конфлікт джерел',CONFLICT_ID:'конфлікт ID',DUPLICATE:'дублікат',GAP:'прогалина',
           OI_MISSING:'бракує даних для OI',OI_UNCONFIRMED:'OI не підтвердив напрямок',DELTA_AGAINST:'дельта проти напрямку',
           NO_REACTION:'немає реакції',NO_TOUCH:'немає дотику',ROUTE_OR_SEQUENCE:'неповна послідовність',
@@ -328,7 +331,7 @@
           SIDE:'інший напрямок',RANK:'інший план',RISK_CAP:'ліміт ризику',MARGIN:'бракує маржі',SIZE:'обсяг',DRIFT:'ціна відійшла'};
         for(const w of Object.values(row.suite.windows)){
           const value=w.reason?labels[w.reason]||'невідомо':fmt(w.delta,3)+' · '+w.trades+' угод';
-          table.push(['Дослідження Δ · '+w.minutes+' хв',value+(w.thin?' · є малоліквідні хвилини':'')]);
+          table.push(['Дослідження Δ · '+w.minutes+' хв',value+(w.thin?' · хвилин із менш ніж 10 угодами — '+w.thin:'')]);
         }
         const recent=audit.recent.filter(item=>item.symbol===chosen.symbol).slice(-3).reverse();
         for(const item of recent){

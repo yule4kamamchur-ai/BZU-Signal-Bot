@@ -133,3 +133,24 @@ class Fast(unittest.TestCase):
         for name,x in report['selections'].items():
             if not any(s['window_closes'][0]>=C.MIN_CALIBRATION_CLOSES[0] for s in report['systems'][name].values()):
                 self.assertIsNone(x['train_choice'])
+
+class HourBoundary(unittest.TestCase):
+    def test_continuous_hour_has_no_authority(self):
+        from copy import deepcopy
+        from zenalgo_fast import continuous
+        from tempfile import TemporaryDirectory
+        for s in (1,-1):
+            state=Fast().make(s,parent=3550)
+            initial=deepcopy(state)
+            def line(t,x):return json.dumps(['K',[t,t+1,x-.01,x+.01]])
+            messages=[line(3600000,100),line(3600000,110),line(3600010,100-5*s),
+                      line(3600020,100+10*s),line(3600030,100),line(3671000,100)]
+            with TemporaryDirectory() as folder:
+                times=iter([3600000,3600000,3600002,3600003,3600012,3600022,3603000,3671002])
+                records=list(continuous(state,messages,lambda:next(times),folder+'/window'))
+            self.assertEqual(state,initial)
+            self.assertEqual([r['pending_hour'] for r in records],['INSIDE','STOP','TARGET'])
+            self.assertTrue(all('event' not in r for r in records))
+            self.assertEqual(records[0]['price'],100-.01*s)
+            state['watch']['fast']=records
+            self.assertFalse(verified(state,'K',3670))

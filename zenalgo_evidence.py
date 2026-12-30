@@ -6,7 +6,7 @@ import zenalgo_config as C
 
 def window(history,end,minutes):
     """Contiguous one-minute observations, ending at the specified exchange close."""
-    if minutes not in (1,2,3,5):raise ValueError('window')
+    if minutes not in (1,2,3,5,C.DELTA_LENGTH):raise ValueError('window')
     first=end-60*(minutes-1)
     rows={};n=0;buy=sell=unmatched=0.;thin=0
     def missing(reason):
@@ -29,6 +29,12 @@ def window(history,end,minutes):
             if c<C.TAPE_MIN_TRADES:thin+=1
             elif not r.get('valid') or not math.isclose(b-s,r['delta'],abs_tol=1e-9):return missing('INVALID')
         except (TypeError,KeyError,IndexError,ValueError,OverflowError):return missing('INVALID')
+        if minutes==C.DELTA_LENGTH:
+            # Research only. Low-count minutes require exact volume from one
+            # source. Never rescale trades, combine overlaps or infer gaps.
+            if r.get('via') not in ('REST','WS') or r.get('disputed'):return missing('UNVERIFIED')
+            if not math.isclose(b+s,vol,rel_tol=1e-10,abs_tol=0):return missing('COVERAGE')
+            if c<C.TAPE_MIN_TRADES and r.get('reason')!='LOW_COUNT':return missing('INVALID')
         n+=c;buy+=b;sell+=s;unmatched+=abs(vol-b-s)
     dx=buy-sell
     result=dict(minutes=minutes,end=end,trades=n,thin=thin,unmatched=unmatched,
@@ -60,7 +66,7 @@ def evidence(state,k,d):
     t=d['trigger_bar']+60
     suite=d['suite'];tape=suite['tape']
     history=state['measurements'][k]
-    suite['windows']={str(n):window(history,t,n) for n in (1,2,3,5)}
+    suite['windows']={str(n):window(history,t,n) for n in (1,2,3,5,C.DELTA_LENGTH)}
     signals=suite['modules']['Engine']['metrics']['research_v2']
     book=state.get('scenarios',{}).get(k,{})
     for p in suite.get('candidates',[]):
