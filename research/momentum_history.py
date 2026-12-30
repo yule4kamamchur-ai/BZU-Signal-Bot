@@ -45,7 +45,7 @@ def study(bars,end):
             for window in (1,2,3,5):
                 a=seq[side,window]
                 momentum(a,stamp,side,tilt,wave[i],wc,mc,sign(rs[i]-avg[i]),mf[stamp],mf[stamp-300],window)
-                if a.get('timing')==stamp:daily['timing'+str(window)]+=1
+                if any(path.get('timing')==stamp for path in a.get('paths',())):daily['timing'+str(window)]+=1
         for d,c in windows.items():
             if end-86400*d<stamp<=end:c.update(daily)
     return windows

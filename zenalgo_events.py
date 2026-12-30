@@ -42,20 +42,31 @@ def oi_changes(history,at):
 
 
 def momentum(a,stamp,side,tilt,wave,cross,mars,rsi,mfi,old_mfi,window):
-    """Record distinct closed M5 events. Never convert this into a PAPER fill."""
+    """Parallel extreme origins prevent an older setup masking a newer one.
+    Keep at most window+1 M5 observations. No authorization to trade.
+    """
     if stamp<=a.get('last',-1):return
-    if (stamp-a.get('last',stamp)>300 or stamp-a.get('extreme',stamp)>window*300
-        or tilt is None or abs(tilt)>CHANNEL_TILT or cross==-side or mars==-side and 'mars' in a):
+    if stamp-a.get('last',stamp)!=300 or tilt is None or abs(tilt)>CHANNEL_TILT or cross==-side:
         a.clear()
+    paths=a.get('paths',[])
+    a.clear()
     a['last']=stamp
     if tilt is None or abs(tilt)>CHANNEL_TILT:return
-    if wave*side<=-SUITE_WAVE_EXTREME and 'cross' not in a:a.setdefault('extreme',stamp)
-    if 'extreme' in a and stamp>a['extreme'] and cross==side:a.setdefault('cross',stamp)
-    if 'cross' not in a:return
-    if mfi is not None and old_mfi is not None and (mfi-old_mfi)*side>0:
-        a.setdefault('money',stamp)
-    if 'money' in a and mars==side:a.setdefault('mars',stamp)
-    if 'mars' in a and rsi==side:a.setdefault('timing',stamp)
+    paths=[p for p in paths if stamp-p['extreme']<=window*300 and
+           not (mars==-side and 'mars' in p)]
+    for p in paths:
+        if cross==side:p.setdefault('cross',stamp)
+        if 'cross' not in p:continue
+        if mfi is not None and old_mfi is not None and (mfi-old_mfi)*side>0:
+            p.setdefault('money',stamp)
+        if 'money' in p and mars==side:p.setdefault('mars',stamp)
+        if 'mars' in p and rsi==side:p.setdefault('timing',stamp)
+    if wave*side<=-SUITE_WAVE_EXTREME:paths.append(dict(extreme=stamp))
+    if paths:
+        a['paths']=paths
+        # Show the furthest completed stage. A second origin supporting the
+        # same cross is not an independent timing signal.
+        a.update(max(paths,key=lambda p:(len(p),-p.get('timing',stamp),p['extreme'])))
 
 
 def journal(state,k,d,f,now):
