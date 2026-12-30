@@ -1,0 +1,17 @@
+name: Diagnostic MOON Pages
+on:
+  push:
+    branches: [moon/pages-freshness-1b9f5b0]
+permissions:
+  contents: read
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          npm install --no-save --ignore-scripts playwright-core@1.55.0
+          PAGE="https://yule4kamamchur-ai.github.io/BZU-Signal-Bot/" CHROME=$(which google-chrome) node verify_pages.cjs

@@ -13,6 +13,24 @@ const assert=require('node:assert/strict');
       if(m.channel?.startsWith('push.'))counts[m.channel]=(counts[m.channel]||0)+1;
     }catch{}
   }));
+  const probes={},failures={};
+  page.on('requestfailed',r=>{
+    if(!r.url().includes('multi_scanner_'))return;
+    const key=new URL(r.url()).hostname+' '+r.failure()?.errorText;
+    failures[key]=(failures[key]||0)+1;
+  });
+  page.on('response',async r=>{
+    if(!r.url().includes('multi_scanner_'))return;
+    const url=new URL(r.url()),key=url.hostname+'/'+url.pathname.split('/').pop();
+    const record=probes[key]??={count:0,status:{},revisions:[]};
+    record.count++;
+    record.status[r.status()]=(record.status[r.status()]||0)+1;
+    if(!r.ok())return;
+    try{
+      const body=await r.json(),stamp=body.updated_ts;
+      if(!record.revisions.includes(stamp))record.revisions.push(stamp);
+    }catch{record.unreadable=(record.unreadable||0)+1;}
+  });
   await page.goto(process.env.PAGE+'?v='+Date.now());
   await page.waitForSelector('#ms-chart canvas');
   assert.equal(await page.locator('.ms-row').count(),7);
@@ -41,7 +59,9 @@ const assert=require('node:assert/strict');
     prices.add((await page.locator('#ohlc').innerText()).split(' C ').pop());
   }
   console.log('Pages sample',JSON.stringify({live,counts,prices:[...prices],timing:await page.locator('#freshness').getAttribute('title'),errors}));
-  await page.waitForFunction(old=>!document.getElementById('ms-updated').innerText.startsWith(old),initialTime,{timeout:170000});
+  try{await page.waitForFunction(old=>!document.getElementById('ms-updated').innerText.startsWith(old),initialTime,{timeout:170000});}finally{
+    console.log('MOON delivery',JSON.stringify({probes,failures,errors}));
+  }
   const newer=await page.locator('#ms-updated').innerText();
   console.log('Next analysis without reload',newer);
   assert.match(newer,/Вік зрізу [012] хв/);
