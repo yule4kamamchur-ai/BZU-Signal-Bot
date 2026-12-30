@@ -16,7 +16,7 @@ def simple(x):
 class Audit:
     def __init__(self):
         self.wait={};self.blocks=Counter();self.health=defaultdict(list)
-        self.cover=Counter();self.momentum=Counter();self.final=[];self.last={}
+        self.cover=Counter();self.momentum=Counter();self.final=[];self.refused=defaultdict(list);self.stages=Counter()
     def snapshot(self,st):
         self.final=st['closed']
         for k,p in st['positions'].items():
@@ -51,6 +51,14 @@ class Audit:
             for b in x.get('checks',{}).get('Momentum Scalp',[]):
                 self.momentum['total']+=1
                 self.momentum.update(b['missing'])
+                active=set(b['missing'])
+                for stage in ('extreme','cross','mars','rsi','qqe','money','reverse','slope','pressure'):
+                    if stage in active:break
+                    self.stages[stage]+=1
+                for n in (1,2,3,5):
+                    seq=st.get('momentum_events',{}).get(k,{}).get(f'{s}/{n}',{})
+                    if 'timing' in seq:self.stages[f'timing{n}']+=1
+                    if seq.get('sequence_ready'):self.stages[f'ready{n}']+=1
                 if not b['missing']:self.momentum['full']+=1
             for n,f,z in x['choices']:
                 self.blocks['CHOICES']+=1
@@ -61,9 +69,23 @@ class Audit:
                     self.wait[k,n,f,s,z['name'],why]=(at,z,d['atr'])
                 else:
                     plan=dict(p,risk_target=x['regime']['risk'])
-                    if not size(plan,d['quote'],C.START):self.blocks[plan['reject']]+=1
+                    accepted=size(plan,d['quote'],C.START)
+                    common=x['score']>=C.READY_SCORE and x['score']-eng['sides'][str(-s)]['score']>=C.DIRECTION_GAP
+                    if not accepted:self.blocks[plan['reject']]+=1
                     elif not x['regime']['allowed'] or x['veto']:self.blocks['REGIME']+=1
                     else:self.blocks['ECONOMIC']+=1
+                    if x['veto']:continue
+                    out=self.refused[k,at]
+                    if not accepted:
+                        if common and x['regime']['allowed'] and plan['reject']=='NET_RR':out.append(('NET_RR',plan))
+                    elif not common and x['regime']['allowed']:out.append(('READINESS',plan))
+                    elif common and not x['regime']['allowed']:out.append(('REGIME',plan))
+                    elif common:
+                        if not tape['valid']:out.append(('TAPE_UNKNOWN',plan))
+                        elif s*tape['delta']<=0:out.append(('TAPE_AGAINST',plan))
+                        reason=next((v['reason'] for v in st.get('execution_audit',{}).get('recent',[]) if
+                            v['at']==st['updated'] and (v['symbol'],v['system'],v['family'],v['side'])==(k,n,f,s)),None)
+                        if reason in ('SLOTS','OCCUPIED'):out.append((reason,plan))
         if tape['valid']:self.cover['actual']+=1
         v=d['suite']['modules']['Engine']['metrics'].get('research_v2',{})
         if v.get('1',{}).get('tape_score') is not None:self.cover['both_scores']+=1
@@ -108,7 +130,12 @@ def main(ref,count,root):
         if (not r['volume'] or not math.isclose(r['volume'],b.v*r['q']['contract'],rel_tol=1e-7)
             or (r['close'] and r['close']!=b.c) or abs(r['q']['price']-b.c)>C.MAX_SIGNAL_DRIFT*r['atr']):
             r['plans']=[];excluded+=1
-    print('EXCLUDED',excluded)
+        else:r['refused']=audit.refused[r['k'],r['t']]
+    print('EXCLUDED',excluded,'STAGES',audit.stages)
+    from research.refusals import outcomes
+    rejected=outcomes(rows,bars,rates,end)
+    for key,r in rejected.items():
+        print('REJECTED',key,dict(r['counts']),{k:r['summary'][k] for k in ('trades','net','pf','wr','realized_mdd','expectancy','exits')})
     modes=MODES+EXTRA
     cut=[start]+[start+int((end-start)*f/60)*60 for f in C.TEST_WINDOWS]+[end]
     full=replay(rows,bars,rates,start,end,modes)
@@ -120,7 +147,7 @@ def main(ref,count,root):
         print('CORE',n,json.dumps({v:simple(r) for v,r in x.items() if r['executed'] or v=='common'}))
     result=dict(ref=ref,rows=len(rows),codes=codes,cut=cut,excluded=excluded,quality=quality,
         coverage=audit.cover,health=audit.exits(),blocks=audit.blocks,momentum=audit.momentum,
-        systems=full,sources=source,fields=FIELDS,funding=json.loads((root/'funding.json').read_text()))
+        systems=full,refusals=rejected,stages=audit.stages,sources=source,fields=FIELDS,funding=json.loads((root/'funding.json').read_text()))
     (root/'core.json').write_text(json.dumps(result,allow_nan=False,indent=2))
 
 if __name__=='__main__':main(sys.argv[1],int(sys.argv[2]),Path(sys.argv[3]))
