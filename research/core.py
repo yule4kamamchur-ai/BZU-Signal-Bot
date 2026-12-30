@@ -138,6 +138,10 @@ def main(ref,count,root):
         print('REJECTED',key,dict(r['counts']),{k:r['summary'][k] for k in ('trades','net','pf','wr','realized_mdd','expectancy','exits')})
     modes=MODES+EXTRA
     cut=[start]+[start+int((end-start)*f/60)*60 for f in C.TEST_WINDOWS]+[end]
+    from research.portfolio_core import portfolio
+    portfolios=portfolio(rows,bars,rates,start,end)
+    for mode,m in portfolios.items():
+        print('PORTFOLIO',mode,{k:m[k] for k in ('executed','trades','net','pf','wr','mdd','expectancy','floating')})
     full=replay(rows,bars,rates,start,end,modes)
     parts=[replay(rows,bars,rates,a,b,modes) for a,b in zip(cut,cut[1:])]
     for n,x in full.items():
@@ -147,7 +151,7 @@ def main(ref,count,root):
         print('CORE',n,json.dumps({v:simple(r) for v,r in x.items() if r['executed'] or v=='common'}))
     result=dict(ref=ref,rows=len(rows),codes=codes,cut=cut,excluded=excluded,quality=quality,
         coverage=audit.cover,health=audit.exits(),blocks=audit.blocks,momentum=audit.momentum,
-        systems=full,refusals=rejected,stages=audit.stages,sources=source,fields=FIELDS,funding=json.loads((root/'funding.json').read_text()))
+        systems=full,portfolios=portfolios,refusals=rejected,stages=audit.stages,sources=source,fields=FIELDS,funding=json.loads((root/'funding.json').read_text()))
     (root/'core.json').write_text(json.dumps(result,allow_nan=False,indent=2))
 
 if __name__=='__main__':main(sys.argv[1],int(sys.argv[2]),Path(sys.argv[3]))

@@ -58,7 +58,7 @@ def frames(ref,count,observer=None):
                         a=pos.get('scenario')
                     reasons=causes(a,s,v,suite['modules']['Engine']['metrics']['research_v2'])
                     audit.append((k,p['system'],now,reasons))
-            out.append(dict(k=k,t=at,bar=bar,q=q,anchor=d['vwap']['anchors']['D'],atr=d['atr'],plans=plans,
+            out.append(dict(k=k,t=at,cycle=now,score=max(eng['long'],eng['short']),bar=bar,q=q,anchor=d['vwap']['anchors']['D'],atr=d['atr'],plans=plans,
                         comparable=all(w['reason'] not in ('GAP','DUPLICATE','CONFLICT_ID','SOURCE_DISAGREEMENT','INVALID','COVERAGE') for w in windows.values()),
                         volume=v.get('volume'),close=v.get('ohlcv',[None]*4)[3]))
     return sorted(out,key=lambda r:r['t']),quality,audit,codes

@@ -17,3 +17,22 @@ jobs:
         with:
           name: moon-core
           path: sample
+  quote-check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 4
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          python3 - <<'PY'
+          import time
+          from zenalgo_market import Market
+          from zenalgo_core import refresh
+          feed=Market(int(time.time()))
+          quotes=feed.quotes()
+          for k,q in quotes.items():
+              r=refresh(feed,k,q)
+              print('OBSERVED',k,round((r['received']-r['asof'])*1000) if r else None)
+          print('Calls',feed.calls,feed.limited)
+          PY
