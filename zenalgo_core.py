@@ -1,6 +1,7 @@
 """Final PAPER checks. No independent account writer or order API."""
 import math
-import time
+import time, json, subprocess
+from pathlib import Path
 import zenalgo_config as C
 from zenalgo_engine import size
 from zenalgo_systems import zone_side_ok
@@ -35,17 +36,31 @@ def sequence(a,plan,d,at):
             and max(marks['flow'],marks['oi'])<=at and marks['flow']==a.get('verified_flow_at'))
 
 
-def refresh(feed,k,q,clock=time.time):
-    """One fresh public ticker only when a native plan could actually open."""
+def public_book(k):
     try:
-        row=feed.get('ticker',symbol=k)
+        data=subprocess.run(['node',str(Path(__file__).with_name('zenalgo_quote.cjs')),k],
+            timeout=3.5,capture_output=True,check=True)
+        return json.loads(data.stdout)
+    except (OSError,ValueError,subprocess.SubprocessError):
+        return None
+
+
+def refresh(feed,k,q,clock=time.time,reader=public_book):
+    """On demand only. Reject stale CDN ticker replies and crossed or older books."""
+    def validate(row):
         received=clock()
-        if row['symbol']!=k:return None
-        bid,ask,price=map(float,(row['bid1'],row['ask1'],row['lastPrice']))
+        if not row or row['symbol']!=k:return None
+        bid,ask=map(float,(row['bid1'],row['ask1']))
         ts=float(row['timestamp'])/1000
-        if not (all(map(math.isfinite,(bid,ask,price,ts))) and 0<bid<=ask and price>0
-                and q['asof']<=ts<=received and (received-ts)*1000<=C.WATCH_MAX_AGE_MS):return None
-        return dict(q,bid=bid,ask=ask,price=price,asof=ts,received=received)
+        if not (math.isfinite(ask) and 0<bid<=ask and q['asof']<=ts<=received and
+                (received-ts)*1000<=C.WATCH_MAX_AGE_MS):return None
+        return dict(q,bid=bid,ask=ask,price=(bid+ask)/2,asof=ts,received=received,
+                    via=row.get('via','REST'))
+    try:
+        book=validate(reader(k))
+        if book:return book
+        feed.cache.pop('https://api.mexc.com/api/v1/contract/ticker',None)
+        return validate(next((r for r in feed.get('ticker') if r['symbol']==k),None))
     except (OSError,KeyError,TypeError,ValueError,OverflowError):
         return None
 
@@ -75,7 +90,7 @@ def final_plan(state,k,d,q,free,at,bar_close,atr):
         p=size(plan,q,free)
         if not p:
             why=plan['reject'];continue
-        proof=dict(at=at,exchange=q['asof'],received=q['received'],bid=q['bid'],ask=q['ask'],
+        proof=dict(at=at,via=q.get('via'),exchange=q['asof'],received=q['received'],bid=q['bid'],ask=q['ask'],
                    price=q['price'],age_ms=round(1000*(at-q['asof'])),basis=d['core']['basis'],
                    score=d['core']['scores'][str(s)],sequence=a['setup_id'] if certified else None)
         d.update(original)
