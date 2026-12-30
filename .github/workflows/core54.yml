@@ -1,0 +1,19 @@
+name: MOON 5.4 offline
+on:
+  push:
+    branches: [moon/study54-f917c81]
+permissions:
+  contents: read
+jobs:
+  replay:
+    runs-on: ubuntu-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          git fetch --no-tags --depth=913 origin f917c81cb2019a69657d5a0c012f0a349b2a7a62
+          python3 -m research.core54 f917c81cb2019a69657d5a0c012f0a349b2a7a62 913
+      - uses: actions/upload-artifact@v4
+        with:
+          name: replay54
+          path: sample/
