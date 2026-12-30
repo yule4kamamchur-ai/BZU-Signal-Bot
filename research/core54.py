@@ -11,6 +11,15 @@ from zenalgo_core import sequence
 MODES=('common','independent','aligned','tape','strict','no_spot_conflict','sequence','five')
 
 
+def entry_atr(bars,close,tick):
+    from zenalgo_engine import atr
+    n=C.ATR_LENGTH+1
+    if len(bars)<n:return
+    end=close//300*300
+    if any(x[0]!=end-300*(n-i) for i,x in enumerate(bars[-n:])):return
+    return max(tick,atr([Bar(*x[:5],0) for x in bars[-n:]]))
+
+
 def delayed(seq,window,close,missing):
     # Confirmed M5 events are consumed once. Preserve all current M1 conditions,
     # QQE and signed volume, even when MFI has already turned.
@@ -49,12 +58,15 @@ def five(a,p,d,at):
 
 class Study:
     def __init__(self):
-        self.times=set();self.c=defaultdict(Counter);self.events=defaultdict(set)
+        self.times=set();self.atr={};self.c=defaultdict(Counter);self.events=defaultdict(set)
     def snapshot(self,st):pass
     def inspect(self,st,k,d,at):
         t=d.get('data_quality',{}).get('decision_timestamp')
         if not t or not d['quote']['asof']<=t or d['trigger_bar']+60>t:return
         self.times.add((k,st['updated']))
+        bars=d['suite'].get('visual',{}).get('tail',{}).get('M5',[])
+        scale=entry_atr(bars,d['trigger_bar']+60,d['quote']['tick'])
+        if scale:self.atr[k,st['updated']]=scale
         for side,x in d['engine']['sides'].items():
             s=int(side);ev=x.get('evidence',{})
             if ev.get('break'):
@@ -63,12 +75,11 @@ class Study:
                 p=d['engine']['flow']
                 c['low_volume']+=int(p['volume']<C.EXPANSION_VOLUME)
                 c['basis_against']+=int(p['z'] is not None and s*p['z']<C.BASIS_Z)
-                bars=d['suite'].get('visual',{}).get('tail',{}).get('M5',[])
-                if len(bars)>C.COMPRESSION and bars[-1][0]+300==d['trigger_bar']+60-(d['trigger_bar']+60)%300:
+                if scale and len(bars)>C.COMPRESSION:
                     prior=bars[-C.COMPRESSION-1:-1]
                     c['known']+=1
-                    c['wide']+=int(max(b[2] for b in prior)-min(b[3] for b in prior)>C.COMPRESSION_WIDTH*d['atr'])
-                    c['slow']+=int(s*(bars[-1][4]-bars[-2][4])<C.RELEASE_ROC*d['atr'])
+                    c['wide']+=int(max(b[2] for b in prior)-min(b[3] for b in prior)>C.COMPRESSION_WIDTH*scale)
+                    c['slow']+=int(s*(bars[-1][4]-bars[-2][4])<C.RELEASE_ROC*scale)
             checks=x.get('checks',{}).get('Momentum Scalp')
             if not checks:continue
             for w in (1,2,3,5):
@@ -79,6 +90,8 @@ class Study:
                     if 'reverse' not in r['pending']:
                         self.events[f'{w}/reacted'].add(key)
                         self.c[f'Momentum{w}'].update(r['pending'])
+                    if set(r['pending'])<=set(('money','qqe')):
+                        self.events[f'{w}/mfi_only'].add(key)
                     if r['ready']:self.events[f'{w}/ready'].add(key)
     def classify(self,st,k,d,p,flags):
         common='common' in flags
@@ -126,7 +139,8 @@ def run(tip,count):
         if (r['k'],r['cycle']) not in obs.times:reason='timestamp'
         elif not r['volume'] or not math.isclose(r['volume'],b.v*r['q']['contract'],rel_tol=1e-7):reason='volume'
         elif r['close']!=b.c:reason='close'
-        elif abs(r['q']['price']-b.c)>C.MAX_SIGNAL_DRIFT*r['atr']:reason='drift'
+        elif (r['k'],r['cycle']) not in obs.atr:reason='missing_m5'
+        elif abs(r['q']['price']-b.c)>C.MAX_SIGNAL_DRIFT*obs.atr[r['k'],r['cycle']]:reason='drift'
         elif r['t']>=end:reason='end'
         else:reason=None
         if reason:
