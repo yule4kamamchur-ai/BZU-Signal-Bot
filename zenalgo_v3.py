@@ -66,7 +66,7 @@ def transition(a,stage,at):
     del a['state_history'][:-32]
 
 
-def advance_setup(a,at,bar,px,hit,reaction,flow,oi,missing,ready,strong):
+def advance_setup(a,at,bar,px,hit,reaction,flow,oi,missing,ready,strong,*,touch_at=None):
     """Only post-touch evidence qualifies. A confirmation belongs to one scenario."""
     if a['current_state'] in FINAL or bar<=a.get('last_bar',-1) or bar+60>at:return
     a.update(updated_at=at,last_bar=bar)
@@ -80,10 +80,13 @@ def advance_setup(a,at,bar,px,hit,reaction,flow,oi,missing,ready,strong):
     for name in ('flow','oi','reaction'):
         if name in marks and at-marks[name]>min(300,a['expires_at']-a['created_at']):
             del marks[name]
+    if touch_at is not None and not max(a['created_at'],at-300)<=touch_at<=bar:
+        hit=False
     if hit and not a.get('inside',False):
         a['zone']['tests']+=1
         marks.clear()
-        marks['touch']=at
+        # Never extend an observed retest by the time it took to analyse it.
+        marks['touch']=at if touch_at is None else touch_at
         transition(a,'ZONE_REACHED',at)
     if hit:a['inside']=True
     elif px<a['zone']['lo']-a['buffer'] or px>a['zone']['hi']+a['buffer']:a['inside']=False
@@ -100,6 +103,12 @@ def advance_setup(a,at,bar,px,hit,reaction,flow,oi,missing,ready,strong):
         for k,v in [('flow',flow),('oi',oi)]:
             if v is True:marks.setdefault(k,at)
             elif v is False:marks.pop(k,None)
+    if flow is True and 'flow' in marks:
+        # Bind this proof to the last confirmed minute, so a correction of
+        # that minute cannot be inherited by a different setup.
+        a['flow_close']=bar+60
+        marks['flow']=at
+    elif 'flow' not in marks:a.pop('flow_close',None)
     a['verified_flow_at']=marks.get('flow')
     a.update(confirmed_conditions=sorted(marks),pending_conditions=list(missing))
     a['sequence_confirmed']=all(k in marks for k in ('touch','reaction','flow','oi'))
@@ -130,16 +139,17 @@ def intermediate(a,b,latest,now,receipt):
             or latest+60>now or now>=a['expires_at'] or now-b.t-60>300):return
     z=a['zone'];s=a['direction']
     hit=b.l<=z['hi'] and b.h>=z['lo']
+    touch_at=None
     if (a.get('fast_touch',0)>a.get('consumed_touch',0) and
             max(a['created_at'],now-300)<=a['fast_touch']<=b.t):
-        hit=True;a['consumed_touch']=a['fast_touch']
+        hit=True;touch_at=a['consumed_touch']=a['fast_touch']
     reaction=(b.c-b.o)*s>0 and s*(b.c-z['hi' if s>0 else 'lo'])>=0
     flow=None
-    if receipt and receipt.get('valid') and receipt['at']==b.t+60:
+    if receipt and receipt.get('valid') and not receipt.get('disputed') and receipt['at']==b.t+60:
         flow=receipt['delta']*s>0
     # Only the price and M1 flow existed at this close. Never copy the newer OI,
     # ATR, regime, route votes or account limits backwards into this step.
-    advance_setup(a,b.t+60,b.t,b.c,hit,reaction,flow,None,['INTERMEDIATE'],False,False)
+    advance_setup(a,b.t+60,b.t,b.c,hit,reaction,flow,None,['INTERMEDIATE'],False,False,touch_at=touch_at)
     a['intermediate']=dict(close=b.t+60,observed=now,touch=hit,
                            reaction=reaction and 'reaction' in a['confirmation_timestamps'],flow=flow)
 
@@ -195,6 +205,13 @@ def observe(state,k,d,frame,now):
                     if not z or not (chosen or (ev['trend'] if family!='CV' else not ev['steep_against'])):continue
                     a=book[key]=setup(k,name,family,s,z,now,d,atr)
                 zone=a['zone'];r=C.NEAR_ATR*atr
+                if a.get('flow_close'):
+                    receipt=next((m for m in reversed(state['measurements'][k]) if m['at']==a['flow_close']),None)
+                    if not receipt or not receipt.get('valid') or receipt.get('disputed') or receipt['delta']*s<=0:
+                        a['confirmation_timestamps'].pop('flow',None)
+                        a.pop('flow_close',None)
+                        a['verified_flow_at']=None
+                        a['sequence_confirmed']=False
                 # Do not backdate a retest to a candle closed before zone creation.
                 touch=bar.t>=a['created_at'] and bar.l<=zone['hi'] and bar.h>=zone['lo']
                 for event in state.get('watch',{}).get('events',[]):
@@ -209,8 +226,9 @@ def observe(state,k,d,frame,now):
                     intermediate(a,frame['m1'][-2],bar.t,now,prev_sample)
                     if a['current_state'] in FINAL:
                         retire(key,a['current_state']);continue
+                touch_at=None
                 if a.get('consumed_touch',0)<a.get('fast_touch',0)<=bar.t and now-a['fast_touch']<=300:
-                    touch=True;a['consumed_touch']=a['fast_touch']
+                    touch=True;touch_at=a['consumed_touch']=a['fast_touch']
                 oi=suite['modules']['Engine']['metrics']['research_v2'][side]['tape_oi_vote'] if d['oi']['valid'] else None
                 a.update(distance=abs(d['price']-zone['center']),flow_source=d['confirmation_source'])
                 missing=list(branch['missing'])
@@ -218,7 +236,7 @@ def observe(state,k,d,frame,now):
                 if flow is None:missing.append('TAPE_UNKNOWN')
                 if oi is None:missing.append('OI_UNKNOWN')
                 advance_setup(a,now,bar.t,d['price'],touch,react,flow*s>0 if flow is not None else None,oi,
-                              missing,same and bool(chosen),x['score']>=C.TIER_A)
+                              missing,same and bool(chosen),x['score']>=C.TIER_A,touch_at=touch_at)
                 if a['current_state'] in FINAL:
                     retire(key,a['current_state']);continue
                 c=next((p for p in suite['candidates'] if p['system']==name and p['side']==s and

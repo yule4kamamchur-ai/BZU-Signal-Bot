@@ -19,6 +19,7 @@ def window(history,end,minutes):
     for t in range(first,end+1,60):
         r=rows.get(t)
         if not r:return missing('GAP')
+        if r.get('disputed'):return missing('SOURCE_DISAGREEMENT')
         if r.get('reason') in ('SOURCE_DISAGREEMENT','CONFLICT_ID','AMBIGUOUS'):return missing(r['reason'])
         try:
             b,s,c=r['buy'],r['sell'],r['trades']
@@ -88,6 +89,10 @@ def record(state,rows,now):
         report['last'][k]=bar
         if 'core' in d:
             counters=report.setdefault('core',dict(since=now))
+            if d['core'].get('fallback_reason'):
+                bucket=report.setdefault('fallback',dict(since=now,counts={}))['counts']
+                key=d['core']['fallback_reason']
+                bucket[key]=bucket.get(key,0)+1
             for label in [d['core']['basis'],d.get('reason'),('SEQUENCE_FILL' if d.get('execution_review',{}).get('sequence') else 'NATIVE_FILL')
                           if state.get('positions',{}).get(k,{}).get('entry_cycle')==now else None]:
                 if label:counters[label]=counters.get(label,0)+1
@@ -96,14 +101,24 @@ def record(state,rows,now):
             label=w['reason'] or ('AGGREGATED' if w['thin'] else 'COMPLETE')
             counts[label]=counts.get(label,0)+1
         for p in suite.get('candidates',[]):
-            if p.get('reject') or p.get('risk_usdt') is None:continue
-            side=p['side'];name=p['system'];a=p['confirmation']
+            # Initial sizing can fail even when the owner subsequently entered
+            # at a fresh price. Attribute only the exact executed geometry.
+            pos=state.get('positions',{}).get(k,{})
+            sig=pos.get('signal',{})
+            filled=(pos.get('entry_cycle')==now and pos.get('side')==p['side'] and
+                    all(sig.get(i)==p.get(i) for i in ('system','family','zone')))
+            initial_failure=p.get('reject') or ('SIZE' if p.get('risk_usdt') is None else None)
+            if initial_failure and not filled:continue
+            side=p['side'];name=p['system'];a=dict(p['confirmation'])
             x=d['engine']['sides'][str(side)]
             common=(not x['veto'] and x['regime']['allowed'] and x['score']>=C.READY_SCORE and
                     x['score']-d['engine']['sides'][str(-side)]['score']>=C.DIRECTION_GAP)
             outcome=next((r for r in reversed(state['execution_audit']['recent']) if r['at']==now and
                           (r['symbol'],r['system'],r['family'],r['side'])==(k,name,p['family'],side)),None)
             execution=(outcome['reason'] or 'EXECUTED') if outcome else 'UNATTRIBUTED'
+            if filled:
+                execution='EXECUTED'
+                if initial_failure:a.update(initial_reject=initial_failure,repriced=True)
             if execution=='EXECUTED' and d.get('execution_review'):
                 a['execution_review']=d['execution_review']
             result=report['systems'].setdefault(name,dict(plans=0,common=0,ready=0,execution={},conditions={}))

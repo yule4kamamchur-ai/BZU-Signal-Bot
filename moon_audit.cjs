@@ -72,12 +72,30 @@ const fs=require('node:fs'),assert=require('node:assert/strict'),{chromium}=requ
  report.switchDurationMs=Date.now()-started;
  await perf.send('HeapProfiler.collectGarbage');
  report.afterMatrixHeap=(await perf.send('Runtime.getHeapUsage')).usedSize;
+ // Removing a series updates the model synchronously. Chromium commits
+ // the pane DOM on the next animation frame. Compare settled empty charts.
+ const emptyChart=async()=>{
+   const view=await page.evaluate(async()=>{
+     await new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)));
+     return {...window.audit(),count:document.querySelectorAll('#ms-chart canvas').length};
+   });
+   assert.equal(view.chosen,'');
+   assert.equal(view.panes,1);
+   assert.equal(view.items,0);
+   assert.ok(view.count>0);
+   return view.count;
+ };
+ const expectedCanvas=await emptyChart();
  const samples=[];
  for(let i=0;i<4;i++){
    for(const key of ['Waves','ADX','Advanced RSI','Mars','Haze',''])await select(key);
    await perf.send('HeapProfiler.collectGarbage');
    const bytes=(await perf.send('Runtime.getHeapUsage')).usedSize;
-   samples.push({bytes,canvases:await page.locator('#ms-chart canvas').count()});
+   const immediate=await page.locator('#ms-chart canvas').count();
+   const canvases=await emptyChart();
+   console.log('Cleanup audit',i,immediate,canvases,expectedCanvas);
+   samples.push({bytes,canvases,immediate});
+   assert.equal(canvases,expectedCanvas);
  }
  report.cleanup=samples;
  assert.equal(samples.at(-1).canvases,samples[0].canvases);

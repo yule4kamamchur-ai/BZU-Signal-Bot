@@ -70,7 +70,7 @@ def verified_chain(history,bars,end):
         if b.t+60>end:continue
         if b.t+60!=end-60*len(chain):break
         r=rows.get(b.t+60)
-        if not r or not r.get('valid') or r.get('trades',0)<C.TAPE_MIN_TRADES:break
+        if not r or not r.get('valid') or r.get('disputed') or r.get('trades',0)<C.TAPE_MIN_TRADES:break
         buy,sell=r['buy'],r['sell']
         if not (b.v>0 and min(buy,sell)>=0 and C.TAPE_COVERAGE<=(buy+sell)/b.v<=1/C.TAPE_COVERAGE
                 and isclose(buy-sell,r['delta'],abs_tol=1e-9)
@@ -142,20 +142,19 @@ def extended(d,f,history,flow):
     out['Dominator']=dict(percentile=mean((v<ret)+.5*(v==ret) for v in peers) if peers and ret is not None else None,
         dispersion=pstdev(peers) if peers else None,peer_count=len(peers))
     # A gap AFTER a closed M5 must not erase the already measured M5.
-    obs={r['at']:r for r in history if r.get('valid') and r['at']<=flow['at']}
     def real(window):
-        a=[obs.get(b.t+60) for b in window]
-        if not a or not all(a) or any(y.t-x.t!=60 for x,y in zip(window,window[1:])):return None
-        return sum(x['delta'] for x in a)
+        if not window:return None
+        rows=verified_chain(history,window,window[-1].t+60)
+        if len(rows)!=len(window):return None
+        dx=sum(x['delta'] for x in rows)
+        error=sum(abs(b.v-x['buy']-x['sell']) for b,x in zip(window,rows))
+        return dx if not error or abs(dx)>error+1e-10*sum(b.v for b in window) else None
     group=[b for b in m if last.t<=b.t<last.t+300]
     delta5=real(group) if len(group)==5 and group[0].t==last.t else None
     out['Heavy Delta']=dict(actual_m5=delta5,imbalance=delta5/last.v if delta5 is not None and last.v else None,
         absorption=-sign(delta5) if delta5 is not None and (last.c-last.o)*delta5<0 else None)
     interval=d['oi'].get('bars',0)
     aligned=real(m[-interval:]) if d['oi']['valid'] and interval and len(chain)>=interval else None
-    if aligned is not None:
-        unresolved=sum(abs(b.v-x['buy']-x['sell']) for b,x in zip(m[-interval:],chain[-interval:]))
-        if abs(aligned)<=unresolved and unresolved>0:aligned=None
     tag=None
     if aligned is not None and d['oi'].get('price_pct') is not None:
         oi=d['oi'];move=oi['price_pct'];change=oi['oi_pct']
