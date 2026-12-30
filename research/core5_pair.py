@@ -19,6 +19,7 @@ def thin_chain(history,end,decision):
     for i in range(14):
         r=by.get(end-i*60)
         if not r or r.get('recovered_at',0)>decision:return
+        if len(r.get("ohlcv") or [])!=5:return
         kind=classify(r)
         if kind not in ('valid','thin_exact'):return
         thin|=kind=='thin_exact'
@@ -81,14 +82,25 @@ def run(tip,n,root):
         for p,f in r['plans']:
             if 'matched' in f:counts['both' if 'common' in f and 'changed' in f else 'lost' if 'common' in f else 'new' if 'changed' in f else 'neither']+=1
     print('PLANS',counts)
+    from research.refusals import outcomes
+    for r in rows:
+        r['refused']=[('lost' if 'common' in f else 'new',p) for p,f in r['plans']
+                      if 'matched' in f and (('common' in f)!=('changed' in f))]
+    for key,item in outcomes(rows,bars,rates,end).items():
+        print('ISOLATED',key,dict(item['counts']),item['summary']['net'])
+    deadline={}
+    for r in rows:deadline[r['cycle']]=max(deadline.get(r['cycle'],0),r['t'])
     results={}
-    for mode in ('base','replace','paired_base','paired_replace'):
+    for mode in ('base','replace','paired_base','paired_replace','fresh_base','fresh_replace'):
         trial=[]
         for r in rows:
             matched=obs.data.get((r['k'],r['cycle']))
             variant=bool(matched and mode.endswith('replace'))
             key='changed' if variant else 'common'
             plans=[(p,{'common'}) for p,f in r['plans'] if key in f and (matched or not mode.startswith('paired'))]
+            if mode.startswith('fresh'):
+                q=r['q'];t=deadline[r['cycle']]
+                if not (q['asof']<=q.get('received',float('inf'))<=t<=q['asof']+2):plans=[]
             trial.append(dict(r,plans=plans,score=max(matched.values()) if variant else r['score']))
         book=portfolio(trial,bars,rates,start,end)['native']
         results[mode]=book
