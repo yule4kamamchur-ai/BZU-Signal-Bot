@@ -41,13 +41,39 @@ def observed_flow(deals,bar,contract):
                     and math.isfinite(qty) and qty>0):continue
             if ident in unique and unique[ident]!=(side,qty):return None
             unique[ident]=(side,qty)
-        except (TypeError,KeyError,ValueError):continue
+        except (TypeError,KeyError,ValueError,OverflowError):continue
     buy=sum(q for s,q in unique.values() if s==1)
     sell=sum(q for s,q in unique.values() if s==2)
     coverage=(buy+sell)/bar.v if bar.v else 0
     valid=len(unique)>=C.TAPE_MIN_TRADES and C.TAPE_COVERAGE<=coverage<=1/C.TAPE_COVERAGE
     return dict(at=bar.t+60,trades=len(unique),buy=buy,sell=sell,coverage=coverage,
                 delta=buy-sell if valid else None,valid=valid)
+
+def reconcile(rest, ws, bar, contract):
+    """Compare two independent views of a minute, never sum overlapping prints."""
+    if rest is None:
+        return dict(at=bar.t+60,valid=False,delta=None,reason='CONFLICT_ID',via='REST')
+    options=[dict(rest,via='REST')]
+    if ws and bar.v>0:
+        try:
+            buy,sell,n=ws['buy']*contract,ws['sell']*contract,ws['n']
+            coverage=(buy+sell)/bar.v
+            if (type(n) is int and n>0 and min(buy,sell)>=0 and
+                all(math.isfinite(x) for x in (buy,sell,coverage))):
+                valid=n>=C.TAPE_MIN_TRADES and C.TAPE_COVERAGE<=coverage<=1/C.TAPE_COVERAGE
+                options.append(dict(at=bar.t+60,trades=n,buy=buy,sell=sell,coverage=coverage,
+                    delta=buy-sell if valid else None,valid=valid,via='WS'))
+        except (KeyError,ValueError,TypeError,OverflowError):
+            pass
+    best=max(options,key=lambda x:(x['valid'],-abs(1-x['coverage']),x['trades']))
+    reason=None
+    if all(x['valid'] for x in options) and len(options)==2 and options[0]['delta']*options[1]['delta']<0:
+        reason='SOURCE_DISAGREEMENT'
+    elif not best['valid']:
+        reason='LOW_COUNT' if best['trades']<C.TAPE_MIN_TRADES else 'COVERAGE'
+    if reason:best.update(valid=False,delta=None)
+    return dict(best,reason=reason)
+
 
 def enrich(state,k,d,f,h,q,feed):
     if not d.get("suite"):return
@@ -64,16 +90,15 @@ def enrich(state,k,d,f,h,q,feed):
     hist={x['at']:x for x in history}
     flow={}
     for b in m[-3:]:
-        rec=observed_flow(raw or [],b,q["contract"])
-        for w in state.get('watch',{}).get('tape',[]):
-            if w['src']!='perp' or w['at']!=b.t or w['k']!=k or not b.v:continue
-            buy,sell=w['buy']*q['contract'],w['sell']*q['contract']
-            coverage=(buy+sell)/b.v
-            if w['n']>=C.TAPE_MIN_TRADES and C.TAPE_COVERAGE<=coverage<=1/C.TAPE_COVERAGE:
-                rec=dict(at=b.t+60,trades=w['n'],buy=buy,sell=sell,coverage=coverage,delta=buy-sell,valid=True,via='WS')
-        if not rec:continue
+        ws=next((w for w in state.get('watch',{}).get('tape',[])
+                 if w['src']=='perp' and w['at']==b.t and w['k']==k),None)
+        rec=reconcile(observed_flow(raw or [],b,q["contract"]),ws,b,q['contract'])
         old=hist.get(rec['at'],{})
-        if old.get('valid') and not rec['valid']:continue
+        if old.get('valid') and old.get('ohlcv')==[b.o,b.h,b.l,b.c,b.v] and (
+                rec['reason'] in ('LOW_COUNT','COVERAGE') or
+                rec['valid'] and abs(1-old['coverage'])<abs(1-rec['coverage'])):continue
+        for field in ('trades','buy','sell','coverage'):
+            old.pop(field,None)
         old.update(rec,ohlcv=[b.o,b.h,b.l,b.c,b.v])
         hist[rec['at']]=old
     current=hist.setdefault(m[-1].t+60,dict(at=m[-1].t+60,valid=False,delta=None))

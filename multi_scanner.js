@@ -249,12 +249,25 @@
         view.push([a.strategy_id+' · '+a.signal_family+' · '+(a.direction>0?'LONG':'SHORT'),stageUA[a.current_state]||a.current_state],
           [a.zone.name,fmt(a.zone.lo)+(a.zone.hi!==a.zone.lo?' – '+fmt(a.zone.hi):'')],
           ['Дотик / реакція',(marks.touch?'так':'—')+' / '+(marks.reaction?'так':'—')]);
+        if(!pos&&a.review_blocks){
+          const names={SEQUENCE:'послідовність',TAPE:'потік угод',OI:'відкритий інтерес',ROUTE:'умови стратегії',PLAN:'геометрія або економіка',REGIME:'режим',READINESS:'готовність'};
+          view.push(['Перевірка сетапу',a.review_blocks.length?a.review_blocks.map(k=>names[k]||k).join(' · '):'Готовий до перевірки ціни'],
+            ['Межа інвалідації',fmt(a.invalidation_level)]);
+        }
         if(a.fast_touch)view.push(['Швидкий дотик',new Date(a.fast_touch*1000).toLocaleTimeString('uk-UA',{timeZone:'Europe/Kyiv'})]);
-        if(!pos&&a.pending_conditions.length)view.push(['Очікуємо',a.pending_conditions.slice(0,2).map(k=>latestData.zen.detectors?.labels?.[k]||k).join(' · ')]);
+        if(!pos&&a.pending_conditions.length)view.push(['Очікуємо',a.pending_conditions.slice(0,2).map(k=>({TAPE_UNKNOWN:'бракує угод',OI_UNKNOWN:'немає OI',zone_side:'ціна за межею зони'})[k]||latestData.zen.detectors?.labels?.[k]||k).join(' · ')]);
+      }
+      const tape=row.suite?.tape;
+      if(tape?.via){
+        const quality={LOW_COUNT:'мало угод',COVERAGE:'неповний обсяг',CONFLICT_ID:'конфлікт ID',SOURCE_DISAGREEMENT:'розбіжність WS і REST'};
+        view.push(['Стрічка '+tape.via,(tape.trades??0)+' угод · '+(tape.valid?'підтверджено':quality[tape.reason]||'без підтвердження')]);
+        if(tape.valid)view.push(['CVD за '+tape.minutes+' хв',fmt(tape.cvd,2)]);
       }
       const flow=row.entry_flow;
-      if(flow)view.push(['Δ M1 · '+(flow.source==='DEALS'?'угоди':'оцінка'),fmt(flow.delta,2)],['OI',row.oi.valid?row.oi.tag:'Немає даних']);
+      if(flow)view.push(['Δ M1 · '+(flow.source==='DEALS'?'угоди':'оцінка'),fmt(flow.delta,2)],['OI · оцінка за свічками',row.oi.valid?row.oi.tag:'Немає даних']);
       if(pos){
+        const gaps=latestData.zen.watch?.stats?.fullGapMs;
+        if(gaps)view.push(['Супровід усіх позицій · P95 / макс.',(gaps.p95/1000).toFixed(2)+' / '+(gaps.max/1000).toFixed(2)+' с']);
         view.push(['Стан гіпотези',healthUA[pos.health]||'Бракує даних'],['Підстава входу',[pos.signal?.system,pos.signal?.family,pos.entry_thesis?.entry_zone?.name].filter(Boolean).join(' · ')],
           ['Результат',fmt(pos.unrealized,3)+' USDT · '+fmt(pos.unrealized/pos.risk,2)+' R']);
         if(pos.health_reasons?.length)view.push(['Причини',pos.health_reasons.map(k=>why[k]||k).join(' · ')]);
@@ -276,10 +289,20 @@
         ['Sniper Entry',e.sessions.EU||e.sessions.US?status('Sniper Entry'):'Поза сесією Європи / США'],
         ['Breakout Expansion',e.flow.z==null?'Немає повного базису':status('Breakout Expansion')],
         ['Потік M1',e.flow.spot?'MEXC спот і ф’ючерс':'Лише ф’ючерс'],
-        ['Δ14 M1',fmt(e.flow.cumulative,2)],['Відхилення базису',fmt(e.flow.z,2)],
+        ['Δ14 M1 · оцінка за свічками',fmt(e.flow.cumulative,2)],
+        ['Δ14 M1 · угоди',fmt(row.suite?.modules?.Delta?.metrics?.research_v2?.actual14,2)],
+        ['OI за стрічкою',row.suite?.modules?.['Advanced Open Interest']?.metrics?.research_v2?.tag_by_tape||'Бракує даних'],['Відхилення базису',fmt(e.flow.z,2)],
         ['Композит VWAP',Object.keys(e.anchors).length+' з 6 · '+fmt(e.vein)],
         ['Інтервал OI',row.oi.bars+' хв'],['Джерело цілі',signal.target_source||'—'],
         ['Чистий RR',fmt(signal.net_rr,2)],['ABC',signal.abc?.map(v=>fmt(v)).join(' → ')||'—']];
+      const funnel=latestData.zen.funnel_v3;
+      if(funnel?.verified_since){
+        for(const name of Object.keys(row.suite?.routes||{})){
+          const summary=Object.entries(funnel.systems).filter(([key])=>key.startsWith(name+'/'))
+            .reduce((tot,[,v])=>[tot[0]+(v.independent_plan||0),tot[1]+(v.common_plan||0),tot[2]+(v.watch_ready||0)],[0,0,0]);
+          table.push([name+' · усі активи','плани '+summary[0]+' · після 50/8 '+summary[1]+' · до перевірки ціни '+summary[2]]);
+        }
+      }
       $('ms-highlight').insertAdjacentHTML('beforeend','<div class="bz-score"><b>LONG '+e.long+'/100</b><b>SHORT '+e.short+'/100</b><span>'+esc(note)+'</span></div>'+
         '<details id="systems" '+(keepSystems?'open':'')+'><summary>Системи · узгодженість умов</summary>'+fields(table)+(row.suite?.routes?'<div class="suite-route">'+Object.entries(row.suite.routes).map(([name,v])=>'<span>'+esc(name)+' · '+esc(v.long?'LONG '+v.long:v.short?'SHORT '+v.short:'очікування')+'</span>').join('')+'</div>':'')+'</details>');
     }
