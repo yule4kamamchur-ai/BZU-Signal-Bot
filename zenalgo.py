@@ -207,6 +207,31 @@ def cycle(state, feed, manual=None, *, handoff=False):
             closed.add(k)
         else:
             manage_thesis(p,d,d["data_quality"]["decision_timestamp"])
+    _admit(state,feed,rows,quotes,bounds,closed,handoff)
+    from zenalgo_checks import record
+    from zenalgo_v3 import count_funnel
+    count_funnel(state,rows,feed.now)
+    record(state,rows,feed.now)
+    account(state,rows,feed.now)
+    record_evidence(state,rows,feed.now)
+    research(state,rows,candles,feed)
+    state["handoff"]=handoff
+    state["revision_sha"]=os.environ.get("GITHUB_SHA")
+    state["limits"]=dict(rr=C.MIN_NET_RR,cap=C.RISK_CAP,target=C.RISK_TARGET,leverage=C.LEVERAGE,
+                         readiness=C.READY_SCORE,gap=C.DIRECTION_GAP)
+    state.update(expected=len(C.SYMBOLS),slots=C.SLOTS,interval=C.CYCLE_SECONDS,updated=feed.now,rows=rows,stats=stats(state),
+                 health=dict(requests=feed.calls,http429=feed.limited,fallback=feed.fallback))
+    from zenalgo_performance import performance
+    state["system_stats"]=performance(state)
+    state["system_stats"]["groups"]=dimensions(state["closed"])
+    state["stats"]["risk"]=sum(a["risk"] for a in positions.values())
+    state["stats"]["margin"]=sum(a["margin"] for a in positions.values())
+    return state
+
+
+def _admit(state,feed,rows,quotes,bounds,closed,handoff):
+    """One cycle owner, after settlements and exits. Never called by the observer."""
+    positions=state['positions']
     def readiness(pair):
         engine=pair[1].get("engine",{})
         return max(engine.get("long",0),engine.get("short",0))
@@ -220,6 +245,8 @@ def cycle(state, feed, manual=None, *, handoff=False):
                 d.update(status="WAIT_CONFIRM",reason="HANDOFF")
                 continue
             at=time.time() if type(feed) is Market else feed.now
+            if type(feed) is Market:
+                d['owner_timing']=dict(queue_ms=round(1000*(at-d['data_quality']['decision_timestamp'])))
             if type(feed) is Market and quality(d,at)['quality']!='OK':
                 d.update(status="WAIT_CONFIRM",reason="DATA_QUALITY")
             elif k in closed or state["used"].get(k)==setup:
@@ -232,7 +259,9 @@ def cycle(state, feed, manual=None, *, handoff=False):
                 free=stats(state)["free"]
                 entry_quote=quotes[k]
                 if type(feed) is Market:
+                    start_clock=time.monotonic()
                     entry_quote=refresh(feed,k,entry_quote,after=d['data_quality']['decision_timestamp'])
+                    d['owner_timing']['refresh_ms']=round(1000*(time.monotonic()-start_clock),2)
                     if feed.limited:raise RuntimeError("429 cooldown")
                     at=time.time()
                     if k not in bounds or quality(d,at)['quality']!='OK':
@@ -240,6 +269,7 @@ def cycle(state, feed, manual=None, *, handoff=False):
                     p,why=final_plan(state,k,d,entry_quote,free,at,*bounds[k])
                     if not p:
                         d.update(status="WAIT_CONFIRM",reason=why);continue
+                    d['execution_review']['owner_timing']=dict(d['owner_timing'])
                     setup=d["setup_bar"]
                 else:p = size(d,entry_quote,free)
                 if not p:
@@ -270,25 +300,6 @@ def cycle(state, feed, manual=None, *, handoff=False):
                     d["status"] = "IN_TRADE"
                 else:
                     d.update(status="WAIT_CONFIRM",reason=d.get("reject","SIZE_OR_COST"))
-    from zenalgo_checks import record
-    from zenalgo_v3 import count_funnel
-    count_funnel(state,rows,feed.now)
-    record(state,rows,feed.now)
-    account(state,rows,feed.now)
-    record_evidence(state,rows,feed.now)
-    research(state,rows,candles,feed)
-    state["handoff"]=handoff
-    state["revision_sha"]=os.environ.get("GITHUB_SHA")
-    state["limits"]=dict(rr=C.MIN_NET_RR,cap=C.RISK_CAP,target=C.RISK_TARGET,leverage=C.LEVERAGE,
-                         readiness=C.READY_SCORE,gap=C.DIRECTION_GAP)
-    state.update(expected=len(C.SYMBOLS),slots=C.SLOTS,interval=C.CYCLE_SECONDS,updated=feed.now,rows=rows,stats=stats(state),
-                 health=dict(requests=feed.calls,http429=feed.limited,fallback=feed.fallback))
-    from zenalgo_performance import performance
-    state["system_stats"]=performance(state)
-    state["system_stats"]["groups"]=dimensions(state["closed"])
-    state["stats"]["risk"]=sum(a["risk"] for a in positions.values())
-    state["stats"]["margin"]=sum(a["margin"] for a in positions.values())
-    return state
 
 
 def dump(path,obj):
