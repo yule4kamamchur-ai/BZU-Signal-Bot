@@ -1,0 +1,20 @@
+name: MOON CORE 8 matched slots
+on:
+  push:
+    branches: [moon/slots8-ac07e9c]
+permissions:
+  contents: read
+jobs:
+  study:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          git fetch --no-tags --depth=1600 origin ac07e9c2799d69987492fab7c9e366d1a1cbe458
+          python3 -u -m research.slots8 ac07e9c2799d69987492fab7c9e366d1a1cbe458 1600
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MOON8-slots
+          path: sample/
+          retention-days: 30
