@@ -149,6 +149,7 @@ def intermediate(a,b,latest,now,receipt):
     reaction=(b.c-b.o)*s>0 and s*(b.c-z['hi' if s>0 else 'lo'])>=0
     flow=None
     if receipt and receipt.get('valid') and not receipt.get('disputed') and receipt['at']==b.t+60 and receipt.get('recovered_at',0)<=b.t+60 and (
+            receipt.get('known_ms',0)<=(b.t+60)*1000 and
             receipt.get('flow_received_ms') is not None and receipt['flow_received_ms']<=(b.t+60)*1000):
         flow=receipt['delta']*s>0
     # Only the price and M1 flow existed at this close. Never copy the newer OI,

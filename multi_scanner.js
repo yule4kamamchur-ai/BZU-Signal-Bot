@@ -1844,7 +1844,17 @@ function paint(history=false,overlayOnly=false){
       if(indicatorChoice==='Squeeze'&&m)caption.push('Базис Z і Δ угод Z · на час рішення',
         m.metrics.z_pair?.cross===1?'Базис перетнув Δ вгору':m.metrics.z_pair?.cross===-1?'Базис перетнув Δ вниз':
         m.metrics.z_pair?.spread==null?'немає повної пари':'різниця Z '+fmt(m.metrics.z_pair.spread,2));
-      if(indicatorChoice==='Ultimate'&&m?.metrics.mtf)caption.push(Object.entries(m.metrics.mtf).map(([k,v])=>k+' '+fmt(v,2)).join(' / '));
+      if(indicatorChoice==='Dominator'&&m?.metrics.research_v2){
+        const r=m.metrics.research_v2;
+        caption.push('До BTC за 24 год '+(r.rolling24_relative==null?'—':fmt(r.rolling24_relative,2)+' в.п.')+
+          ' · від відкриття UTC до закриття H1 '+(r.session_pct==null?'—':fmt(r.session_pct,2)+'%')+' · ринкова частка невідома');
+      }
+      if(indicatorChoice==='Ultimate'&&m?.metrics.mtf){
+        caption.push('Оцінка '+Object.entries(m.metrics.mtf).map(([k,v])=>k+' '+fmt(v,2)).join(' / '));
+        const frames=Object.entries(m.metrics.research_v2||{});
+        if(frames.length)caption.push('Угоди Δ/обсяг '+frames.map(([k,v])=>k+' '+
+          (v.insufficient_retention?'потрібно '+v.required_m1+' M1':v.actual_ratio==null?'—':fmt(v.actual_ratio,3))).join(' / '));
+      }
       if(indicatorChoice==='Five Elements'&&d.engine)caption.push('LONG '+d.engine.long+'% · SHORT '+d.engine.short+'%');
       if(indicatorChoice==='Control')caption.push('Попередній період '+period);
       if(['ADX','Mars','Waves','Advanced RSI','Q','Ultimate','Bender','Haze','Avenger'].includes(indicatorChoice))caption.push('закриті M5');

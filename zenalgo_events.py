@@ -8,7 +8,14 @@ from zenalgo_delta import vector
 def money_flow(bars,n=DELTA_LENGTH):
     """Classic MFI on closed M5. Undefined when neither side traded."""
     values=[];window=deque();prev=None
+    last=None
     for b in bars:
+        if last is not None and b.t!=last+300:
+            window.clear()
+            prev=None
+            # Do not present a pre-gap observation as current.
+            values=[[b.t+300,None]] if b.t<=last else []
+        last=b.t
         typical=(b.h+b.l+b.c)/3
         if prev is not None:
             window.append(typical*b.v*((typical>prev)-(typical<prev)))
@@ -29,7 +36,14 @@ def residual(bars,g):
 
 
 def oi_changes(history,at):
-    rows=[r for r in history if r.get('oi') and r.get('exchange_time') and r['exchange_time']<=at]
+    by_time={}
+    for r in history:
+        time=r.get('exchange_time')
+        if not time or not 0<time<=at or not (r.get('oi') or 0)>0:continue
+        if max(r.get('quote_time') or 0,r.get('received') or 0)>at:continue
+        if time in by_time and r['oi']!=by_time[time]['oi']:return {}
+        by_time[time]=r
+    rows=[by_time[t] for t in sorted(by_time)]
     if not rows:return {}
     cur=rows[-1];t=cur['exchange_time']
     if not 0<=at-t<=90:return {}

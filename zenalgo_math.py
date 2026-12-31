@@ -130,6 +130,15 @@ def oi_intervals(prior):
             if b['at']-a['at']==C.CYCLE_SECONDS]
 
 
+def session_pct(bars,now):
+    """UTC open through the latest fully closed H1 in this session."""
+    midnight=int(now)//86400*86400
+    today=[b for b in bars if b.t>=midnight]
+    if not today or today[0].o<=0:return None
+    if [b.t for b in today]!=list(range(midnight,int(now)//3600*3600,3600)):return None
+    return 100*(today[-1].c/today[0].o-1)
+
+
 def extended(d,f,history,flow):
     suite=d['suite'];mods=suite['modules'];e=d['engine'];m=f['m1'];bars=f['m5']
     def metric(name):return mods[name]['metrics']
@@ -202,7 +211,9 @@ def extended(d,f,history,flow):
     out['Coin X']=dict(vs_eth=ret-basket['ETH_USDT'] if ret is not None and 'ETH_USDT' in basket else None,
         vs_alts=ret-mean(peers) if peers and ret is not None else None)
     out['Dominator']=dict(percentile=mean((v<ret)+.5*(v==ret) for v in peers) if peers and ret is not None else None,
-        dispersion=pstdev(peers) if peers else None,peer_count=len(peers))
+        dispersion=pstdev(peers) if peers else None,peer_count=len(peers),
+        session_pct=session_pct(f['h1'],f['now']),session_clock='UTC_H1',
+        rolling24_relative=metric('Dominator')['relative_pct'],dominance_observed=None)
     # A gap AFTER a closed M5 must not erase the already measured M5.
     def real(window):
         if not window:return None
@@ -248,6 +259,7 @@ def extended(d,f,history,flow):
             tape_window=[b for b in m if tail[0].t<=b.t<end]
             if len(tape_window)==samples:tape_sum=real(tape_window)
         ultimate[tf]=dict(close=seq[-1].t+step,proxy_ratio=sum(map(signed_volume,tail))/vol if vol else None,
+            required_m1=samples,insufficient_retention=samples>C.OBSERVATIONS,
             actual_ratio=tape_sum/vol if tape_sum is not None and vol else None)
     out['Ultimate']=ultimate
     out['Waves']=dict(frames=waves,consensus=mean(sign(x['spread']) for x in waves.values()) if waves else None)
