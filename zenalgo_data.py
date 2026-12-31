@@ -135,7 +135,7 @@ def recheck_volume(old,bar,contract,now):
     return checked
 
 
-def update_history(hist,m,raw,ws_rows,k,contract,now,rolling=None,rest_ms=None):
+def update_history(hist,m,raw,ws_rows,k,contract,now,rolling=None,rest_ms=None,observed_ms=None):
     # A REST page may span many quiet minutes. Bucket it once. Never apply
     # an overlapping WS total as extra volume or infer missing aggressors.
     pages={};seen={};disputed=set()
@@ -190,6 +190,18 @@ def update_history(hist,m,raw,ws_rows,k,contract,now,rolling=None,rest_ms=None):
                 and old.get('flow_received_ms') and all(old.get(k)==rec.get(k) for k in
                 ('trades','buy','sell','reason','valid'))):
             rec['flow_received_ms']=old['flow_received_ms']
+        # Record availability of the combined measurement, not only the last trade.
+        # Older ledger rows acquire no invented first-seen time at migration.
+        observed=max(now*1000,observed_ms or 0,rec.get('flow_received_ms') or 0)
+        changed=not bar_exact or any(old.get(key)!=rec.get(key) for key in
+                    ('trades','buy','sell','valid','reason','via','stream','delta'))
+        if b.t+60 not in hist:old['first_observed_ms']=observed
+        if changed or 'known_ms' not in old:
+            if old.get('known_ms') is not None:
+                old['revised_ms']=observed
+            old['known_ms']=observed
+            if rec['valid'] and 'first_observed_ms' in old:
+                old.setdefault('first_verified_ms',observed)
         for field in ('trades','buy','sell','coverage','stream','flow_received_ms'):
             old.pop(field,None)
         if rec.get('trades') and rec.get('reason') in ('LOW_COUNT','COVERAGE') and old.get('ohlcv')!=[b.o,b.h,b.l,b.c,b.v]:
@@ -233,8 +245,10 @@ def enrich(state,k,d,f,h,q,feed):
                     row=dict(row,conflict=True)
             rolling[key]=row
     hist={x['at']:x for x in history}
+    import time
+    stamp=time.time_ns()//1000000 if getattr(feed,'tape_root',None) is not None else feed.now*1000
     restored=update_history(hist,m,raw,state.get('watch',{}).get('tape',[]),k,q['contract'],feed.now,rolling,
-                            getattr(feed,'receipts_ms',{}).get(url))
+                            getattr(feed,'receipts_ms',{}).get(url),stamp)
     current=hist.setdefault(m[-1].t+60,dict(at=m[-1].t+60,valid=False,delta=None))
     current.update(oi=q["oi"],quote_time=feed.now,exchange_time=q.get("asof"),received=q.get('received'),bid=q["bid"],ask=q["ask"],spread=q["ask"]-q["bid"],
                    funding=q.get("funding_rate"),basis=e["flow"]["basis"],volume=m[-1].v,

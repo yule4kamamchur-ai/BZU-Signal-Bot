@@ -164,6 +164,8 @@ def cycle(state, feed, manual=None, *, handoff=False):
                                  risk_usdt=projected["risk"],reward_usdt=exit_value(projected,projected["tp"],q)[2])
 
         decision=time.time() if type(feed) is Market else feed.now
+        if type(feed) is Market and d.get('suite'):
+            d['suite']['visual']['samples'][-1][0]=ceil(decision)
         if d.get('suite'):
             from zenalgo_events import journal as record_events
             record_events(state,k,d,frame,decision)

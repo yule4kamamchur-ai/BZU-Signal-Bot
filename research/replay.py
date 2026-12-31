@@ -8,6 +8,24 @@ from zenalgo_suite import SYSTEMS
 from research.download import load
 import zenalgo_config as C
 
+class BarInputs:
+    """Use only observations available by bar open, including the trail anchor."""
+    def __init__(self):
+        self.current={}
+        self.pending=collections.deque()
+    def add(self,t,k,row):
+        q=row['q']
+        if max(q.get('asof',t),q.get('received',t))>t:
+            raise ValueError('future BBO')
+        if self.pending and t<self.pending[-1][0]:raise ValueError('unsorted observations')
+        self.pending.append((t,k,row))
+    def at(self,k,t):
+        while self.pending and self.pending[0][0]<=t:
+            _,key,row=self.pending.popleft()
+            self.current[key]=row
+        return self.current[k]
+
+
 class Book:
     def __init__(self):
         self.cash=C.START;self.open={};self.closed=[];self.blocks=collections.Counter()
@@ -52,19 +70,22 @@ def run(root):
     gates={'50/8':(50,8,True),'65/12':(65,12,True),'no_gap':(50,0,True),
            'no_score':(0,8,True),'no_regime':(50,8,False),'independent':(0,None,False)}
     books={name:Book() for name in (*gates,*SYSTEMS,'TV','CV','PBV')}
-    prev={};cursor=start;lags=[]
+    prev={};cursor=start;lags=[];inputs=BarInputs()
     for snap in data:
-        t=snap['ts']
+        t=max([snap['ts']]+[max(d['q'].get('received',0),d['q'].get('asof',0)) for d in snap['rows'].values()])
         while cursor+60<=t:
             for book in books.values():
                 for k in list(book.open):
                     b=bars[k][cursor]
                     if b.t>=book.open[k]['opened']:
-                        book.advance(k,b,prev[k],fund[k].get(cursor,0),book.open[k].get('trail'),60)
+                        row=inputs.at(k,cursor)
+                        trail=row['vwap']-book.open[k]['side']*C.ATR_BUFFER*row['atr']
+                        book.advance(k,b,row['q'],fund[k].get(cursor,0),trail,60)
                 book.mark()
             cursor+=60
         candidates=[]
         for k,d in snap['rows'].items():
+            inputs.add(t,k,d)
             prev[k]=d['q'];reasons[d['reason'] or d['status']]+=1
             for b in books.values():
                 if k in b.open:b.open[k]['trail']=d['vwap']-b.open[k]['side']*C.ATR_BUFFER*d['atr']

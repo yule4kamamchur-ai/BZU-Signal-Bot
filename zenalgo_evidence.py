@@ -4,7 +4,7 @@ from collections import Counter
 import zenalgo_config as C
 
 
-def window(history,end,minutes):
+def window(history,end,minutes,*,cutoff_ms=None):
     """Contiguous one-minute observations, ending at the specified exchange close."""
     if minutes not in (1,2,3,5,C.DELTA_LENGTH):raise ValueError('window')
     first=end-60*(minutes-1)
@@ -19,6 +19,9 @@ def window(history,end,minutes):
     for t in range(first,end+1,60):
         r=rows.get(t)
         if not r:return missing('GAP')
+        if cutoff_ms is not None:
+            if r.get('known_ms') is None:return missing('UNKNOWN_AVAILABILITY')
+            if max(t*1000,r['known_ms'])>cutoff_ms:return missing('NOT_YET_KNOWN')
         if r.get('disputed'):return missing('SOURCE_DISAGREEMENT')
         if r.get('reason') in ('SOURCE_DISAGREEMENT','CONFLICT_ID','AMBIGUOUS'):return missing(r['reason'])
         try:

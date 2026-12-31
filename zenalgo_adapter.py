@@ -31,7 +31,7 @@ def export(s):
             item["rr"] = pos["sizing"]["reward_usdt"]/pos["sizing"]["risk_usdt"]
         items.append(item)
     for p in reversed(s["closed"]):
-        closed.append(dict(project(p),closed_ts=p["closed"]*1000,net_usd=p["net"],
+        closed.append(dict(project(p),pnl_usd=p["net"],current_price=p["exit"],closed_ts=p["closed"]*1000,net_usd=p["net"],
                            net_r=p["net"]/p["risk"],closed_kyiv=kyiv(p["closed"]),opened_kyiv=kyiv(p["opened"]),
                            close_origin="MANUAL" if p["reason"]=="MANUAL" else "BOT",setup_ua=p["signal"].get("system") or "ZenAlgo",exit=p["exit"],reason=p["reason"],exit_reason=p["reason"],phase="CLOSED"))
     index = dict(schema=1,main_profile="ZENALGO",revision=ts,updated_ts=ts,

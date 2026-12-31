@@ -5,7 +5,7 @@ from collections import Counter,defaultdict
 from research.detectors import git
 from research.download import load
 from research.funding import download
-from research.replay import Book
+from research.replay import Book,BarInputs
 from zenalgo_delta import Bar
 from zenalgo_engine import size
 from zenalgo_evidence import causes,window
@@ -25,13 +25,18 @@ def frames(ref,count,observer=None):
             if not v or not eng or not q or 'trigger_bar' not in d:continue
             bar=d['trigger_bar'];end=bar+60
             if (k,bar) in seen:continue
-            seen.add((k,bar))
-            at=math.ceil(max(now,q['asof'],d.get('data_quality',{}).get('decision_timestamp',now)))
+            decision=d.get('data_quality',{}).get('decision_timestamp',now)
+            at=math.ceil(decision)
             if not (end==v['at'] and end<=now<end+60 and end<=q['asof']<=at and at-q['asof']<=C.MAX_QUOTE_AGE
                     and v.get('quote_time')==now and v.get('oi')==q['oi'] and d['oi'].get('valid')
                     and d.get('data_quality',{}).get('quality','OK')=='OK'):continue
+            if not now<=decision or not q['asof']<=q.get('received',q['asof'])<=decision:continue
+            if v.get('known_ms',0)>decision*1000:continue
+            seen.add((k,bar))
             history=st.get('measurements',{}).get(k,[])
-            windows={n:window(history,end,n) for n in (1,2,3,5)}
+            # Legacy rows are used only from that exact frozen snapshot.
+            cutoff=int(decision*1000) if any('known_ms' in r for r in history) else None
+            windows={n:window(history,end,n,cutoff_ms=cutoff) for n in (1,2,3,5)}
             for n,w in windows.items():quality[n][w['reason'] or ('THIN_WINDOW' if w['thin'] else 'COMPLETE')]+=1
             if observer:observer.inspect(st,k,d,at)
             plans=[]
@@ -59,28 +64,28 @@ def frames(ref,count,observer=None):
                     reasons=causes(a,s,v,suite['modules']['Engine']['metrics']['research_v2'])
                     audit.append((k,p['system'],now,reasons))
             out.append(dict(k=k,t=at,cycle=now,score=max(eng['long'],eng['short']),bar=bar,q=q,anchor=d['vwap']['anchors']['D'],atr=d['atr'],plans=plans,
-                        comparable=all(w['reason'] not in ('GAP','DUPLICATE','CONFLICT_ID','SOURCE_DISAGREEMENT','INVALID','COVERAGE') for w in windows.values()),
+                        comparable=all(w['reason'] not in ('NOT_YET_KNOWN','UNKNOWN_AVAILABILITY','GAP','DUPLICATE','CONFLICT_ID','SOURCE_DISAGREEMENT','INVALID','COVERAGE') for w in windows.values()),
                         volume=v.get('volume'),close=v.get('ohlcv',[None]*4)[3]))
     return sorted(out,key=lambda r:r['t']),quality,audit,codes
 
 
 def replay(rows,bars,rates,start,end,modes=MODES):
     books={(n,v):Book() for n in SYSTEMS for v in modes}
-    used={};prev={};cursor=start
+    used={};prev=BarInputs();cursor=start
     def step(through):
         nonlocal cursor
         while cursor+60<=through:
             for b in books.values():
                 for k,p in list(b.open.items()):
                     if p['opened']>cursor:continue
-                    old=prev[k]
+                    old=prev.at(k,cursor)
                     trail=old['anchor']-p['side']*C.ATR_BUFFER*old['atr']
                     b.advance(k,bars[k][cursor],old['q'],rates[k].get(cursor,0),trail,60)
                 b.mark()
             cursor+=60
     for r in rows:
         if not start<=r['t']<end:continue
-        step(r['t']);k=r['k'];prev[k]=r
+        step(r['t']);k=r['k'];prev.add(r['t'],k,r)
         for p,flags in r['plans']:
             ident=r['bar'] if p['zone']['name']!='M5' else (r['bar']+60)//300*300-300
             for v in flags:
