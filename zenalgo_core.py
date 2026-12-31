@@ -4,7 +4,7 @@ import time, json, subprocess
 from pathlib import Path
 import zenalgo_config as C
 from zenalgo_engine import size
-from zenalgo_systems import zone_side_ok
+from zenalgo_systems import zone_side_ok,in_zone_range
 
 
 def measured_pressure(flow,tape,delta):
@@ -139,7 +139,8 @@ def within_drift(mid,executable,bar_close,atr):
 def final_plan(state,k,d,q,free,at,bar_close,atr):
     """Native plans only, original preference order. Never alter structural SL or TP."""
     if not q or not (0<q['bid']<=q['ask'] and math.isfinite(q['ask']) and q['price']>0 and
-                     math.isfinite(q['price']) and 0<=at-q['asof']<=C.WATCH_MAX_AGE_MS/1000 and q['asof']<=q['received']<=at):
+                     math.isfinite(q['price']) and 0<=at-q['asof']<=C.WATCH_MAX_AGE_MS/1000 and
+                     d['data_quality']['decision_timestamp']<=q['asof']<=q['received']<=at):
         return None,'BBO_UNAVAILABLE'
     s=d['side']
     if not d['core']['passed'][str(s)]:return None,'FLOW_READINESS'
@@ -166,6 +167,12 @@ def final_plan(state,k,d,q,free,at,bar_close,atr):
         exit_px=q['bid'] if s>0 else q['ask']
         if a and any(s*(x-a['invalidation_level'])<=0 for x in (px,q['price'],exit_px)):
             why='INVALIDATED';continue
+        # The native trigger used this M5 radius at scan time. Recheck it
+        # for each candidate using both the new midpoint and executable side.
+        if not in_zone_range(plan['zone'],C.NEAR_ATR*atr,px,q['price']):
+            why='DISTANCE';continue
+        if certified and not in_zone_range(a['zone'],a['buffer'],px):
+            why='DISTANCE';continue
         p=size(plan,q,free)
         if not p:
             why=plan['reject'];continue
@@ -176,6 +183,9 @@ def final_plan(state,k,d,q,free,at,bar_close,atr):
         if d['core'].get('measured'):proof['measured']=dict(d['core']['measured'])
         proof['flow_minutes']=d['core'].get('minutes')
         proof['setup_bar']=plan['setup_bar']
+        proof['zone_distance_atr']=max(0,plan['zone']['lo']-px,px-plan['zone']['hi'])/atr
+        proof['execution_lag_ms']=round(1000*(at-d['trigger_bar']-60))
+        proof['decision_to_fill_ms']=round(1000*(at-d['data_quality']['decision_timestamp']))
         proof['net_rr']=p['net_rr']
         proof['cost_r']=p['cost_r']
         proof['risk']=p['risk']

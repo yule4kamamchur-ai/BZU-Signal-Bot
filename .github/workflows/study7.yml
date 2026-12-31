@@ -1,19 +1,42 @@
-name: MOON CORE 7 directional study
+name: MOON 7 public H1 and offline regression
 on:
   push:
     branches: [moon/study7-7f5a866]
 permissions:
   contents: read
 jobs:
-  direction:
+  isolation:
     runs-on: ubuntu-latest
-    timeout-minutes: 17
+    timeout-minutes: 6
     steps:
       - uses: actions/checkout@v4
-      - run: |
-          git fetch --no-tags --depth=1350 origin 7f5a866a80a8f2a63b50396b8638f5daf07f0666
-          python3 -u -m research.core7 7f5a866a80a8f2a63b50396b8638f5daf07f0666 1350
-      - uses: actions/upload-artifact@v4
         with:
-          name: core7
-          path: sample/
+          persist-credentials: false
+      - run: python3 -m unittest test_core7 test_trading_core
+      - run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          from tempfile import TemporaryDirectory
+          import time
+          from zenalgo_warm import prepare,restore,wanted
+          from zenalgo_market import Market
+          with TemporaryDirectory() as tmp:
+              root=Path(tmp)
+              now=int(time.time())
+              due=now+12
+              if now//3600!=due//3600:raise RuntimeError('crossed hour')
+              early=Market(now)
+              prepare(root,due-120,early)
+              time.sleep(max(0,due-time.time()))
+              f=Market(int(time.time()))
+              restore(root,due-120,f)
+              start=time.time()
+              batch={k:f.bars(k,3600,n) for k,n in wanted().items()}
+              hit=time.time()-start
+              regular=Market(int(time.time()))
+              start=time.time()
+              truth={k:regular.bars(k,3600,n) for k,n in wanted().items()}
+              print('PUBLIC7',early.calls,len(f.closed_hours),f.calls,regular.calls,len(batch),round(hit,5),round(time.time()-start,3),f.warm_seconds,flush=True)
+              assert batch==truth and early.calls==9 and f.calls==0
+              print('MATCH7',sum(map(len,batch.values())))
+          PY
