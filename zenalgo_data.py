@@ -65,6 +65,7 @@ def reconcile(rest, ws, bar, contract, rolling=None):
     for source,ws in [('cycle',ws),('continuous',rolling)]:
         if not ws or bar.v<=0:continue
         try:
+            if not all(type(ws[k]) in (int,float) for k in ('buy','sell')):continue
             buy,sell,n=ws['buy']*contract,ws['sell']*contract,ws['n']
             coverage=(buy+sell)/bar.v
             if (type(n) is int and n>0 and min(buy,sell)>=0 and
@@ -131,9 +132,9 @@ def update_history(hist,m,raw,ws_rows,k,contract,now,rolling=None):
         previous=old.get('valid')
         older=b.t<m[-1].t-120
         extra=(rolling or {}).get((k,b.t))
-        if older and not extra and not pages.get(b.t) and (not old or old.get('ohlcv')==[b.o,b.h,b.l,b.c,b.v]):continue
         ws=next((w for w in ws_rows
                  if w['src']=='perp' and w['at']==b.t and w['k']==k),None)
+        if older and not ws and not extra and not pages.get(b.t) and (not old or old.get('ohlcv')==[b.o,b.h,b.l,b.c,b.v]):continue
         rest=None if b.t in disputed else observed_flow(pages.get(b.t,()),b,contract)
         rec=reconcile(rest,ws,b,contract,extra)
         if old.get('reason') in ('CONFLICT_ID','SOURCE_DISAGREEMENT'):continue
@@ -150,7 +151,10 @@ def update_history(hist,m,raw,ws_rows,k,contract,now,rolling=None):
                 and rec.get('reason') in ('LOW_COUNT','COVERAGE') and
                 abs(1-old.get('coverage',0))<abs(1-rec.get('coverage',0))):continue
         if older and not rec['valid'] and rec.get('reason') not in ('CONFLICT_ID','SOURCE_DISAGREEMENT','AMBIGUOUS'):
-            if bar_exact or not old:continue
+            # Backfill a complete thin receipt for aggregate analysis only.
+            exact_thin=(rec['reason']=='LOW_COUNT' and rec.get('trades',0)>0 and
+                        not rec.get('disputed') and math.isclose(rec['coverage'],1,rel_tol=1e-10))
+            if (bar_exact or not old) and not (exact_thin and not previous):continue
         if old.get('valid') and bar_exact and (
                 rec['reason'] in ('LOW_COUNT','COVERAGE') or
                 rec['valid'] and abs(1-old['coverage'])<abs(1-rec['coverage'])):continue

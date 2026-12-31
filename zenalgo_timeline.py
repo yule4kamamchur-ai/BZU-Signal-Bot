@@ -46,12 +46,13 @@ def account(state,rows,now):
                 idea=next((i for i in d['suite']['candidates'] if i['system']==name and
                            i['family']==family and i['side']==int(side) and i['zone']==z),None)
                 p=state['positions'].get(k)
-                owned=not attributed and p and p.get("entry_cycle",p["opened"])==now and p['signal']['system']==name and p['side']==int(side) and p['signal']['family']==family
+                owned=not attributed and p and p.get("entry_cycle",p["opened"])==now and p['signal']['system']==name and p['side']==int(side) and p['signal']['family']==family and p['signal'].get('zone',z)==z
                 # A successful lower-ranked plan must not replace an earlier
                 # refusal (nor can the last refusal explain all alternatives).
                 review=next((r for r in d.get('plan_checks',()) if
                     (r['system'],r['family'],r['side'],r['zone'])==(name,family,int(side),z)),{})
-                detail={key:review[key] for key in ('quote_age_ms','checked_at','distance_atr') if key in review}
+                detail={key:review[key] for key in ('quote_age_ms','checked_at','distance_atr',
+                        'bid','ask','exchange','received','participation','size_receipt') if key in review}
                 if owned:stage,reason,attributed='EXECUTED',None,True
                 elif not idea:
                     reason=missing_plan(d,z,int(side))

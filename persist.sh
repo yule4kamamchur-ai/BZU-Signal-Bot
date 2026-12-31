@@ -10,6 +10,14 @@ next=$(git commit-tree "$tree" -p "$parent" -m "ZenAlgo PAPER cycle [skip ci]")
 # A lost acknowledgement must not create another ledger commit. A concurrent
 # writer must never be overwritten. Retry the same object only on our parent.
 ref=refs/heads/zenalgo-state
+# Overlap read-only observation with publication. The next scan still waits
+# for a successful ledger push and a completed observer. No second writer.
+observer=''
+if [[ "${GITHUB_JOB:-}" == continue-paper && "${1:-}" != --final ]]; then
+  bash zenalgo_observe.sh </dev/null &
+  observer=$!
+  trap 'wait "$observer" || true' EXIT
+fi
 published=false
 for delay in 0 3 10 25; do
   if (( delay )); then sleep "$delay"; fi
@@ -39,6 +47,7 @@ if [[ "${GITHUB_REF:-}" == refs/heads/main && "${GITHUB_JOB:-}" == scan ]]; then
       git push origin "$expected:refs/tags/$name" || return 1
     fi
   }
+  pin_backup moon-core8-pre-d3ccac1 backup/moon-core8-d3ccac1 d3ccac112e6abf0f2cd2a338bc1d19558eb3921c || echo "::warning::Check Core 8 backup tag"
   pin_backup moon-core7-pre-bf38575 backup/moon-core7-bf38575 bf385759cae901899b1b043fc680d23f89e4932b || echo "::warning::Check Core 7 backup tag"
   pin_backup moon-core6-pre-ddf9b8c backup/moon-core6-ddf9b8c ddf9b8cbe4048fd808641bbda2969cf614b6d905 || echo "::warning::Check Core 6 backup tag"
   pin_backup moon-core4-pre-4bfa5fb backup/moon-core4-4bfa5fb 4bfa5fb87acba696f2f64fb71e49dbc4a233d072 || echo "::warning::Check Core 4 backup tag"
@@ -48,6 +57,7 @@ if [[ "${GITHUB_REF:-}" == refs/heads/main && "${GITHUB_JOB:-}" == scan ]]; then
   pin_backup rollback-bzu-v2-d45ff44 backup/bzu-v2-code-d45ff44 d45ff441656770561a829e3509d9bb43ecbdb433 || echo "::warning::Check code backup tag"
   pin_backup rollback-bzu-v2-d45ff44-state backup/bzu-v2-state-e417669 e41766943934e01eb54afc218a5f3b013ae09725 || echo "::warning::Check ledger backup tag"
 fi
-if [[ "${GITHUB_JOB:-}" == continue-paper && "${1:-}" != --final ]]; then
-  bash zenalgo_observe.sh
+if [[ -n "$observer" ]]; then
+  trap - EXIT
+  wait "$observer"
 fi
