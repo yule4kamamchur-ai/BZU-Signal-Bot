@@ -1,0 +1,170 @@
+{
+  "schema": 1,
+  "as_of": "2026-12-31T18:49:00Z",
+  "active_main": "e36cbf707e3f763129a24cb88cfa55d947a65ed0",
+  "integration_base": "c910244c420c69132b7245d2594cba926a1b043b",
+  "preceding_drafts": [
+    {
+      "pr": 48,
+      "sha": "a1df0231c0a3ea67261921c30edafb00285d320e",
+      "ci": "52975905371"
+    },
+    {
+      "pr": 49,
+      "sha": "5c2899b5cf2711ecf9e94510e0f08ba0d3834149",
+      "ci": "52980413564"
+    },
+    {
+      "pr": 50,
+      "sha": "c910244c420c69132b7245d2594cba926a1b043b",
+      "ci": "53017631489"
+    }
+  ],
+  "method": "Each direction is separately tracked by implementation, test, integration, activation, PAPER, independent validation and explicit unclosed criteria. An unverified criterion is not a zero-quality claim. No compound percentage. Full readiness requires ALL six status axes and acceptance evidence; PASS_CI only means hosted draft verification, not validation or deployment. No changes to actual ledger, active revision, assets, or risk.",
+  "tasks": [
+    {
+      "id": 1,
+      "name": "Real Delta / OI",
+      "implementation": "PARTIAL",
+      "evidence": "PR48–50: джерела, дедуплікація, час доступності",
+      "test": "PASS_CI",
+      "integration": "DRAFT_STACK_OR_RESEARCH; not merged",
+      "activation": "NOT_ACTIVATED",
+      "paper": "NOT_VERIFIED_FOR_DRAFT",
+      "independent": "INSUFFICIENT",
+      "remaining": "Строгий M1/M5/Δ14/CVD, повнота OI, причинні ревізії після рестарту; після ON порівняти зі свідченнями 16 циклів"
+    },
+    {
+      "id": 2,
+      "name": "Setup Memory",
+      "implementation": "PARTIAL",
+      "evidence": "PR49: повторний дотик, receipt після відмови",
+      "test": "PASS_CI",
+      "integration": "DRAFT_STACK_OR_RESEARCH; not merged",
+      "activation": "NOT_ACTIVATED",
+      "paper": "NOT_VERIFIED_FOR_DRAFT",
+      "independent": "INSUFFICIENT",
+      "remaining": "Одна послідовність серед 32 закриттів; перевірити шлях дотик → реакція → каскад → новий BBO → відкриття; 30/15/15 незалежних подій"
+    },
+    {
+      "id": 3,
+      "name": "Entry Blockers",
+      "implementation": "PARTIAL",
+      "evidence": "PR48/49 журнал; 2 262 receipts; 12 пізніх NO_STRUCTURE збігів",
+      "test": "PASS_CI",
+      "integration": "DRAFT_STACK_OR_RESEARCH; not merged",
+      "activation": "NOT_ACTIVATED",
+      "paper": "NOT_VERIFIED_FOR_DRAFT",
+      "independent": "INSUFFICIENT",
+      "remaining": "Перевірити якісні альтернативи та реальну частку корисних/шкідливих відмов без підгонки; не називати модельні входи PAPER"
+    },
+    {
+      "id": 4,
+      "name": "Fast Execution",
+      "implementation": "PARTIAL",
+      "evidence": "PR49 локальна оптимізація і спостерігач; 9A runtime не активований",
+      "test": "PASS_CI",
+      "integration": "DRAFT_STACK_OR_RESEARCH; not merged",
+      "activation": "NOT_ACTIVATED",
+      "paper": "NOT_VERIFIED_FOR_DRAFT",
+      "independent": "FAIL_ACTIVE",
+      "remaining": "52.294 s між спостереженнями; 2–3 s реальні прямі перевірки через handoff і відкриття, не preview"
+    },
+    {
+      "id": 5,
+      "name": "10 незалежних стратегій",
+      "implementation": "PARTIAL",
+      "evidence": "Нативні route audits; груповані фактори 229 immutable snapshots",
+      "test": "PASS_RESEARCH",
+      "integration": "DRAFT_STACK_OR_RESEARCH; not merged",
+      "activation": "NOT_ACTIVATED",
+      "paper": "NOT_VERIFIED_FOR_DRAFT",
+      "independent": "INSUFFICIENT",
+      "remaining": "Власні causal умови, дійсні заміщення, незалежний rank/portfolio на достатній вибірці"
+    },
+    {
+      "id": 6,
+      "name": "Five Elements",
+      "implementation": "PARTIAL",
+      "evidence": "Оцінка п’яти факторів: 36/112 повний комплект",
+      "test": "PASS_RESEARCH",
+      "integration": "DRAFT_STACK_OR_RESEARCH; not merged",
+      "activation": "NOT_ACTIVATED",
+      "paper": "NOT_VERIFIED_FOR_DRAFT",
+      "independent": "INSUFFICIENT",
+      "remaining": "Обидві гілки та часово синхронізовані реальні фактори; out-of-sample"
+    },
+    {
+      "id": 7,
+      "name": "Momentum",
+      "implementation": "PARTIAL",
+      "evidence": "Вікна 1/2/3/5: 180d M5 proxy, не фактична M1 tape+OI",
+      "test": "PASS_RESEARCH",
+      "integration": "DRAFT_STACK_OR_RESEARCH; not merged",
+      "activation": "NOT_ACTIVATED",
+      "paper": "NOT_VERIFIED_FOR_DRAFT",
+      "independent": "INSUFFICIENT",
+      "remaining": "Синхронна M1+OI, витрати, незалежні часові відрізки, не markout-only"
+    },
+    {
+      "id": 8,
+      "name": "Market Regime",
+      "implementation": "PARTIAL",
+      "evidence": "PR49 теги; 16/16 одна BTC_UP_ALT_UP",
+      "test": "PASS_CI",
+      "integration": "DRAFT_STACK_OR_RESEARCH; not merged",
+      "activation": "NOT_ACTIVATED",
+      "paper": "NOT_VERIFIED_FOR_DRAFT",
+      "independent": "INSUFFICIENT",
+      "remaining": "Достатня різноманітність trend/range/transition і незалежна оцінка"
+    },
+    {
+      "id": 9,
+      "name": "21 моделі ZenAlgo",
+      "implementation": "PARTIAL",
+      "evidence": "13 PARTIAL / 8 APPROXIMATION / 0 VERIFIED vendor originals",
+      "test": "PASS_INTERNAL",
+      "integration": "DRAFT_STACK_OR_RESEARCH; not merged",
+      "activation": "NOT_ACTIVATED",
+      "paper": "NOT_VERIFIED_FOR_DRAFT",
+      "independent": "INSUFFICIENT",
+      "remaining": "Первинні офіційні формули/числа, прогрів, MTF, причинні маркери; без вигадування закритих формул"
+    },
+    {
+      "id": 10,
+      "name": "Position management",
+      "implementation": "PARTIAL",
+      "evidence": "PR50 terminal excursion/closed net; 23 STOP у базі",
+      "test": "PASS_CI",
+      "integration": "DRAFT_STACK_OR_RESEARCH; not merged",
+      "activation": "NOT_ACTIVATED",
+      "paper": "NOT_VERIFIED_FOR_DRAFT",
+      "independent": "INSUFFICIENT",
+      "remaining": "Актуальна незмінність ledger, підтвердження покращення INVALIDATED/BE/Profit Lock; не змінювати SL/TP"
+    },
+    {
+      "id": 11,
+      "name": "Бектести",
+      "implementation": "PARTIAL",
+      "evidence": "PR50 causal bar-open and first valid; historical M5 360d, M1 ~43h",
+      "test": "PASS_CI",
+      "integration": "DRAFT_STACK_OR_RESEARCH; not merged",
+      "activation": "NOT_ACTIVATED",
+      "paper": "NOT_VERIFIED_FOR_DRAFT",
+      "independent": "INSUFFICIENT",
+      "remaining": "Багатомісячна синхронна tape/OI/BBO відсутня; causal walk-forward, replacement і stress; усі припущення окремо"
+    },
+    {
+      "id": 12,
+      "name": "Графіки",
+      "implementation": "PARTIAL",
+      "evidence": "PR49 browser CI, PR50 decision timestamp/closed net fix",
+      "test": "PASS_CI",
+      "integration": "DRAFT_STACK_OR_RESEARCH; not merged",
+      "activation": "NOT_ACTIVATED",
+      "paper": "NOT_VERIFIED_FOR_DRAFT",
+      "independent": "INSUFFICIENT",
+      "remaining": "Піксельна/еталонна звірка фактичного vendor origin, реальні події і dashboard після ON"
+    }
+  ]
+}

@@ -1,5 +1,6 @@
 """MOON decision journal. Only the existing PAPER owner can size, fill or exit."""
 from copy import deepcopy
+import os
 from math import isfinite
 import zenalgo_config as C
 from zenalgo_systems import zone_side_ok, setup_time
@@ -148,7 +149,12 @@ def intermediate(a,b,latest,now,receipt):
         hit=True;touch_at=a['consumed_touch']=a['fast_touch']
     reaction=(b.c-b.o)*s>0 and s*(b.c-z['hi' if s>0 else 'lo'])>=0
     flow=None
-    if receipt and receipt.get('valid') and not receipt.get('disputed') and receipt['at']==b.t+60 and receipt.get('recovered_at',0)<=b.t+60 and (
+    # Historical proof must be available at the asserted close, not merely
+    # have an early tape receipt. The opt-in guard does not alter current-scan proof.
+    known=receipt.get('known_ms') if receipt else None
+    causal=(os.environ.get('MOON_CAUSAL_INTERMEDIATE_FLOW')!='1' or
+            (type(known) in (int,float) and isfinite(known) and 0<known<=(b.t+60)*1000))
+    if causal and receipt and receipt.get('valid') and not receipt.get('disputed') and receipt['at']==b.t+60 and receipt.get('recovered_at',0)<=b.t+60 and (
             receipt.get('flow_received_ms') is not None and receipt['flow_received_ms']<=(b.t+60)*1000):
         flow=receipt['delta']*s>0
     # Only the price and M1 flow existed at this close. Never copy the newer OI,

@@ -288,4 +288,6 @@ def extended(d,f,history,flow):
         out['Engine'][key].update(tape_delta_vote=tape_vote,tape_oi_vote=tag_vote,tape_score=verified_score)
     # Separate mathematical diagnostics from the established routing votes.
     for name,value in out.items():metric(name)['research_v2']=value
+    from zenalgo_indicator_diagnostics import attach
+    attach(d, f)
     return out

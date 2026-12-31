@@ -5,6 +5,7 @@ from pathlib import Path
 import zenalgo_config as C
 from zenalgo_engine import size
 from zenalgo_systems import zone_side_ok,in_zone_range
+from zenalgo_route_retry import newer_alternatives
 
 
 def measured_pressure(flow,tape,delta):
@@ -160,7 +161,8 @@ def final_plan(state,k,d,q,free,at,bar_close,atr):
     book=state.get('scenarios',{}).get(k,{})
     checks=[]
     d['plan_checks']=checks
-    for original in [d]+d.get('alternatives',[]):
+    newer=newer_alternatives(d,state['used'].get(k),d['trigger_bar'])
+    for original in [d]+(newer if newer is not None else d.get('alternatives',[])):
         plan=dict(original)
         z=plan['zone']
         check=dict(system=plan['system'],family=plan['family'],side=plan['side'],zone=z,
@@ -204,6 +206,7 @@ def final_plan(state,k,d,q,free,at,bar_close,atr):
         proof=dict(at=at,via=q.get('via'),exchange=q['asof'],received=q['received'],bid=q['bid'],ask=q['ask'],
                    price=q['price'],age_ms=round(1000*(at-q['asof'])),basis=d['core']['basis'],
                    score=d['core']['scores'][str(s)],sequence=a['setup_id'] if certified else None)
+        if newer is not None:proof['used_route_retry']=True
         proof['fallback_reason']=d['core'].get('fallback_reason')
         if d['core'].get('measured'):proof['measured']=dict(d['core']['measured'])
         proof['flow_minutes']=d['core'].get('minutes')

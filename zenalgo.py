@@ -1,6 +1,7 @@
 """One atomic, restartable PAPER cycle. No account, keys or order API."""
 import argparse, os
 from zenalgo_core import flow_review, refresh, final_plan
+from zenalgo_route_retry import newer_alternatives
 from zenalgo_data import enrich, load_watch, read_tape
 from zenalgo_evidence import evidence, record as record_evidence
 from zenalgo_fast import verified, reconcile
@@ -52,7 +53,8 @@ def snapshot(d):
 def advance(p,k,q,feed,trail,manual,fast=(),prior_trail=None):
     since = p["checked"]
     start_clock=time.monotonic()
-    pending = feed.settlements(k,since)
+    pending = [(at,rate) for at,rate in feed.settlements(k,since)
+               if at>=p.get('opened',since)]
     if type(feed) is Market:
         feed.funding_ms[k]=round(1000*(time.monotonic()-start_clock),2)
     # Revisit the previous, then-unfinished minute, except the entry minute.
@@ -213,6 +215,7 @@ def cycle(state, feed, manual=None, *, handoff=False):
     for k,d in sorted(rows.items(),key=readiness,reverse=True):
         trigger=d.get("trigger_bar",d["bar"])
         setup=d.get("setup_bar",trigger)
+        newer=newer_alternatives(d,state["used"].get(k),trigger)
         if k in positions:
             d.update(status="IN_TRADE")
         elif d["status"]=="READY":
@@ -222,7 +225,7 @@ def cycle(state, feed, manual=None, *, handoff=False):
             at=time.time() if type(feed) is Market else feed.now
             if type(feed) is Market and quality(d,at)['quality']!='OK':
                 d.update(status="WAIT_CONFIRM",reason="DATA_QUALITY")
-            elif k in closed or state["used"].get(k)==setup:
+            elif k in closed or (state["used"].get(k)==setup and not newer):
                 d.update(status="WAIT_CONFIRM",reason="USED")
             elif feed.now-trigger-(60 if "trigger_bar" in d else C.BAR_SECONDS)>C.SIGNAL_AGE:
                 d.update(status="WAIT_CONFIRM",reason="STALE_SIGNAL")
@@ -241,9 +244,9 @@ def cycle(state, feed, manual=None, *, handoff=False):
                     if not p:
                         d.update(status="WAIT_CONFIRM",reason=why);continue
                     setup=d["setup_bar"]
-                else:p = size(d,entry_quote,free)
+                else:p = None if newer is not None else size(d,entry_quote,free)
                 if not p:
-                    for alt in d.get("alternatives",[]):
+                    for alt in (newer if newer is not None else d.get("alternatives",[])):
                         if state["used"].get(k)==alt.get("setup_bar"):
                             continue
                         candidate=size(alt,quotes[k],free)

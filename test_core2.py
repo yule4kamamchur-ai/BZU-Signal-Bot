@@ -31,7 +31,7 @@ class Core2(unittest.TestCase):
                     dict(market_state='RANGE',data_quality=dict(quality='OK')),3)
             a['fast_touch']=119.5
             b=Bar(180,100+side,102 if side>0 else 99,101 if side>0 else 98,100+2*side,20)
-            intermediate(a,b,240,301,dict(valid=True,at=240,delta=side,flow_received_ms=239990))
+            intermediate(a,b,240,301,dict(valid=True,at=240,delta=side,flow_received_ms=239990,known_ms=240000))
             self.assertEqual(a['confirmation_timestamps'],dict(touch=119.5,reaction=240,flow=240))
             self.assertEqual(a['flow_close'],240)
             advance_setup(a,303,240,100,False,True,True,True,[],True,True)
