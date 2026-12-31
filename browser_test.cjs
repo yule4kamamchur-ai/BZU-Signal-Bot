@@ -16,6 +16,9 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
  data.cm_slot.active_positions=[x];data.zen.positions[k]={...x,opened:now/1000,sl:x.stop,
     signal:{system:'Five Elements',family:'TV',geometry:{points:[[data.zen.rows[k].chart.at(-5)[0],entry*.96,'X'],[data.zen.rows[k].chart.at(-3)[0],entry*1.02,'A'],[data.zen.rows[k].chart.at(-1)[0],entry,'B']],grid:[entry*1.005,entry,entry*.995],targets:[entry*1.04]}}};
  const link=data.zen.rows.LINK_USDT;
+ const obs=link.suite.curves.Waves.at(-3)[0];
+ link.suite.curves['Basis Z']=[[obs,1.5]];
+ link.suite.curves['Delta Z']=[[obs,-1.2]];
  const zone={name:'D VWAP',lo:link.price,hi:link.price};
  link.scenario={setup_id:'test-cv',strategy_id:'Five Elements',signal_family:'CV',direction:1,zone,
     created_at:link.trigger_bar,expires_at:link.trigger_bar+900,invalidation_level:link.price*.99,
@@ -63,12 +66,17 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
   await l.click();assert.notEqual(await l.getAttribute('aria-pressed'),v);await l.click();
  }
  await page.click('[data-symbol="LINK_USDT"]');
- await page.click('#systems summary');
- for(const system of ['Avenger Flow','Sniper Entry','Five Elements','Market Regime','Breakout Expansion']){
-   assert.ok((await page.locator('#systems').innerText()).includes(system));
+ // The compact MOON card keeps these populated but intentionally off screen.
+ for(const sel of ['#systems','#details','.bz-score','#moon-thesis']){
+   assert.equal(await page.locator(sel).count(),1);
+   assert.equal(await page.locator(sel).isVisible(),false);
  }
- assert.match(await page.locator('.bz-score').innerText(),/LONG \d+\/100.*SHORT \d+\/100/s);
- const thesis=await page.locator('#moon-thesis').innerText();
+ assert.equal(Object.keys(link.suite.routes).length,10);
+ for(const system of Object.keys(link.suite.routes)){
+   assert.ok((await page.locator('#systems').textContent()).includes(system));
+ }
+ assert.match(await page.locator('.bz-score').textContent(),/LONG \d+\/100.*SHORT \d+\/100/s);
+ const thesis=await page.locator('#moon-thesis').textContent();
  assert.match(thesis,/Ринок/);
  assert.match(thesis,/виміряно 3\/5/);
  assert.match(thesis,/Δ14 \?/);
@@ -86,6 +94,9 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
  await page.click('#ha-switch');
  assert.match(await page.locator('#ohlc').innerText(),/HA ·/);
  await page.click('#ha-switch');
+ await page.selectOption('#indicator-select','Squeeze');
+ assert.match(await page.locator('#indicator-caption').textContent(),/Базис Z і Δ угод Z/);
+ assert.match(await page.locator('#pane-values').textContent(),/Базис Z .*Δ угод Z/);
  await page.selectOption('#indicator-select','Waves');
  assert.match(await page.locator('#indicator-caption').innerText(),/Waves/);
  assert.ok(await page.locator('#ms-chart canvas').count()>=4);
