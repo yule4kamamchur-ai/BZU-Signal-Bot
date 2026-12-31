@@ -1,0 +1,17 @@
+const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
+const s=fs.readFileSync('multi_scanner.js','utf8');
+const fn=s.slice(s.indexOf('  function positionReviewFields('),s.indexOf('  function renderSelectedPanel('));
+const ctx={fmt:(x,n)=>x.toFixed(n)};vm.createContext(ctx);vm.runInContext(fn,ctx);
+const p={position_review:{schema:2,price:{exchange_at:100,status:'CRITICAL_STOP',stop_distance_pct:.10,net_r:-.85},missing:['TAPE_LOW_COUNT','OI_VOTE_MISSING']}};
+const map=(r)=>Object.fromEntries(r);
+let x=map(ctx.positionReviewFields(p,102));
+assert.equal(x['Оцінка ціни · останній знімок'],'Критично: біля SL');
+assert.equal(x['Відстань до чинного SL'],'0.10%');
+assert.equal(x['Оцінка чистого R'],'-0.85 R');
+assert.equal(x['Бракує підтвердження'],'мало угод у M1 · немає підтвердження Δ/OI');
+x=map(ctx.positionReviewFields(p,191));assert.equal(x['Оцінка ціни · останній знімок'],'Дані несвіжі');assert.ok(!('Відстань до чинного SL' in x));
+x=map(ctx.positionReviewFields(p,99));assert.equal(x['Оцінка ціни · останній знімок'],'Дані несвіжі');
+p.position_review.price.status='PROTECTED_STOP_TOUCHED';
+assert.equal(map(ctx.positionReviewFields(p,102))['Оцінка ціни · останній знімок'],'Котирування торкнулося захисного SL');
+assert.equal(ctx.positionReviewFields({}).length,0);
+console.log('Position review UI: validated price, stale/future, missing evidence, protected stop, OFF');

@@ -93,6 +93,14 @@ def advance(p,k,q,feed,trail,manual,fast=(),prior_trail=None):
                 # Only later quotes or this close can hit the upgraded stop.
                 b=replace(b,o=b.c,l=b.c) if p['side']>0 else replace(b,o=b.c,h=b.c)
         last_close = b.t+60 == feed.now//60*60
+        if current and os.environ.get('MOON_SNAPSHOT_BBO_PROTECTION')=='1':
+            from zenalgo_position_review import snapshot_protection
+            guarded=snapshot_protection(p,q,b,time.time() if type(feed) is Market else feed.now,
+                                        manual=manual)
+            if guarded is True:return True
+            if guarded is False:
+                mark_excursions(p,b)
+                continue
         if manage(p,q,b,trail if last_close else None,manual and current,
                   protect=not current):
             return True

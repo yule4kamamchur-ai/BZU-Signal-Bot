@@ -1,3 +1,4 @@
+require('./test_position_review_ui.cjs');
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
 const data=JSON.parse(fs.readFileSync(process.argv[2]));
 const html=fs.readFileSync('index.html','utf8');
