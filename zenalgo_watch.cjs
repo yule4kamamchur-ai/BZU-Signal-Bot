@@ -56,6 +56,40 @@ function gapTracker(state){
   }
   return {receive,summary:()=>({lastVerified,fullGapMs:percentiles(gaps),handoffMs:bridges})};
 }
+// CORE10 optional telemetry: preserve the most recent clock of the same
+// active position. A replay or funding-pending sample never seeds direct time.
+function directGapSeed(state,field,now){
+  const names={lastDirect:'observer_resume_direct',lastObserved:'observer_resume_observed'};
+  if(!names[field])return {};
+  const result={};
+  for(const clock of [state[names[field]],state.watch?.stats?.[field]]){
+    if(!clock||typeof clock!=='object')continue;
+    for(const [k,r] of Object.entries(clock)){
+      const p=state.positions[k];
+      if(!r||!p||!Number.isSafeInteger(p.opened*1000)||!Number.isSafeInteger(p.opened)||p.opened<=0||
+         r.opened!==p.opened||!Number.isSafeInteger(r.at)||
+         r.at<=p.opened*1000||r.at>now||r.at<=(result[k]?.at||0))continue;
+      result[k]={opened:p.opened,at:r.at};
+    }
+  }
+  return result;
+}
+// Unlike legacy coverage (a submitted BBO), this requires a *new direct
+// worker acknowledgement* carrying an executable quote no older than 2 s.
+// Replayed history and funding-pending samples are intentionally excluded.
+function surveyDirect(stats,positions,direct,now){
+  for(const [k,p] of Object.entries(positions)){
+    const a=(stats.directCoverage??={})[k]??={opened:p.opened,checks:0,missing:0,maxGap:0};
+    const v=direct[k];
+    const fresh=v&&Number.isSafeInteger(p.opened)&&p.opened>0&&Number.isSafeInteger(p.opened*1000)&&
+      v.opened===p.opened&&Number.isSafeInteger(v.at)&&Number.isSafeInteger(v.exchange)&&
+      v.at>(a.last||0)&&p.opened*1000<v.exchange&&v.exchange<=v.at&&v.at<=now&&now-v.exchange<=2000;
+    if(a.last)a.maxGap=Math.max(a.maxGap,now-a.last);
+    a.last=now;a.checks++;
+    if(!fresh)a.missing++;
+  }
+}
+
 // Retire only the checked setup. A price on the executable side can cross
 // invalidation before the last trade changes. Preserve its exchange time.
 function bookInvalidation(events,plan,ack){
@@ -174,12 +208,15 @@ function observe(state,until,path){
   const firstSeen=new Set();
   const priorChecks=state.watch?.stats?.priceChecks||{};
   // Do not seed direct-only handoff gaps from a buffered replay.
+  const strictContinuity=process.env.MOON_FAST_CONTINUITY_ENABLED==='1';
+  const direct={};
+  const clockLimit=state.updated*1000;
   const liveTracker=gapTracker({...state,observer_resume:{},watch:{stats:{
-    lastVerified:state.watch?.stats?.lastDirect||{}}}});
+    lastVerified:strictContinuity?directGapSeed(state,'lastDirect',clockLimit):state.watch?.stats?.lastDirect||{}}}});
   // Observation continuity includes funding-pending samples. These must never
   // advance the separate executable tracker or authorize proposals.
   const observed=gapTracker({...state,observer_resume:{},watch:{stats:{
-    lastVerified:state.watch?.stats?.lastObserved||{}}}});
+    lastVerified:strictContinuity?directGapSeed(state,'lastObserved',clockLimit):state.watch?.stats?.lastObserved||{}}}});
   // Stop the auxiliary socket only after the new observer has started.
   const prior=state.watch?.parent;
   if(Number.isSafeInteger(prior)){
@@ -226,6 +263,8 @@ function observe(state,until,path){
           delete ack.replayed_at;
         }else{
           liveTracker.receive(ack.k,ack.at);
+          if(strictContinuity&&state.positions[ack.k])
+            direct[ack.k]={opened:state.positions[ack.k].opened,at:ack.at,exchange:ack.at-ack.age};
           liveAges.push(ack.age);
           processing.push(Math.max(0,Date.now()-ack.at));
         }
@@ -310,6 +349,7 @@ function observe(state,until,path){
     if(!stats.lastSurvey||now-stats.lastSurvey>=1900){
       stats.lastSurvey=now;
       surveyPlans(stats,plans,now);
+      if(strictContinuity)surveyDirect(stats,state.positions,direct,now);
       for(const k of symbols.filter(monitored)){
         const a=(stats.coverage??={})[k]??={checks:0,missing:0};
         a.checks++;
@@ -361,7 +401,7 @@ function observe(state,until,path){
     process.exit(0);
   },Math.max(1,until-Date.now()));
 }
-module.exports={bookInvalidation,gapTracker,recordHour,surveyPlans,recorder,spotTrades,observe,percentiles};
+module.exports={bookInvalidation,gapTracker,recordHour,surveyPlans,recorder,spotTrades,observe,percentiles,directGapSeed,surveyDirect};
 if(require.main===module){
   const state=JSON.parse(fs.readFileSync(process.argv[2]));
   observe(state,Math.min(Date.now()+120000,(state.updated+state.interval-1)*1000),process.argv[3]);

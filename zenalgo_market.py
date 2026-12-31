@@ -1,6 +1,8 @@
 """Public MEXC GETs only. One Market instance per cycle."""
 import json
 import math
+import os
+from decimal import Decimal, InvalidOperation
 import time
 from urllib.error import HTTPError
 from urllib.parse import urlencode
@@ -14,6 +16,36 @@ def positive(x):
     if not math.isfinite(x) or x<=0:
         raise ValueError("missing positive market value")
     return x
+
+
+SETTLEMENT_DEDUP_FLAG='MOON_SETTLEMENT_DEDUP'
+
+
+def normalized_settlements(rows,since,now):
+    """Return each exact provider settlement once; ambiguous evidence is unknown.
+
+    This is opt-in until reviewed. Owner cursors use whole seconds, so even
+    two distinct millisecond events in the same cursor second are ambiguous.
+    Duplicate identical timestamp/rate rows are idempotent, but contradictory
+    rates are never guessed/averaged. No network or ledger mutation here.
+    """
+    seen={}
+    for row in rows:
+        try:
+            raw=Decimal(str(row['settleTime']))
+            if not raw.is_finite() or raw!=raw.to_integral_value() or raw<=0:raise ValueError('invalid settlement time')
+            timestamp=int(raw);second=timestamp//1000
+            if not since<second<=now:continue
+            rate=Decimal(str(row['fundingRate']))
+            if not rate.is_finite() or not math.isfinite(float(rate)):raise ValueError('invalid settlement rate')
+        except (KeyError,TypeError,ValueError,OverflowError,InvalidOperation) as exc:
+            raise ValueError('invalid funding settlement evidence') from exc
+        previous=seen.get(second)
+        item=(timestamp,rate)
+        if previous is not None and previous!=item:
+            raise ValueError('conflicting funding settlement at '+str(second))
+        seen[second]=item
+    return [(second,float(item[1])) for second,item in sorted(seen.items())]
 
 
 class Market:
@@ -147,5 +179,7 @@ class Market:
                         page_size=C.FUNDING_PAGE)["resultList"]
         if not rows or min(int(r["settleTime"])//1000 for r in rows)>since:
             raise ValueError("missing funding history "+k)
+        if os.getenv(SETTLEMENT_DEDUP_FLAG)=='1':
+            return normalized_settlements(rows,since,self.now)
         return sorted((int(r["settleTime"])//1000,float(r["fundingRate"])) for r in rows
                       if since<int(r["settleTime"])//1000<=self.now)
