@@ -1,4 +1,5 @@
 """BZU's transparent PAPER adaptation. No external order or account access."""
+import os
 from datetime import datetime
 from zoneinfo import ZoneInfo
 from statistics import mean,pstdev
@@ -7,7 +8,7 @@ from zenalgo_frames import roll,composite
 from zenalgo_delta import split,delta
 from zenalgo_profile import Profile
 from zenalgo_vwap import weighted
-from zenalgo_fvg import gaps
+from zenalgo_fvg import gaps,active_gaps
 from zenalgo_channel import swings,channel
 from zenalgo_oi import classify
 
@@ -108,10 +109,20 @@ def zones(d,f,s):
     result=[]
     def add(name,lo,hi=None):
         result.append(dict(name=name,lo=lo,hi=lo if hi is None else hi,fresh=False))
-    for tf,gs in (("M15",gaps(f["m15"])),("H1",d["fvg"])):
-        for lo,hi,side in gs:
-            if side==s:
-                add(tf+" FVG",lo,hi)
+    if os.environ.get('MOON_CAUSAL_FVG_REACTION')=='1':
+        # A gap is available only after its third formation bar closes. The
+        # formation bar itself cannot be the subsequent retest. Keep both
+        # existing timeframe sources, prices, vector and fill predicates.
+        for tf,key,seconds in (("M15","m15",900),("H1","h1",3600)):
+            for lo,hi,side,t in active_gaps(f[key]):
+                if side==s:
+                    add(tf+" FVG",lo,hi)
+                    result[-1]['known_at']=t+seconds
+    else:
+        for tf,gs in (("M15",gaps(f["m15"])),("H1",d["fvg"])):
+            for lo,hi,side in gs:
+                if side==s:
+                    add(tf+" FVG",lo,hi)
     for name,x in d["vwap"]["anchors"].items():
         add(name+" VWAP",x)
     for k in ("POC","VAH","VAL"):
@@ -148,7 +159,10 @@ def in_zone_range(z,radius,*prices):
 
 def reaction(z,a,b,s,r):
     edge=z["hi"] if s>0 else z["lo"]
-    hit=(b.l<=z["hi"]+r and b.h>=z["lo"]-r) or (a.l<=z["hi"]+r and a.h>=z["lo"]-r)
+    def touches(bar):
+        return (('known_at' not in z or bar.t>=z['known_at']) and
+                bar.l<=z["hi"]+r and bar.h>=z["lo"]-r)
+    hit=touches(b) or touches(a)
     return hit and (b.c-edge)*s>=-r*0.25 and (b.c-b.o)*s>=0
 
 

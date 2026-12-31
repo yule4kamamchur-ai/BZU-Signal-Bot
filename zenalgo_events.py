@@ -100,6 +100,8 @@ def squeeze_pair(curves):
 
 def journal(state,k,d,f,now):
     suite=d['suite'];mods=suite['modules'];bars=f['m5']
+    from zenalgo_indicator_diagnostics import attach_five_sources
+    attach_five_sources(d,state['measurements'][k],now,f)
     def metrics(name):return mods[name]['metrics']
     mfi=money_flow(bars)[-SUITE_SERIES_LENGTH:]
     suite['curves']['MFI']=mfi

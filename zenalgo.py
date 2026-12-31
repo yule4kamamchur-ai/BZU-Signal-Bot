@@ -50,7 +50,22 @@ def snapshot(d):
                                        "proof","system","family","engine","abc","target_source","net_rr","price","near","daily","bar","status","reason","reject","geometry","trigger_bar","grid","sl","tp")}
 
 
-def advance(p,k,q,feed,trail,manual,fast=(),prior_trail=None):
+def advance(p,k,q,feed,trail,manual,fast=(),prior_trail=None,*,owner_tick=None,owner_at_ms=None):
+    from zenalgo_close_chronology import enabled as chronology_enabled, record as record_chronology
+    want_chronology=chronology_enabled()
+    owner_mode=owner_tick is not None or owner_at_ms is not None
+    if owner_mode:
+        from zenalgo_owner_management import OwnerReplayFeed,enabled as management_enabled
+        if (not management_enabled() or type(feed) is not OwnerReplayFeed or manual or fast or
+                not feed.accepts(k,p,owner_tick,owner_at_ms)):
+            raise ValueError("owner replay not authorized")
+        # Preserve real original executable BBO, never a stale midpoint.
+        q=dict(q,bid=owner_tick[2],ask=owner_tick[3],price=sum(owner_tick[2:])/2)
+    def owner_clock():
+        if owner_mode:return owner_at_ms/1000.
+        return time.time() if type(feed) is Market else feed.now
+    def annotate_terminal(basis,**details):
+        record_chronology(p,basis,owner_clock(),**details)
     since = p["checked"]
     start_clock=time.monotonic()
     pending = [(at,rate) for at,rate in feed.settlements(k,since)
@@ -61,12 +76,15 @@ def advance(p,k,q,feed,trail,manual,fast=(),prior_trail=None):
     start = max((p.get("opened",since)+59)//60*60, since//60*60)
     count = (feed.now//60*60-start)//60
     bars = feed.bars(k,60,count) if count>0 else []
+    bars_known_at=(feed.bars_known_at if owner_mode else owner_clock()) if want_chronology and count>0 else None
     if len(bars)!=max(0,count):
         raise ValueError("incomplete position replay")
     x = q["price"]
     # The entry minute is never replayed as a whole. Only post-fill quotes qualify.
     early=[e for e in fast if e['tick'][0]<min(start,feed.now//60*60)*1000]
-    if early and reconcile(p,q,early,prior_trail):return True
+    if early and reconcile(p,q,early,prior_trail):
+        if want_chronology:annotate_terminal('VERIFIED_BBO',event=(p.get('fast_events') or [None])[-1])
+        return True
     for b in bars+[Bar(feed.now,x,x,x,x,0)]:
         while pending and pending[0][0]<=b.t:
             at,rate = pending.pop(0)
@@ -85,16 +103,60 @@ def advance(p,k,q,feed,trail,manual,fast=(),prior_trail=None):
                 p.update(sl=old,stop_reason=saved[2])
                 actions=[]
         previous_reason=p['stop_reason']
-        if actions and reconcile(p,q,actions,prior_trail,None if current else b):return True
+        if actions and reconcile(p,q,actions,prior_trail,None if current else b):
+            if want_chronology:annotate_terminal('VERIFIED_BBO',event=(p.get('fast_events') or [None])[-1])
+            return True
         if old!=p['sl']:
             if current:
-                p['fast_partial']=[minute,old,previous_reason]
+                previous=p.get('fast_partial')
+                # Optional same-owner replay never overwrites the earliest
+                # pre-upgrade SL of this minute with a newer protected SL.
+                preserve=(os.environ.get('MOON_FAST_OWNER_ENABLED')=='1' and
+                          os.environ.get('MOON_FAST_OWNER_MANAGEMENT_ENABLED')=='1' and
+                          isinstance(previous,list) and len(previous)==3 and previous[0]==minute)
+                if not preserve:p['fast_partial']=[minute,old,previous_reason]
             else:
                 # Only later quotes or this close can hit the upgraded stop.
                 b=replace(b,o=b.c,l=b.c) if p['side']>0 else replace(b,o=b.c,h=b.c)
         last_close = b.t+60 == feed.now//60*60
+        if current and owner_mode:
+            # Native closed bars and settlement prefix have already run above.
+            # Exactly one apply on the direct executable quote. No subsequent
+            # midpoint manage or normal snapshot guard on this same point.
+            from zenalgo_fast import apply
+            previous=p['sl'];previous_reason=p['stop_reason']
+            event=apply(p,q,owner_tick,trail)
+            p['owner_last_bbo_ms']=owner_tick[0]
+            p['owner_last_received_ms']=owner_tick[1]
+            p['checked']=feed.now
+            if event:
+                p.setdefault('fast_events',[]).append(event)
+                if event['terminal']:
+                    if want_chronology:annotate_terminal('VERIFIED_BBO',event=event)
+                    return True
+                saved=p.get('fast_partial')
+                if p['sl']!=previous and not (isinstance(saved,list) and len(saved)==3 and saved[0]==minute):
+                    p['fast_partial']=[minute,previous,previous_reason]
+            # apply deliberately returns no event on a midpoint-only TP.
+            # Even then the held mark must reflect this exact real BBO.
+            p['unrealized']=exit_value(p,q['price'],q)[2]
+            mark_excursions(p,Bar(owner_tick[0]/1000.,q['price'],q['price'],q['price'],q['price'],0))
+            continue
+        if current and os.environ.get('MOON_SNAPSHOT_BBO_PROTECTION')=='1':
+            from zenalgo_position_review import snapshot_protection
+            guarded=snapshot_protection(p,q,b,time.time() if type(feed) is Market else feed.now,
+                                        manual=manual)
+            if guarded is True:
+                if want_chronology:annotate_terminal('SNAPSHOT_BBO',quote=q)
+                return True
+            if guarded is False:
+                mark_excursions(p,b)
+                continue
         if manage(p,q,b,trail if last_close else None,manual and current,
                   protect=not current):
+            if want_chronology:
+                if current:annotate_terminal('SNAPSHOT_MARK',quote=q)
+                else:annotate_terminal('M1_INTERVAL',bar=b,bars_known_at=bars_known_at)
             return True
         mark_excursions(p,b)
     p["checked"] = feed.now
@@ -219,6 +281,11 @@ def cycle(state, feed, manual=None, *, handoff=False):
     research(state,rows,candles,feed)
     state["handoff"]=handoff
     state["revision_sha"]=os.environ.get("GITHUB_SHA")
+    if os.environ.get('MOON_FAST_OWNER_ENABLED')=='1':
+        # The actual scan owner's just-closed set, not inferred from historic
+        # exit timestamps (replayed exits can predate this scan).
+        state['fast_owner_scan']=dict(parent=feed.now,revision=state['revision_sha'],
+                                      closed_in_cycle=sorted(closed))
     state["limits"]=dict(rr=C.MIN_NET_RR,cap=C.RISK_CAP,target=C.RISK_TARGET,leverage=C.LEVERAGE,
                          readiness=C.READY_SCORE,gap=C.DIRECTION_GAP)
     state.update(expected=len(C.SYMBOLS),slots=C.SLOTS,interval=C.CYCLE_SECONDS,updated=feed.now,rows=rows,stats=stats(state),
@@ -231,8 +298,19 @@ def cycle(state, feed, manual=None, *, handoff=False):
     return state
 
 
-def _admit(state,feed,rows,quotes,bounds,closed,handoff):
-    """One cycle owner, after settlements and exits. Never called by the observer."""
+def _admit(state,feed,rows,quotes,bounds,closed,handoff,*,owner_clock=None,owner_book=None):
+    """One cycle owner, after settlements and exits. Never called by the observer.
+
+    Optional CORE10.1 owner injection: only a trusted same-owner transaction
+    may provide an already-received book and real clock. No Fixture shortcut.
+    Existing scan callers use the unchanged refresh/time path.
+    """
+    if owner_clock is not None or owner_book is not None:
+        if (os.environ.get('MOON_FAST_OWNER_ENABLED')!='1' or type(feed) is not Market or
+                not callable(owner_clock) or not callable(owner_book)):
+            raise ValueError("fast owner admission not authorized")
+    clock=owner_clock if owner_clock is not None else time.time
+    book=owner_book if owner_book is not None else refresh
     positions=state['positions']
     def readiness(pair):
         engine=pair[1].get("engine",{})
@@ -247,7 +325,7 @@ def _admit(state,feed,rows,quotes,bounds,closed,handoff):
             if handoff:
                 d.update(status="WAIT_CONFIRM",reason="HANDOFF")
                 continue
-            at=time.time() if type(feed) is Market else feed.now
+            at=clock() if type(feed) is Market else feed.now
             if type(feed) is Market:
                 d['owner_timing']=dict(queue_ms=round(1000*(at-d['data_quality']['decision_timestamp'])))
             if type(feed) is Market and quality(d,at)['quality']!='OK':
@@ -263,10 +341,10 @@ def _admit(state,feed,rows,quotes,bounds,closed,handoff):
                 entry_quote=quotes[k]
                 if type(feed) is Market:
                     start_clock=time.monotonic()
-                    entry_quote=refresh(feed,k,entry_quote,after=d['data_quality']['decision_timestamp'])
+                    entry_quote=book(feed,k,entry_quote,after=d['data_quality']['decision_timestamp'])
                     d['owner_timing']['refresh_ms']=round(1000*(time.monotonic()-start_clock),2)
                     if feed.limited:raise RuntimeError("429 cooldown")
-                    at=time.time()
+                    at=clock()
                     if k not in bounds or quality(d,at)['quality']!='OK':
                         d.update(status="WAIT_CONFIRM",reason="DATA_QUALITY");continue
                     p,why=final_plan(state,k,d,entry_quote,free,at,*bounds[k])
@@ -303,6 +381,18 @@ def _admit(state,feed,rows,quotes,bounds,closed,handoff):
                     d["status"] = "IN_TRADE"
                 else:
                     d.update(status="WAIT_CONFIRM",reason=d.get("reject","SIZE_OR_COST"))
+
+
+def run_fast_owner(root, **contract):
+    """Explicit same-owner adapter; no observer or hosted workflow invokes it.
+
+    The fixture publication lease and account barriers are validated by the
+    runtime adapter. Existing run()/cycle() behavior is unchanged.
+    """
+    if os.environ.get('MOON_FAST_OWNER_ENABLED')!='1':
+        return dict(status='OFF',checks=0,receipts=[])
+    from zenalgo_fast_owner import run_window
+    return run_window(root,**contract)
 
 
 def dump(path,obj):
