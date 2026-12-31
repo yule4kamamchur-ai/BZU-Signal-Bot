@@ -817,8 +817,8 @@
   const historyDayMs = 86400000;
   const historyPeriods = {TODAY:'Сьогодні', TWO_DAYS:'За 2 дні', WEEK:'Поточний тиждень', ALL:'Архів · уся історія'};
   // Display-only observation period. Never reset PAPER money, positions or learning.
-  const assistantHistoryStart = Date.parse('2026-12-29T00:00:00+02:00');
-  const assistantHistoryLabel = '29.12.2026 00:00:00';
+  const assistantHistoryStart = Date.parse('2026-12-31T21:06:12+02:00');
+  const assistantHistoryLabel = '31.12.2026 21:06:12';
   function historyDay(ts) {
     const value=Number(ts);
     if (!Number.isFinite(value) || value<=0 || value>=8640000000000000) return null;
