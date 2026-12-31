@@ -35,7 +35,7 @@ function auditSnapshot(s) {
   }
   const actual=summary(rows); const open=Object.values(s.positions??{});
   return {runtime:s.revision_sha,updated:s.updated,ledger:s.ledger,actual,
-    balanceReconciles:Math.abs(s.stats.balance-s.start-actual.net)<1e-7,
+    balanceReconciles:Math.abs(s.stats.balance-s.start-actual.net+open.reduce((a,r)=>a+r.entry_fee+r.funding,0))<1e-7,
     bySide:{long:summary(rows.filter(r=>r.side===1)),short:summary(rows.filter(r=>r.side===-1))},
     bySystem,openCount:open.length,openRiskFieldSum:open.reduce((a,r)=>a+(r.risk??0),0),
     executionAudit:totals,executionCountsReconcile:totals.detected===totals.executed+totals.rejected,
