@@ -169,8 +169,12 @@ def cycle(state, feed, manual=None, *, handoff=False):
             d['core']=flow_review(d)
             bounds[k]=(frame['m1'][-1].c,frame['atr'])
             tape=d['suite']['tape']
-            d['entry_flow']=dict(source=tape['source'],delta=tape['delta'] if tape['valid'] else tape['proxy'],
-                                 at=tape['at'],spot_delta=tape.get('spot_delta'))
+            measured=tape['valid'] and not tape.get('disputed') and tape['at']==d['trigger_bar']+60
+            d['entry_flow']=dict(source='DEALS' if measured else 'OHLCV_PROXY',
+                delta=tape['delta'] if measured else tape['proxy'],at=tape['at'],spot_delta=tape.get('spot_delta'),
+                trades=tape.get('trades'),coverage=tape.get('coverage'),via=tape.get('via'),
+                mtf={name:v['ohlc'] for name,v in d['suite']['mtf'].items()
+                     if v.get('valid') and v['asof']<=decision})
         vw,profile = d["vwap"],d["profile"]
         d["daily"] = dict(open=vw["daily_open"],monday=vw["monday"],pct=profile["daily_pct"])
         def nearest(items):
@@ -220,7 +224,7 @@ def cycle(state, feed, manual=None, *, handoff=False):
                 free=stats(state)["free"]
                 entry_quote=quotes[k]
                 if type(feed) is Market:
-                    entry_quote=refresh(feed,k,entry_quote)
+                    entry_quote=refresh(feed,k,entry_quote,after=d['data_quality']['decision_timestamp'])
                     if feed.limited:raise RuntimeError("429 cooldown")
                     at=time.time()
                     if k not in bounds or quality(d,at)['quality']!='OK':
@@ -309,7 +313,9 @@ def run(root, smoke=False, manual=None, *, handoff=False):
             raise RuntimeError("429 cooldown")
         try:
             load_watch(root,state)
-            if not smoke:feed.rolling=read_tape(root,time.time())
+            if not smoke:
+                feed.rolling=read_tape(root,time.time())
+                feed.book_path=root/'.book'
             cycle(state,feed,manual,handoff=handoff)
         finally:
             if feed.limited:

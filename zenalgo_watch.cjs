@@ -104,6 +104,7 @@ function recorder(state){
         d.trigger_bar===a.last_bar&&a.updated_at===d.data_quality.decision_timestamp;
       plans[k].push({system:a.strategy_id,family:a.signal_family,side:a.direction,zone:a.zone,
         setup_id:a.setup_id,expires:a.expires_at,trigger_bar:a.last_bar,armed,
+        validFrom:Math.max(a.created_at||0,a.updated_at||0)*1000,
         invalidation:a.invalidation_level,sl:a.entry_plan?.sl,tp:a.entry_plan?.tp});
     }
     for(const c of d.suite?.candidates||[]){
@@ -120,7 +121,7 @@ function recorder(state){
       if(p.expires&&t>=p.expires*1000)continue;
       const id=k+'/'+(p.opened||p.setup_id||[p.system,p.family,p.side,p.trigger_bar].join('/'));
       if(p.setup_id){
-        if(t<(p.trigger_bar+60)*1000||p.retired)continue;
+        if(t<p.validFrom||t<(p.trigger_bar+60)*1000||p.retired)continue;
         if(p.side*(x-p.invalidation)<=0){
           p.retired=true;
           events[id+'/invalid']={k,status:'ZONE_INVALID',t,x,src,setup_id:p.setup_id};
@@ -170,6 +171,10 @@ function observe(state,until,path){
   const firstSeen=new Set();
   const priorChecks=state.watch?.stats?.priceChecks||{};
   const liveTracker=gapTracker(state);
+  // Observation continuity includes funding-pending samples. These must never
+  // advance the separate executable tracker or authorize proposals.
+  const observed=gapTracker({...state,observer_resume:{},watch:{stats:{
+    lastVerified:state.watch?.stats?.lastObserved||{}}}});
   // Stop the auxiliary socket only after the new observer has started.
   const prior=state.watch?.parent;
   if(Number.isSafeInteger(prior)){
@@ -186,6 +191,7 @@ function observe(state,until,path){
       try{
         const ack=JSON.parse(line);
         if(ack.pending_hour){
+          observed.receive(ack.k,ack.at);
           recordHour(stats,ack);
           return;
         }
@@ -224,6 +230,7 @@ function observe(state,until,path){
           if(gap>=0)ackGaps.push(gap);
           stats.fastMaxGap=Math.max(stats.fastMaxGap||0,gap);
         }
+        observed.receive(ack.k,ack.at);
         tracker.receive(ack.k,ack.at);
         lastAck[ack.k]=ack.at;
         stats.fastMaxAge=Math.max(stats.fastMaxAge||0,ack.age);
@@ -231,12 +238,14 @@ function observe(state,until,path){
       }catch{stats.errors++;}
     });
   }
-  function quote(k,d,t){
+  function quote(k,d,t,received=Date.now()){
     if(Date.now()>=until||!worker||!monitored(k)||!worker.stdin.writable||worker.stdin.writableNeedDrain)return;
     const now=Date.now(),bid=+d.bid1,ask=+d.ask1;
-    if(!Number.isSafeInteger(t)||!(bid>0&&ask>=bid)||now<t||now-t>2000||t<=(lastBook[k]||0))return;
+    if(!Number.isSafeInteger(t)||!Number.isSafeInteger(received)||!Number.isFinite(ask)||
+       !(bid>0&&ask>=bid)||received<t||received>now||now-t>2000||t<=(lastBook[k]||0))return;
     lastBook[k]=t;
-    worker.stdin.write(JSON.stringify([k,[t,now,bid,ask]])+'\n');
+    worker.stdin.write(JSON.stringify([k,[t,received,bid,ask]])+'\n');
+    return true;
   }
   function stream(spot){
     if(Date.now()>=until)return;
@@ -268,6 +277,27 @@ function observe(state,until,path){
     ws.onerror=()=>{stats.errors++;ws.close();};
   }
   stream(false);stream(true);
+  // Reuse the warm subscription during startup, stalled sockets and reconnects.
+  // Never convert a cached BBO into a trade, a new arrival, or a zone touch.
+  if(worker){
+    const file=require('node:path').join(require('node:path').dirname(path),'.book');
+    const poll=()=>{
+      const now=Date.now();
+      if(now>=until)return;
+      try{
+        if(!fs.existsSync(file)||fs.statSync(file).size>16384)return;
+        const rows=JSON.parse(fs.readFileSync(file));
+        for(const k of symbols){
+          const r=rows[k];
+          if(r?.symbol!==k||!['push.depth.full','push.ticker'].includes(r.via)||
+             ![r.bid1,r.ask1].every(Number.isFinite)||!Number.isSafeInteger(r.received)||
+             now-r.timestamp>500||r.timestamp<=state.updated*1000)continue;
+          if(quote(k,r,r.timestamp,r.received))stats.hotQuotes=(stats.hotQuotes||0)+1;
+        }
+      }catch{stats.bookErrors=(stats.bookErrors||0)+1;}
+    };
+    poll();setInterval(poll,200);
+  }
   let next=0,busy=false;
   setInterval(async()=>{
     const now=Date.now();stats.samples++;
@@ -313,6 +343,9 @@ function observe(state,until,path){
     for(const k of symbols)for(const a of plans[k]){
       if(a.armed&&!stats.priceChecks?.[a.setup_id])stats.noPlanQuote=(stats.noPlanQuote||0)+1;
     }
+    const seen=observed.summary();
+    stats.lastObserved=seen.lastVerified;
+    stats.observedGapMs=seen.fullGapMs;
     const live=liveTracker.summary();
     stats.unbufferedHandoffMs=live.handoffMs;
     stats.unbufferedGapMs=live.fullGapMs;

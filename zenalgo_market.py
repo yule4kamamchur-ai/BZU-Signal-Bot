@@ -20,6 +20,7 @@ class Market:
     def __init__(self, now):
         self.now = now
         self.cache = {}
+        self.minute_batches = {}
         self.calls = self.limited = 0
         self.last = 0
         self.fallback = []
@@ -81,6 +82,11 @@ class Market:
         end = self.now//seconds*seconds
         if count>C.API_BARS:
             raise ValueError("missing history, recovery required")
+        # Only reuse an exact suffix of this scan's validated, closed raw M1s.
+        # Position replay uses prices from the same exchange window as analysis.
+        if seconds==60 and count>0:
+            recent=self.minute_batches.get((k,end),())
+            if len(recent)>=count:return list(recent[-count:])
         data = self.get("kline/"+k,interval="Day1" if seconds==86400 else "Min"+str(seconds//60),
                         start=end-count*seconds,end=end-1)
         bars = [Bar(int(t),*map(float,values)) for t,*values in
@@ -92,6 +98,7 @@ class Market:
             any(not 0<b.l<=min(b.o,b.c)<=max(b.o,b.c)<=b.h or
                 not math.isfinite(b.h+b.v) or b.v<0 for b in bars)):
             raise ValueError("invalid candles "+k)
+        if seconds==60:self.minute_batches[k,end]=tuple(bars)
         return bars
 
     def optional(self,k,bar,contract):

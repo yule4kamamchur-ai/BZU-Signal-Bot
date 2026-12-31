@@ -70,6 +70,20 @@ def momentum(a,stamp,side,tilt,wave,cross,mars,rsi,mfi,old_mfi,window):
         a.update(max(paths,key=lambda p:(len(p),-p.get('timing',stamp),p['extreme'])))
 
 
+def squeeze_pair(curves):
+    # Only compare paired decision observations, never interpolate a missing minute.
+    from zenalgo_config import CYCLE_SECONDS
+    a,b=curves['Basis Z'],curves['Delta Z']
+    def diff(i):
+        if min(len(a),len(b))<-i or a[i][0]!=b[i][0] or None in (a[i][1],b[i][1]):return
+        return a[i][1]-b[i][1]
+    cur=diff(-1);prev=diff(-2)
+    cross=None
+    if None not in (cur,prev) and 0<a[-1][0]-a[-2][0]<=CYCLE_SECONDS+30:
+        cross=int(prev<=0<cur)-int(prev>=0>cur)
+    return dict(spread=cur,cross=cross)
+
+
 def journal(state,k,d,f,now):
     suite=d['suite'];mods=suite['modules'];bars=f['m5']
     def metrics(name):return mods[name]['metrics']
@@ -91,6 +105,7 @@ def journal(state,k,d,f,now):
         value=metrics('Five Elements')['z'].get(key)
         suite['curves'][label]=points+[[stamp,value]]
 
+    metrics('Squeeze')['z_pair']=squeeze_pair(suite['curves'])
     a=state.setdefault('momentum_events',{}).setdefault(k,{})
     stamp=bars[-1].t+300
     if stamp>now:return

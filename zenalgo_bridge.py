@@ -11,7 +11,7 @@ from zenalgo_fast import apply, quote
 def capture(state, lines, clock):
     if state.get('mode')!='PAPER' or state.get('ledger')!=C.LEDGER:return
     boundary=(state['updated']+C.CYCLE_SECONDS)*1000
-    last={}
+    last={};terminal=set()
     book=deepcopy(state['positions'])
     for line in lines:
         try:
@@ -24,11 +24,14 @@ def capture(state, lines, clock):
             if p['checked']!=state['updated'] or p['opened']*1000>=t:continue
             d=state['rows'][k]
             trail=d['vwap']['anchors']['D']-p['side']*C.ATR_BUFFER*d['atr']
-            event=apply(p,d['quote'],tick,trail)
+            # A provisional exit can precede the new snapshot's quote cutoff.
+            # Keep subsequent raw books for independent replay on the surviving
+            # position, but never apply a second exit to this provisional copy.
+            event=None if k in terminal else apply(p,d['quote'],tick,trail)
             last[k]=t
             yield dict(k=k,opened=p['opened'],side=p['side'],tick=tick,at=at,
                        event=event)
-            if event and event['terminal']:del book[k]
+            if event and event['terminal']:terminal.add(k)
         except (KeyError,TypeError,ValueError,IndexError):continue
 
 

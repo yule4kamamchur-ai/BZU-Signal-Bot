@@ -52,7 +52,8 @@ def causes(a,side,tape,engine):
     result=[]
     if 'touch' not in marks:result.append('NO_TOUCH')
     elif 'reaction' not in marks:result.append('NO_REACTION')
-    if not tape.get('valid'):result.append(tape.get('reason') or 'NO_TAPE')
+    if tape.get('disputed'):result.append('SOURCE_DISAGREEMENT')
+    elif not tape.get('valid'):result.append(tape.get('reason') or 'NO_TAPE')
     elif tape['delta']*side<=0:result.append('DELTA_AGAINST')
     vote=engine.get(str(side),{}).get('tape_oi_vote')
     if vote is not True:result.append('OI_MISSING' if vote is None else 'OI_UNCONFIRMED')
@@ -73,7 +74,7 @@ def evidence(state,k,d):
     for p in suite.get('candidates',[]):
         key=f"{p['system']}/{p['family']}/{p['side']}"
         a=book.get(key)
-        reasons=causes(a,p['side'],tape,signals)
+        reasons=causes(a,p['side'],tape,signals) if tape.get('at')==t else ['STALE']
         if not a or a.get('last_bar')!=d['trigger_bar'] or d['data_quality']['quality']!='OK':
             reasons=['DATA_OR_SCENARIO']
         p['confirmation']=dict(setup=a.get('setup_id') if a else None,reasons=reasons,

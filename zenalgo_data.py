@@ -215,8 +215,6 @@ def enrich(state,k,d,f,h,q,feed):
         return math.ceil(max(x['quote_time'],x.get('exchange_time') or 0,x.get('received') or 0))
     suite['curves']['OI']=[[available(x),x['oi']] for x in history if 'oi' in x and available(x)<=feed.now]
     suite['curves']['Basis']=[[x['at'],100*x['basis']] for x in history if x.get("basis") is not None]
-    current['z']=e['flow']['z']
-    suite['curves']['Squeeze']=[[x['at'],x['z']] for x in history if x.get('z') is not None]
     for name,mod in modules.items():
         mod['asof']=feed.now
         mod['quality']='MISSING' if not mod['available'] else 'PARTIAL' if mod['partial'] else 'ADAPTED'
