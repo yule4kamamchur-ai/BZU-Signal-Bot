@@ -7,7 +7,9 @@ from zenalgo_systems import zone_side_ok
 from zenalgo_core import within_drift
 import zenalgo_config as C
 
-VARIANTS=('near','price_ok','h4','h1','both','mtf','oi','btc_eth','btc_oi','delta_oi',
+PARTICIPATION=('opening','closing','no_closing','no_cover','not_exit','not_exit_pbv','delta_oi_true',
+               'support_without_exit','trend_pair','price_oi','price_pair','no_pbv','no_avenger','no_orderflow')
+VARIANTS=PARTICIPATION+('near','price_ok','h4','h1','both','mtf','oi','btc_eth','btc_oi','delta_oi',
           'regime_ok','delta_opp','neutral','fresh','support','btc_seq','macro_opposed')
 
 
@@ -68,6 +70,29 @@ class Direction(Evidence):
         if not ({'tape','delta_opp'}&flags):flags.add('neutral')
         if z.get('fresh'):flags.add('fresh')
         if x['votes']['trend'] and x['votes']['structure']:flags.add('support')
+        flags.update(interest(p,d,flags))
+
+
+def interest(plan,d,flags):
+    # Entry-time classifications, not inferred motivations of individual traders.
+    s=plan['side'];tag=d['oi']['tag'];out=set()
+    if not d['oi']['valid']:return out
+    opening,closing,cover=('LONG_ENTER','SHORT_CLOSE','LONG_CLOSE') if s>0 else ('SHORT_ENTER','LONG_CLOSE','SHORT_CLOSE')
+    if tag==opening:out.add('opening')
+    if tag==closing:out.add('closing')
+    if tag!=closing:out.add('no_closing')
+    if tag!=cover:out.add('no_cover')
+    if tag not in (closing,cover):out.add('not_exit')
+    if plan['family']!='PBV' or 'not_exit' in out:out.add('not_exit_pbv')
+    if 'tape' in flags and tag==opening:out.add('delta_oi_true')
+    if 'support' in flags and 'not_exit' in out:out.add('support_without_exit')
+    if 'both' in flags and tag==opening:out.add('trend_pair')
+    if 'price_ok' in flags and tag==opening:out.add('price_oi')
+    if 'price_ok' in flags and 'both' in flags:out.add('price_pair')
+    if plan['family']!='PBV':out.add('no_pbv')
+    if plan['system']!='Avenger Flow':out.add('no_avenger')
+    if plan['system']!='Orderflow':out.add('no_orderflow')
+    return out
 
 
 def run(tip,count):
@@ -112,7 +137,7 @@ def run(tip,count):
         return mode in flags
     sets=['common','long','short','sequence','strict','near','price_ok','btc','tape','delta_oi','macro_opposed']
     variants=['btc','h4','h1','both','mtf','oi','btc_eth','btc_oi','tape','regime_ok','aligned',
-              'sequence','support','not_against','near','price_ok','delta_opp','neutral','macro_opposed']
+              'sequence','support','not_against','near','price_ok','delta_opp','neutral','macro_opposed',*PARTICIPATION]
     books={};results={}
     for label,a,b in [('all',base,end),('new',CUT,end),*[(str(i),x,y) for i,(x,y) in enumerate(zip(cuts,cuts[1:]))]]:
         res=replay(rows,bars,rates,a,b,MODES+EXTRA+VARIANTS)
