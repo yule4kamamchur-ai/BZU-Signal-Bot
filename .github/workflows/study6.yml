@@ -1,19 +1,26 @@
-name: MOON blockers and regime
+name: MOON M5 contiguous windows
 on:
   push:
     branches: [moon/study6-31d6618]
 permissions:
   contents: read
+  actions: read
 jobs:
-  blockers:
+  timing:
     runs-on: ubuntu-latest
-    timeout-minutes: 22
+    timeout-minutes: 16
     steps:
       - uses: actions/checkout@v4
-      - run: |
-          git fetch --no-tags --depth=1250 origin 31d6618f3ab85046ec662c9efd2e4662dee2a17b
-          python3 -u -m research.blocks6 31d6618f3ab85046ec662c9efd2e4662dee2a17b 1250
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: timing365
+          path: history/
+          run-id: 52908899838
+          github-token: ${{ github.token }}
+      - run: python3 -u -m research.momentum_history 1798694580
       - uses: actions/upload-artifact@v4
         with:
-          name: blocks6
-          path: sample/
+          name: timing-summary
+          path: history/timing.json

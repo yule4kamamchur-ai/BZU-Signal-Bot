@@ -10,7 +10,7 @@ from zenalgo_frames import roll
 from zenalgo_suite import q_trail,ema,rsi,crossing,sign,div
 import zenalgo_config as C
 
-def study(bars,end):
+def study(bars,end,days=(30,90,180,365)):
     m15=roll(bars,900,300)
     rs=rsi([b.c for b in bars],C.SUITE_RSI_LENGTH)
     avg=ema(rs,C.SUITE_RSI_SMOOTH)
@@ -23,7 +23,7 @@ def study(bars,end):
     mf=dict(money_flow(bars))
     trail=q_trail(avg)
     signed=[buy-sell for buy,sell,_ in map(split,bars)]
-    windows={d:Counter() for d in (30,90,180,365)}
+    windows={d:Counter() for d in days}
     seq=defaultdict(dict)
     slope=None
     for i in range(287,len(bars)):
@@ -65,11 +65,16 @@ if __name__=='__main__':
     total=defaultdict(Counter);report={}
     for k in C.SYMBOLS:
         raw,info=load(root,k,end-366*86400,end,300)
-        if info['duplicates'] or info['missing']:
-            print('GAPS',k,info['missing'],info['duplicates']);continue
-        out=study([Bar(*b) for b in raw],end)
+        first=end
+        for b in reversed(raw):
+            if b[0]+300!=first:break
+            first=b[0]
+        days=[d for d in (30,90,180,365) if end-first>=(d+1)*86400]
+        print('WINDOWS6',k,info['missing'],info['duplicates'],first,days,flush=True)
+        if info['duplicates'] or not days:continue
+        out=study([Bar(*b) for b in raw if b[0]>=end-(max(days)+1)*86400],end,days)
         for d,counts in out.items():total[d].update(counts)
         report[k]=dict(source=info,windows=out)
-        print('SERIES',k,out[365],flush=True)
+        print('SERIES',k,out[max(days)],flush=True)
     print('TIMING',end,json.dumps(total))
     (root/'timing.json').write_text(json.dumps(dict(end=end,assets=report,total=total),indent=2))
