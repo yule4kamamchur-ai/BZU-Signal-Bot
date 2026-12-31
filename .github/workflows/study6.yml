@@ -1,0 +1,19 @@
+name: MOON 6 pinned research
+on:
+  push:
+    branches: [moon/study6-31d6618]
+permissions:
+  contents: read
+jobs:
+  research:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          git fetch --no-tags --depth=1250 origin 31d6618f3ab85046ec662c9efd2e4662dee2a17b
+          python3 -u -m research.core6 31d6618f3ab85046ec662c9efd2e4662dee2a17b 1250
+      - uses: actions/upload-artifact@v4
+        with:
+          name: core6
+          path: sample/
