@@ -156,6 +156,9 @@ def final_plan(state,k,d,q,free,at,bar_close,atr):
         check=dict(system=plan['system'],family=plan['family'],side=plan['side'],zone=z,
                    quote_age_ms=round(1000*(at-q['asof'])),checked_at=at,
                    distance_atr=max(0,z['lo']-px,px-z['hi'])/atr)
+        from zenalgo_receipts import participation
+        check.update(bid=q['bid'],ask=q['ask'],exchange=q['asof'],received=q['received'],
+                     participation=participation(d,plan['side']))
         checks.append(check)
         if plan['side']!=s or state['used'].get(k)==plan['setup_bar']:
             check['reason']='USED';continue
@@ -181,7 +184,9 @@ def final_plan(state,k,d,q,free,at,bar_close,atr):
             check['reason']='DISTANCE';continue
         p=size(plan,q,free)
         if not p:
-            check['reason']=plan['reject'];continue
+            check['reason']=plan['reject']
+            if plan['reject']=='SIZE':check['size_receipt']=plan['size_receipt']
+            continue
         proof=dict(at=at,via=q.get('via'),exchange=q['asof'],received=q['received'],bid=q['bid'],ask=q['ask'],
                    price=q['price'],age_ms=round(1000*(at-q['asof'])),basis=d['core']['basis'],
                    score=d['core']['scores'][str(s)],sequence=a['setup_id'] if certified else None)
@@ -192,6 +197,7 @@ def final_plan(state,k,d,q,free,at,bar_close,atr):
         proof['zone_distance_atr']=max(0,plan['zone']['lo']-px,px-plan['zone']['hi'])/atr
         proof['execution_lag_ms']=round(1000*(at-d['trigger_bar']-60))
         proof['decision_to_fill_ms']=round(1000*(at-d['data_quality']['decision_timestamp']))
+        proof['participation']=check['participation']
         proof['net_rr']=p['net_rr']
         proof['cost_r']=p['cost_r']
         proof['risk']=p['risk']

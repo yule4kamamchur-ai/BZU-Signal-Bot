@@ -39,7 +39,7 @@ def oscillators(bars):
     wave=ema([div(v-u,C.WAVE_SCALE*w) for v,u,w in zip(tp,mid,dev)],C.SUITE_WAVE_SLOW)
     sig=ema(wave,C.SUITE_WAVE_SIGNAL)
     return (dict(wave=wave[-1],signal=sig[-1],cross=crossing(wave,sig),spread=wave[-1]-sig[-1]),
-            dict(ma=avg[-1],signal=signal[-1],cross=crossing(avg,signal),slope=avg[-1]-avg[-2],
+            dict(ma=avg[-1],signal=signal[-1],histogram=avg[-1]-signal[-1],cross=crossing(avg,signal),slope=avg[-1]-avg[-2],
                  alignment=sign(avg[-1]-signal[-1]) if (avg[-1]-signal[-1])*(avg[-1]-avg[-2])>0 else 0))
 
 def seasonality(h,now):
@@ -94,6 +94,11 @@ def detector_volume(flow,close):
 
 
 def heavy_averages(bars):
+    # Re-warm even the recursive EMAs after the last missing or duplicate bar.
+    for i in range(len(bars)-1,0,-1):
+        if bars[i].t-bars[i-1].t!=300:
+            bars=bars[i:]
+            break
     xs=[b.c for b in bars]
     curves={}
     for n in (13,21,50,200):
@@ -177,7 +182,8 @@ def extended(d,f,history,flow):
         suite['curves']['Q EMA100']=[[bars[i].t+300,line[i]] for i in range(max(99,len(rs)-size),len(rs))]
         suite['curves']['Q crosses']=[[bars[i].t+300,crossing(rs[i-1:i+1],line[i-1:i+1])]
             for i in range(max(100,len(rs)-size),len(rs)) if crossing(rs[i-1:i+1],line[i-1:i+1])]
-    suite['curves'].update({'Heavy '+key:points for key,points in heavy_averages(bars).items()})
+    averages=heavy_averages(bars)
+    suite['curves'].update({'Heavy '+key:points for key,points in averages.items()})
     out['Q']=dict(transition=timing['transition'],ema100=timing['ema100'],ema100_cross=timing['ema100_cross'],histogram=avg[-1]-50,distance=avg[-1]-metric('Q')['trail'],
                   divergence=divergence(bars,avg),slope=avg[-1]-avg[-2])
     out['Advanced RSI']=dict(histogram=timing['histogram'],extreme_cross=timing['extreme_cross'],cross=timing['cross'],acceleration=rs[-1]-2*rs[-2]+rs[-3],
@@ -211,7 +217,11 @@ def extended(d,f,history,flow):
             tag=('LONG_CLOSE' if move<0 else 'SHORT_CLOSE') if change<0 else (
                 ('LONG_ENTER' if move>0 else 'SHORT_ENTER') if move*aligned>0 else 'NEUTRAL')
         else:tag='NEUTRAL'
-    out['Advanced Open Interest']=dict(closed_bar_delta=aligned,tag_by_tape=tag,oi_z=zs['oi'],bars=interval)
+    from zenalgo_receipts import oi_state
+    quadrant=oi_state(d['oi'].get('price_pct'),d['oi'].get('oi_pct')) if d['oi']['valid'] else 'UNKNOWN'
+    out['Advanced Open Interest']=dict(closed_bar_delta=aligned,tag_by_tape=tag,oi_z=zs['oi'],bars=interval,
+        price_oi_state=quadrant,flow_agrees=(aligned*d['oi']['price_pct']>0
+        if aligned is not None and quadrant not in ('UNKNOWN','NEUTRAL') else None))
     waves={};mars={};ultimate={}
     for tf,seq,step in [('M1',m,60),('M5',bars,300),('M15',f['m15'],900),('H1',f['h1'],3600),('H4',f['h4'],14400)]:
         if len(seq)<max(C.SUITE_WAVE_SLOW,C.SUITE_RSI_LENGTH)+C.SUITE_WAVE_SIGNAL:continue
@@ -233,7 +243,8 @@ def extended(d,f,history,flow):
     groups=(('Avenger','Haze','ADX'),('Waves','Mars','Q','Advanced RSI'),('Delta','Heavy Delta','Ultimate'),
             ('Golden Vein','Control','Ranger'))
     votes=[[side(k) for k in g if mods[k]['available']] for g in groups]
-    out['Platinum']=dict(groups=[mean(v) if v else None for v in votes],score=mean(mean(v) for v in votes if v))
+    out['Platinum']=dict(ma_state={k:sign(last.c-points[-1][1]) if points else None
+        for k,points in averages.items()},groups=[mean(v) if v else None for v in votes],score=mean(mean(v) for v in votes if v))
     out['Seasonality Match']=seasonality(f['h1'],f['now'])
     before5=[b for b in m if last.t-300<=b.t<last.t]
     previous5=real(before5) if len(before5)==5 else None

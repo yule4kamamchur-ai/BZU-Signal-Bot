@@ -24,7 +24,9 @@ class Startup(unittest.TestCase):
         workflow=(repo/'.github/workflows/paper.yml').read_text().split('  continue-paper:')[1]
         self.assertLess(workflow.index('bash zenalgo_observe.sh'),workflow.index('for cycle'))
         writer=(repo/'persist.sh').read_text()
-        self.assertGreater(writer.index('bash zenalgo_observe.sh'),writer.index('mv runtime/parent.tmp'))
+        self.assertLess(writer.index('git commit-tree'),writer.index('bash zenalgo_observe.sh'))
+        self.assertLess(writer.index('bash zenalgo_observe.sh'),writer.index('git push origin'))
+        self.assertLess(writer.index('mv runtime/parent.tmp'),writer.rindex('wait "$observer"'))
         with tempfile.TemporaryDirectory() as td:
             tmp=Path(td)
             (tmp/'runtime').mkdir()

@@ -165,6 +165,8 @@ def size(plan, q, free):
     qty = contracts*q["contract"]
     risk = qty*loss
     if contracts<q["min_qty"] or not C.RISK_MIN<=risk<=C.RISK_CAP:
+        from zenalgo_receipts import size_receipt
+        plan['size_receipt']=size_receipt(q,free,entry,loss,contracts,plan.get('risk_target',C.RISK_TARGET))
         plan["reject"]="SIZE"
         return None
     return dict(side=s,net_rr=plan["net_rr"],contracts=contracts,qty=qty,entry=entry,sl=stop,initial_sl=stop,
