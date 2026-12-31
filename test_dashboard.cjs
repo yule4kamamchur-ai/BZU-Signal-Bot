@@ -129,3 +129,31 @@ setImmediate(async()=>{
   assert.ok(calls.length>3);
   console.log('REST 2s failover, selected pair and WS recovery OK');
 });
+
+
+// CORE9B dashboard-only observation epoch; original ledger remains authoritative.
+{
+  const epochSource=src.split('  const historyDayFormatter =')[1].split('  function renderHistorySummary')[0];
+  assert.ok(epochSource,'history helpers present');
+  const epochCtx={Intl,Date};
+  vm.createContext(epochCtx);
+  vm.runInContext('const historyDayFormatter ='+epochSource,epochCtx);
+  const epoch=vm.runInContext('assistantHistoryStart',epochCtx), now=epoch+120000;
+  assert.equal(epoch,Date.parse('2026-12-31T21:06:12+02:00'));
+  const rows=[
+    {id:'old',opened_ts:epoch-3600000,closed_ts:epoch-1,net_usd:-2,net_r:-1},
+    {id:'carried',opened_ts:epoch-3600000,closed_ts:epoch+1,net_usd:1,net_r:.5},
+    {id:'new',opened_ts:epoch,closed_ts:epoch+1,net_usd:3,net_r:1.5},
+    {id:'future',opened_ts:epoch+1,closed_ts:now+1,net_usd:9,net_r:4}
+  ];
+  const original=JSON.stringify(rows);
+  epochCtx.rows=rows;epochCtx.now=now;
+  for(const period of ['TODAY','TWO_DAYS','WEEK']){
+    const result=vm.runInContext('filterVisibleHistory(rows,'+JSON.stringify(period)+',now)',epochCtx);
+    assert.deepEqual(Array.from(result,r=>r.id),['new']);
+    assert.equal(vm.runInContext('historyRangeLabel('+JSON.stringify(period)+',now)',epochCtx).startsWith('з 31.12.2026 21:06:12'),true);
+  }
+  assert.deepEqual(Array.from(vm.runInContext("filterVisibleHistory(rows,'ALL',now)",epochCtx),r=>r.id),['old','carried','new','future']);
+  assert.equal(JSON.stringify(rows),original,'history filter cannot mutate actual records');
+  console.log('CORE9B history epoch and archive OK');
+}
