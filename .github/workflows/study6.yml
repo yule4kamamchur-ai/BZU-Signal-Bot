@@ -1,4 +1,4 @@
-name: MOON M5 contiguous windows
+name: MOON 6 isolated lag sensitivity
 on:
   push:
     branches: [moon/study6-31d6618]
@@ -6,21 +6,21 @@ permissions:
   contents: read
   actions: read
 jobs:
-  timing:
+  sensitivity:
     runs-on: ubuntu-latest
-    timeout-minutes: 16
+    timeout-minutes: 14
     steps:
       - uses: actions/checkout@v4
-        with:
-          persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: timing365
-          path: history/
-          run-id: 52908899838
+          name: core6
+          path: sample/
+          run-id: 52908537579
           github-token: ${{ github.token }}
-      - run: python3 -u -m research.momentum_history 1798694580
+      - run: |
+          git fetch --no-tags --depth=1250 origin 31d6618f3ab85046ec662c9efd2e4662dee2a17b
+          python3 -u -m research.lag6 31d6618f3ab85046ec662c9efd2e4662dee2a17b 1250
       - uses: actions/upload-artifact@v4
         with:
-          name: timing-summary
-          path: history/timing.json
+          name: sensitivity
+          path: sample/lag6.json
