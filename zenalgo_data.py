@@ -138,6 +138,8 @@ def recheck_volume(old,bar,contract,now):
 def update_history(hist,m,raw,ws_rows,k,contract,now,rolling=None,rest_ms=None,observed_ms=None):
     # A REST page may span many quiet minutes. Bucket it once. Never apply
     # an overlapping WS total as extra volume or infer missing aggressors.
+    from zenalgo_flow_clock import enabled,retain
+    record_economic=enabled()
     pages={};seen={};disputed=set()
     window=m[-C.DELTA_LENGTH:]
     if not window:return []
@@ -153,6 +155,8 @@ def update_history(hist,m,raw,ws_rows,k,contract,now,rolling=None,rest_ms=None,o
     restored=[]
     for b in window:
         old=hist.get(b.t+60,{})
+        # Snapshot primary source before the native clock/provenance is revised.
+        prior=dict(old) if record_economic else None
         if b.t+60>now:continue
         previous=old.get('valid')
         older=b.t<m[-1].t-120
@@ -208,6 +212,10 @@ def update_history(hist,m,raw,ws_rows,k,contract,now,rolling=None,rest_ms=None,o
             old['checked_volume_at']=now
             old['contract_size']=contract
         old.update(rec,ohlcv=[b.o,b.h,b.l,b.c,b.v])
+        if record_economic:
+            proof=retain(prior,old)
+            if proof is None:old.pop('economic_receipt',None)
+            else:old['economic_receipt']=proof
         if older and rec['valid'] and not previous and b.t+60<=now:
             old['recovered_at']=now
             restored.append(rec['at'])
@@ -318,6 +326,27 @@ def load_watch(root,state):
         isinstance(r,dict) and k in state.get('positions',{}) and
         state['positions'][k]['opened']==r.get('opened') and
         type(r.get('at'))==int and 0<r['at']<=state['updated']*1000}
+    # Keep direct, buffered and funding-pending observation clocks distinct.
+    # No quote, proposal or trade is carried across a missing observer file.
+    # Optional CORE10 telemetry; OFF preserves the previous state shape.
+    import os
+    if os.environ.get('MOON_FAST_CONTINUITY_ENABLED')=='1':
+        prior_stats=old.get('stats',{}) if isinstance(old,dict) else {}
+        if not isinstance(prior_stats,dict):prior_stats={}
+        for key,source in (('observer_resume_direct','lastDirect'),
+                           ('observer_resume_observed','lastObserved')):
+            saved={}
+            for clock in (state.get(key,{}),prior_stats.get(source,{})):
+                if not isinstance(clock,dict):continue
+                for k,r in clock.items():
+                    position=state.get('positions',{}).get(k)
+                    opened=position.get('opened') if position else None
+                    if (not isinstance(r,dict) or type(opened)!=int or opened<=0 or
+                            opened!=r.get('opened') or type(r.get('opened'))!=int or
+                            type(r.get('at'))!=int or not opened*1000<r['at']<=state['updated']*1000 or
+                            r['at']<=saved.get(k,{}).get('at',0)):continue
+                    saved[k]=dict(opened=position['opened'],at=r['at'])
+            state[key]=saved
     if not path.exists():return
     try:
         data=json.loads(path.read_text())
