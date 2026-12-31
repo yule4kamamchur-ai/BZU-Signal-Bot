@@ -1,4 +1,4 @@
-name: MOON 8 frozen PAPER study
+name: MOON 8 price and plan receipts
 on:
   push:
     branches: [moon/study8-46985e7]
@@ -15,9 +15,9 @@ jobs:
       - run: |
           git fetch --no-tags --depth=250 origin 46985e713d8ae80a63713d7d6ccc1c21892fbfcc
           n=$(git rev-list --count 7f5a866a80a8f2a63b50396b8638f5daf07f0666..46985e713d8ae80a63713d7d6ccc1c21892fbfcc)
-          python3 -u -m research.study8 46985e713d8ae80a63713d7d6ccc1c21892fbfcc "$n"
+          python3 -u -m research.receipt8 46985e713d8ae80a63713d7d6ccc1c21892fbfcc "$n"
       - uses: actions/upload-artifact@v4
         with:
-          name: MOON8-frozen
-          path: sample/
+          name: MOON8-receipts
+          path: receipts.json
           retention-days: 30
