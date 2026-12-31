@@ -1,0 +1,19 @@
+name: MOON CORE 7 directional study
+on:
+  push:
+    branches: [moon/study7-7f5a866]
+permissions:
+  contents: read
+jobs:
+  direction:
+    runs-on: ubuntu-latest
+    timeout-minutes: 17
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          git fetch --no-tags --depth=1350 origin 7f5a866a80a8f2a63b50396b8638f5daf07f0666
+          python3 -u -m research.core7 7f5a866a80a8f2a63b50396b8638f5daf07f0666 1350
+      - uses: actions/upload-artifact@v4
+        with:
+          name: core7
+          path: sample/
