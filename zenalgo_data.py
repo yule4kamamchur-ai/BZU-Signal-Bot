@@ -37,7 +37,7 @@ def trade_integer(value):
     raise ValueError('invalid integer in trade')
 
 
-def observed_flow(deals,bar,contract):
+def unique_prints(deals,bar,contract,seconds):
     # Never infer missing aggressor trades from price movement.
     unique={}
     for x in deals:
@@ -45,11 +45,17 @@ def observed_flow(deals,bar,contract):
             if type(x["i"]) not in (int,str) or isinstance(x["v"],bool):continue
             t,side=trade_integer(x["t"]),trade_integer(x["T"])
             qty,ident=float(x["v"])*contract,str(x["i"]).strip()
-            if not (bar.t*1000<=t<(bar.t+60)*1000 and ident and side in (1,2)
+            if not (bar.t*1000<=t<(bar.t+seconds)*1000 and ident and side in (1,2)
                     and math.isfinite(qty) and qty>0):continue
             if ident in unique and unique[ident]!=(side,qty,t,x.get('p')):return None
             unique[ident]=(side,qty,t,x.get('p'))
         except (TypeError,KeyError,ValueError,OverflowError):continue
+    return unique
+
+
+def observed_flow(deals,bar,contract):
+    unique=unique_prints(deals,bar,contract,60)
+    if unique is None:return None
     buy=sum(q for s,q,_,_ in unique.values() if s==1)
     sell=sum(q for s,q,_,_ in unique.values() if s==2)
     coverage=(buy+sell)/bar.v if bar.v else 0
@@ -72,7 +78,7 @@ def reconcile(rest, ws, bar, contract, rolling=None):
                 all(math.isfinite(x) for x in (buy,sell,coverage))):
                 valid=n>=C.TAPE_MIN_TRADES and C.TAPE_COVERAGE<=coverage<=1/C.TAPE_COVERAGE
                 options.append(dict(at=bar.t+60,trades=n,buy=buy,sell=sell,coverage=coverage,
-                    delta=buy-sell if valid else None,valid=valid,via='WS',stream=source))
+                    delta=buy-sell if valid else None,valid=valid,via='WS',stream=source,flow_received_ms=ws.get("lastReceived")))
         except (KeyError,ValueError,TypeError,OverflowError):
             pass
     best=max(options,key=lambda x:(x['valid'],-abs(1-x['coverage']),x['trades']))
@@ -110,7 +116,26 @@ def read_tape(root,now):
     except (KeyError,TypeError,ValueError,OSError):return {}
 
 
-def update_history(hist,m,raw,ws_rows,k,contract,now,rolling=None):
+def recheck_volume(old,bar,contract,now):
+    """One scheduled M1 refresh. No request, scaling, pooling or backdated vote."""
+    if not (old.get('reason') in ('LOW_COUNT','COVERAGE') and not old.get('disputed')
+            and old.get('via') in ('REST','WS') and old.get('contract_size')==contract
+            and 0<now-old.get('checked_volume_at',now)<=C.CYCLE_SECONDS+15
+            and old.get('flow_received_ms') and old['flow_received_ms']<=now*1000
+            and old['ohlcv'][:4]==[bar.o,bar.h,bar.l,bar.c] and old['ohlcv'][4]!=bar.v
+            and bar.v>0 and old['trades']>0 and min(old['buy'],old['sell'])>=0
+            and math.isclose(old['buy']+old['sell'],bar.v,rel_tol=1e-10)):
+        return
+    r={k:old[k] for k in ('at','trades','buy','sell','flow_received_ms')}
+    r['coverage']=(r['buy']+r['sell'])/bar.v
+    r['valid']=r['trades']>=C.TAPE_MIN_TRADES and C.TAPE_COVERAGE<=r['coverage']<=1/C.TAPE_COVERAGE
+    r['delta']=r['buy']-r['sell'] if r['valid'] else None
+    checked=reconcile(r,None,bar,contract)
+    checked.update(via=old['via'],stream=old.get('stream'),recovered_at=now)
+    return checked
+
+
+def update_history(hist,m,raw,ws_rows,k,contract,now,rolling=None,rest_ms=None):
     # A REST page may span many quiet minutes. Bucket it once. Never apply
     # an overlapping WS total as extra volume or infer missing aggressors.
     pages={};seen={};disputed=set()
@@ -136,13 +161,16 @@ def update_history(hist,m,raw,ws_rows,k,contract,now,rolling=None):
                  if w['src']=='perp' and w['at']==b.t and w['k']==k),None)
         if older and not ws and not extra and not pages.get(b.t) and (not old or old.get('ohlcv')==[b.o,b.h,b.l,b.c,b.v]):continue
         rest=None if b.t in disputed else observed_flow(pages.get(b.t,()),b,contract)
+        if rest and rest['trades']:rest['flow_received_ms']=rest_ms
         rec=reconcile(rest,ws,b,contract,extra)
         if old.get('reason') in ('CONFLICT_ID','SOURCE_DISAGREEMENT'):continue
+        if not rec.get('trades') and rec.get('reason')=='LOW_COUNT' and not (ws or extra or pages.get(b.t)):
+            rec=recheck_volume(old,b,contract,now) or rec
         if (bar_exact:=old.get('ohlcv')==[b.o,b.h,b.l,b.c,b.v]) and b.v>0 and all(
                 math.isclose(x.get('buy',0)+x.get('sell',0),b.v,rel_tol=1e-10) for x in (old,rec)):
             if abs(old['buy']-rec['buy'])>1e-10*b.v:old['disputed']=True
         if rec.get('disputed'):old['disputed']=True
-        if old.get('disputed') and (rec['valid'] or old.get('valid')) and rec.get('reason')!='CONFLICT_ID':
+        if old.get('disputed') and rec.get('reason')!='CONFLICT_ID':
             rec.update(valid=False,delta=None,reason='SOURCE_DISAGREEMENT')
         if old.get('valid') and rec['valid'] and old.get('delta')*rec['delta']<0:
             rec.update(reason='SOURCE_DISAGREEMENT',valid=False,delta=None)
@@ -158,8 +186,15 @@ def update_history(hist,m,raw,ws_rows,k,contract,now,rolling=None):
         if old.get('valid') and bar_exact and (
                 rec['reason'] in ('LOW_COUNT','COVERAGE') or
                 rec['valid'] and abs(1-old['coverage'])<abs(1-rec['coverage'])):continue
-        for field in ('trades','buy','sell','coverage','stream'):
+        if (bar_exact and old.get('via')==rec.get('via') and old.get('stream')==rec.get('stream')
+                and old.get('flow_received_ms') and all(old.get(k)==rec.get(k) for k in
+                ('trades','buy','sell','reason','valid'))):
+            rec['flow_received_ms']=old['flow_received_ms']
+        for field in ('trades','buy','sell','coverage','stream','flow_received_ms'):
             old.pop(field,None)
+        if rec.get('trades') and rec.get('reason') in ('LOW_COUNT','COVERAGE') and old.get('ohlcv')!=[b.o,b.h,b.l,b.c,b.v]:
+            old['checked_volume_at']=now
+            old['contract_size']=contract
         old.update(rec,ohlcv=[b.o,b.h,b.l,b.c,b.v])
         if older and rec['valid'] and not previous and b.t+60<=now:
             old['recovered_at']=now
@@ -173,15 +208,33 @@ def enrich(state,k,d,f,h,q,feed):
     suite=d["suite"];modules=suite["modules"];e=d["engine"];m=f['m1']
     suite["mtf"]=by_frame(m,h,feed.now)
     history=state.setdefault("measurements",{}).setdefault(k,[])
-    raw=feed.cache.get('https://api.mexc.com/api/v1/contract/deals/'+k+'?limit=1000',[])
+    url='https://api.mexc.com/api/v1/contract/deals/'+k+'?limit=1000'
+    raw=feed.cache.get(url,[])
     if (not raw and C.USE_TAPE and not feed.limited and
             (not history or history[-1]['at']!=m[-1].t+60) and
             not any('/deals/' in u and k in u for u in feed.cache)):
         try:raw=feed.get("deals/"+k,limit=1000)
         except (OSError,KeyError,TypeError,ValueError):
             feed.fallback.append(k+":tape")
+    # A scan spans several seconds. Re-read the local aggregate once per
+    # symbol, preserving any conflict seen before a reconnect or rotation.
+    rolling=getattr(feed,'rolling',None)
+    if getattr(feed,'tape_root',None) is not None:
+        import time
+        latest=read_tape(feed.tape_root,time.time())
+        rolling=dict(rolling or {})
+        for key,row in latest.items():
+            if key[0]!=k:continue
+            prev=rolling.get(key)
+            if prev and prev.get('conflict'):continue
+            if prev and not row.get('conflict'):
+                if row.get('n',0)<prev.get('n',0):continue
+                if row.get('n')==prev.get('n') and any(row.get(i)!=prev.get(i) for i in ('buy','sell')):
+                    row=dict(row,conflict=True)
+            rolling[key]=row
     hist={x['at']:x for x in history}
-    restored=update_history(hist,m,raw,state.get('watch',{}).get('tape',[]),k,q['contract'],feed.now,getattr(feed,'rolling',None))
+    restored=update_history(hist,m,raw,state.get('watch',{}).get('tape',[]),k,q['contract'],feed.now,rolling,
+                            getattr(feed,'receipts_ms',{}).get(url))
     current=hist.setdefault(m[-1].t+60,dict(at=m[-1].t+60,valid=False,delta=None))
     current.update(oi=q["oi"],quote_time=feed.now,exchange_time=q.get("asof"),received=q.get('received'),bid=q["bid"],ask=q["ask"],spread=q["ask"]-q["bid"],
                    funding=q.get("funding_rate"),basis=e["flow"]["basis"],volume=m[-1].v,

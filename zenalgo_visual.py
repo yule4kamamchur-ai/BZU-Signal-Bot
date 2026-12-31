@@ -4,7 +4,6 @@ import zenalgo_config as C
 from zenalgo_channel import swings
 from zenalgo_delta import split
 from zenalgo_profile import utc
-from zenalgo_vwap import weighted
 from zenalgo_frames import composite
 from zenalgo_suite import rsi,ema
 from zenalgo_fvg import active_gaps
@@ -36,11 +35,17 @@ def divergences(bars,vals):
 def curves(h,f):
     # Rebuild only today's six-anchor series, since Q/S/Y caches are dated.
     out=[];day=f['now']//86400
+    # Cache only the terms used by the chart. Preserve sum order and
+    # recompute anchors on every scan, including after a candle correction.
+    volume=[b.v for b in h]
+    turnover=[(b.h+b.l+b.c)/3*b.v for b in h]
     for i in range(max(C.AVG,len(h)-72),len(h)+1):
         seq=h[:i];bar=seq[-1];t=bar.t+3600
         a={}; stamp=utc(bar)
         for k,n in [('D',stamp.hour+1),('W',stamp.weekday()*24+stamp.hour+1),('M',(stamp.day-1)*24+stamp.hour+1)]:
-            if any(b.v for b in seq[-n:]):a[k]=weighted(seq[-n:])[0]
+            start=max(0,i-n)
+            v=sum(volume[start:i])
+            if v:a[k]=sum(turnover[start:i])/v
         avg=mean(b.c for b in seq[-C.AVG:])
         row=[t,*[a.get(k) for k in 'DWM'],avg,None,None]
         if len(a)==3 and t//86400==day:

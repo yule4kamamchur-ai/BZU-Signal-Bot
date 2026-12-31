@@ -60,6 +60,23 @@ def exact_minute(t,end):
         return None
 
 
+def flow_quality(t,end):
+    """Independent completeness and eligibility. Never authorizes a trade."""
+    result=dict(source=t.get('via'),stream=t.get('stream'),received_ms=t.get('flow_received_ms'),
+                strict=False,exact=False,reason=t.get('reason'))
+    if t.get('at')!=end or not t.get('trades'):level='MISSING'
+    elif exact_minute(t,end) is not None:level='EXACT'
+    elif t.get('valid'):level='STRICT'
+    elif t.get('reason')=='LOW_COUNT' and abs(t.get('coverage',0)-1)<=1e-10:level='LOW_COUNT'
+    else:level='PARTIAL'
+    if t.get('disputed') or t.get('reason') in ('CONFLICT_ID','SOURCE_DISAGREEMENT'):
+        level='CONFLICT'
+    result.update(level=level,strict=bool(level in ('EXACT','STRICT') and t.get('valid')),
+                  exact=level=='EXACT',count='LOW_COUNT' if 0<t.get('trades',0)<C.TAPE_MIN_TRADES else None)
+    result['input']='DEALS' if result['strict'] else 'PROXY' if t.get('proxy') is not None else 'MISSING'
+    return result
+
+
 def comparisons(side,mtf,receipt,oi_vote=None):
     """None means insufficient evidence. Never pass a missing observation."""
     h=[mtf.get(k) for k in ('H1','H4')]

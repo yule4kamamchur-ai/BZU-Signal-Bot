@@ -1,5 +1,6 @@
 from dataclasses import dataclass
 from statistics import mean
+from math import isfinite
 import zenalgo_config as C
 
 
@@ -15,6 +16,8 @@ class Bar:
 
 def split(b, tape=()):
     """Volume in base units. Normalize a near-complete aggressor tape."""
+    tape=[(side,q) for side,q in tape if type(side) is int and side in (1,2)
+          and type(q) in (int,float) and isfinite(q) and q>0]
     buy = sum(q for side, q in tape if side == 1)
     sell = sum(q for side, q in tape if side == 2)
     total = buy + sell

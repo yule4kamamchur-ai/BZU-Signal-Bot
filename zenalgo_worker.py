@@ -36,8 +36,11 @@ if __name__=="__main__":
     server = ThreadingHTTPServer(("0.0.0.0",8080),Dashboard)
     threading.Thread(target=server.serve_forever,daemon=True).start()
     while True:
+        start=time.monotonic()
+        delay=C.CYCLE_SECONDS
         try:
             run(Path("runtime"))
+            delay=max(0,C.CYCLE_SECONDS-(time.monotonic()-start))
         except Exception:
             logging.exception("PAPER cycle failed, keeping previous snapshot")
-        time.sleep(C.CYCLE_SECONDS)
+        time.sleep(delay)

@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 set -euo pipefail
+publication_start=$(python3 -c 'import time; print(time.monotonic_ns())')
 git config user.name 'github-actions[bot]'
 git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
 tree=$(for name in zenalgo_state.json multi_scanner_state.json multi_scanner_events.json; do
@@ -36,6 +37,11 @@ if [[ "$published" != true ]]; then
 fi
 printf '%s\n' "$next" > runtime/parent.tmp
 mv runtime/parent.tmp runtime/parent
+# Emit elapsed time only after remote acknowledgement. Never rewrite the committed ledger.
+python3 - "$publication_start" "$next" <<'PYTIME' || echo "::warning::Publication timer unavailable"
+import sys,time
+print('PAPER publication_ms',round((time.monotonic_ns()-int(sys.argv[1]))/1e6,2),'commit',sys.argv[2])
+PYTIME
 
 # Pin pre-upgrade backups, once. Never replace an existing Git tag.
 if [[ "${GITHUB_REF:-}" == refs/heads/main && "${GITHUB_JOB:-}" == scan ]]; then

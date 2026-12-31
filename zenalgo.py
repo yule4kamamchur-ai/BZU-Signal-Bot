@@ -51,7 +51,10 @@ def snapshot(d):
 
 def advance(p,k,q,feed,trail,manual,fast=(),prior_trail=None):
     since = p["checked"]
+    start_clock=time.monotonic()
     pending = feed.settlements(k,since)
+    if type(feed) is Market:
+        feed.funding_ms[k]=round(1000*(time.monotonic()-start_clock),2)
     # Revisit the previous, then-unfinished minute, except the entry minute.
     start = max((p.get("opened",since)+59)//60*60, since//60*60)
     count = (feed.now//60*60-start)//60
@@ -100,6 +103,7 @@ def cycle(state, feed, manual=None, *, handoff=False):
     if state.get("schema")!=SCHEMA or state["start"]!=C.START or feed.now<=state["updated"]:
         raise ValueError("wrong ledger or non-monotonic cycle")
     positions = state["positions"]
+    if type(feed) is Market:feed.funding_ms={}
     if manual and manual not in positions:
         raise ValueError("no active position")
     data = {k:feed.bars(k) for k in C.SYMBOLS}
@@ -170,8 +174,9 @@ def cycle(state, feed, manual=None, *, handoff=False):
             bounds[k]=(frame['m1'][-1].c,frame['atr'])
             tape=d['suite']['tape']
             measured=tape['valid'] and not tape.get('disputed') and tape['at']==d['trigger_bar']+60
-            from zenalgo_receipts import exact_minute
-            d['entry_flow']=dict(exact_m1=exact_minute(tape,d['trigger_bar']+60),source='DEALS' if measured else 'OHLCV_PROXY',
+            from zenalgo_receipts import exact_minute,flow_quality
+            d['entry_flow']=dict(exact_m1=exact_minute(tape,d['trigger_bar']+60),
+                quality=flow_quality(tape,d['trigger_bar']+60),source='DEALS' if measured else 'OHLCV_PROXY',
                 delta=tape['delta'] if measured else tape['proxy'],at=tape['at'],spot_delta=tape.get('spot_delta'),
                 trades=tape.get('trades'),coverage=tape.get('coverage'),via=tape.get('via'),
                 mtf={name:v['ohlc'] for name,v in d['suite']['mtf'].items()
@@ -315,14 +320,20 @@ def run(root, smoke=False, manual=None, *, handoff=False):
         try:
             load_watch(root,state)
             if not smoke:
+                feed.tape_root=root
                 feed.rolling=read_tape(root,time.time())
                 feed.book_path=root/'.book'
                 if os.environ.get('GITHUB_JOB')=='continue-paper':
                     from zenalgo_warm import restore
                     restore(root,state['updated'],feed)
+            prior=state['updated']
+            previous_job=state.get('health',{}).get('job_key')
             cycle(state,feed,manual,handoff=handoff)
             if not smoke:
-                state['health'].update(preloaded_h1=len(feed.closed_hours),
+                job='/'.join(os.getenv(v,'') for v in ('GITHUB_RUN_ID','GITHUB_RUN_ATTEMPT','GITHUB_JOB'))
+                state['health'].update(job_key=job,job_changed=previous_job!=job if previous_job else None,
+                    cycle_seconds=feed.now-prior if prior else None,funding_ms=feed.funding_ms,
+                    preloaded_h1=len(feed.closed_hours),
                     prefetch_seconds=feed.warm_seconds,scan_seconds=round(time.time()-feed.now,3))
         finally:
             if feed.limited:

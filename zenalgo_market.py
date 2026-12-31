@@ -20,6 +20,7 @@ class Market:
     def __init__(self, now):
         self.now = now
         self.cache = {}
+        self.receipts_ms = {}
         self.minute_batches = {}
         self.closed_hours = {}
         self.warm_seconds = None
@@ -54,6 +55,7 @@ class Market:
                 if not data.get("success"):
                     raise ValueError(f'{path} code={data.get("code")}')
                 data = data["data"]
+            self.receipts_ms[url] = time.time_ns()//1000000
             self.cache[url] = data
         return self.cache[url]
 
@@ -132,8 +134,10 @@ class Market:
                 self.fallback.append(k+":spot")
         if C.USE_TAPE:
             try:
-                tape = [(int(d["T"]),float(d["v"])*contract) for d in self.get("deals/"+k,limit=1000)
-                        if bar.t<=int(d["t"])//1000<bar.t+C.BAR_SECONDS]
+                from zenalgo_data import unique_prints
+                prints=unique_prints(self.get("deals/"+k,limit=1000),bar,contract,C.BAR_SECONDS)
+                if prints is None:self.fallback.append(k+":deal_conflict")
+                else:tape=[(side,qty) for side,qty,_,_ in prints.values()]
             except (OSError,ValueError,KeyError,IndexError,TypeError):
                 self.fallback.append(k+":deals")
         return spot,tape

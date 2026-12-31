@@ -36,7 +36,11 @@ def account(state,rows,now):
         events=d.get("suite",{}).get("intermediate",[])
         book['missed']+=sum(len(x.get('signals',[])) for x in events)
         current=d.get('trigger_bar',d['bar'])
-        if book['latest'].get(k)==current:continue
+        p=state['positions'].get(k)
+        filled=bool(p and p.get('entry_cycle',p['opened'])==now)
+        repeat=book['latest'].get(k)==current
+        fills=book.setdefault('last_fill',{})
+        if repeat and (not filled or fills.get(k)==now):continue
         book['latest'][k]=current
         e=d.get('engine')
         if not e:continue
@@ -45,8 +49,9 @@ def account(state,rows,now):
             for name,family,z in x['choices']:
                 idea=next((i for i in d['suite']['candidates'] if i['system']==name and
                            i['family']==family and i['side']==int(side) and i['zone']==z),None)
-                p=state['positions'].get(k)
                 owned=not attributed and p and p.get("entry_cycle",p["opened"])==now and p['signal']['system']==name and p['side']==int(side) and p['signal']['family']==family and p['signal'].get('zone',z)==z
+                if repeat and not owned:continue
+                if owned:fills[k]=now
                 # A successful lower-ranked plan must not replace an earlier
                 # refusal (nor can the last refusal explain all alternatives).
                 review=next((r for r in d.get('plan_checks',()) if
@@ -72,7 +77,12 @@ def account(state,rows,now):
                     elif reason in ('SIZE','SL','COST_R','NET_TP','NET_RR','SYMBOL'):stage='ECONOMICS'
                     else:stage='CONFIRMATION'
                 elif idea.get('reject'):stage,reason='ECONOMICS',idea['reject']
-                elif d.get('reason'):stage,reason='RISK' if d['reason'] in ('SLOTS','RISK_CAP','MARGIN','USED') else 'CONFIRMATION',d['reason']
+                elif d.get('reason'):
+                    reason=d['reason']
+                    if reason in ('SLOTS','RISK_CAP','MARGIN','USED'):stage='RISK'
+                    elif reason in ('SIZE','SL','COST_R','NET_TP','NET_RR','SYMBOL'):stage='ECONOMICS'
+                    elif reason in ('ZONE_SIDE','DISTANCE'):stage='LOCATION'
+                    else:stage='CONFIRMATION'
                 elif p:stage,reason='RISK','OCCUPIED' if p.get('entry_cycle',p['opened'])!=now else 'RANK'
                 else:stage,reason='CONFIRMATION','SIDE'
                 count=book['counts'].setdefault(name,dict(detected=0,confirmed=0,executed=0,rejected=0,reasons={}))
@@ -81,6 +91,11 @@ def account(state,rows,now):
                 else:
                     count['rejected']+=1
                     count['reasons'][reason]=count['reasons'].get(reason,0)+1
+                direction=book.setdefault('by_side',{}).setdefault('LONG' if int(side)>0 else 'SHORT',{})
+                direction[stage]=direction.get(stage,0)+1
+                detail.update(regime=d.get('market_state'),flow=d.get('entry_flow',{}).get('quality'),
+                              positions_after=len(state['positions']),setup_bar=d.get('setup_bar') if owned else None)
+                if owned:detail['decision_to_fill_ms']=d.get('execution_review',{}).get('decision_to_fill_ms')
                 book['recent'].append(dict(system=name,side=int(side),family=family,symbol=k,stage=stage,reason=reason,
                                           at=now,trigger=current,lag=now-current-60,**detail))
     book['recent']=book['recent'][-C.RESEARCH_HISTORY:]

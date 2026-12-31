@@ -93,7 +93,7 @@ const tick4={i:'90071992547409939',t:3000,T:1,p:10,v:7};
 for(const msg of [tick4,tick4,{...tick4,t:10001,i:'future'},{...tick4,i:'b',v:2,T:2}])
   tape4.ingest(k,msg,10000);
 assert.equal(tape4.snapshot(59999).rows.length,0);
-assert.deepEqual(tape4.snapshot(60000).rows,[{k,at:0,n:2,buy:7,sell:2}]);
+assert.deepEqual(tape4.snapshot(60000).rows,[{k,at:0,n:2,buy:7,sell:2,lastReceived:10000}]);
 tape4.ingest(k,{...tick4,t:61000},62000);
 assert.ok(tape4.snapshot(120000).rows.every(x=>x.conflict));
 assert.equal(tape4.snapshot(1500000).rows.length,0);
@@ -114,4 +114,14 @@ console.log('Continuous MEXC minute isolation OK');
   assert.equal(c.ingest({...depth,symbol:'BAD'},t+2),false);
   assert.equal(c.ingest({...depth,data:{...depth.data,cts:t+8}},t+7),false);
   assert.equal(c.rows[k].received,t);
+}
+
+{
+  const c=collector([k],1000);
+  for(const i of [' 42 ',42,'  '])c.ingest(k,{...tick4,i},10000);
+  assert.equal(c.snapshot(60000).rows[0].n,1);
+  const v=recorder({rows:{[k]:{}},positions:{}});
+  const now=Date.now();
+  for(const i of [' 42 ',42,'  ',{}])v.trade('perp',{...x,i,t:now});
+  assert.equal(Object.values(v.tape)[0].n,1);
 }

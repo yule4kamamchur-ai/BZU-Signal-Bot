@@ -4,7 +4,8 @@ const fs=require('node:fs');
 function collector(symbols,started){
   const minutes=new Map(),ids=new Map(),allow=new Set(symbols);
   function ingest(k,tick,now){
-    const {i,t,v,p,T}=tick;
+    const {t,v,p,T}=tick;
+    const i=typeof tick.i==='string'?tick.i.trim():tick.i;
     if(!allow.has(k)||!i||!(typeof i==='string'||Number.isSafeInteger(i))||
        !Number.isSafeInteger(t)||t<started||t>now||now-t>900000||
        ![1,2].includes(T)||!Number.isFinite(p)||!Number.isFinite(v)||p<=0||v<=0)return;
@@ -18,6 +19,7 @@ function collector(symbols,started){
       return;
     }
     if(ids.size>=200000){row.conflict=true;return;}
+    row.lastReceived=now;
     keys.push(id);
     ids.set(id,{row,p,T,v,t});
     row[T===1?'buy':'sell']+=v;row.n++;
@@ -42,8 +44,10 @@ function run(){
   require('./zenalgo_books.cjs').stream(symbols,'runtime/.book');
   let reconnects=0,errors=0;
   setInterval(()=>{
-    fs.writeFileSync(file+'.tmp',JSON.stringify({...book.snapshot(Date.now()),reconnects,errors}));
-    fs.renameSync(file+'.tmp',file);
+    try{
+      fs.writeFileSync(file+'.tmp',JSON.stringify({...book.snapshot(Date.now()),reconnects,errors}));
+      fs.renameSync(file+'.tmp',file);
+    }catch{errors++;} // A failed write must not stop both subscriptions.
   },1000);
   function connect(){
     const ws=new WebSocket('wss://contract.mexc.com/edge');

@@ -144,6 +144,8 @@ function recorder(state){
   function trade(src,{k,t,i,v,p,T}){
     if(!state.rows[k]||!i||![1,2].includes(T)||!Number.isSafeInteger(t)||!(v>0&&Number.isFinite(v)&&p>0&&Number.isFinite(p)))return;
     if(t<stats.start||t>Date.now())return;
+    if(typeof i==='string')i=i.trim();
+    if(!i||!['number','string'].includes(typeof i))return;
     if(typeof i==='number'&&!Number.isSafeInteger(i)){stats.unsafeIds=(stats.unsafeIds||0)+1;return;}
     const key=JSON.stringify([src,k,String(i)]);
     const at=Math.floor(t/60000)*60;
@@ -158,6 +160,7 @@ function recorder(state){
       return;
     }
     seen.set(key,{row,t,v,p,T});
+    row.lastReceived=Date.now();
     row[T===1?'buy':'sell']+=v;row.n++;
     if(src==='perp')accept(k,p,t,'deal');
   }
@@ -170,7 +173,9 @@ function observe(state,until,path){
   const fast=[],lastBook={},lastAck={},ackGaps=[],planGaps=[],planAges=[],liveAges=[],processing=[];
   const firstSeen=new Set();
   const priorChecks=state.watch?.stats?.priceChecks||{};
-  const liveTracker=gapTracker(state);
+  // Do not seed direct-only handoff gaps from a buffered replay.
+  const liveTracker=gapTracker({...state,observer_resume:{},watch:{stats:{
+    lastVerified:state.watch?.stats?.lastDirect||{}}}});
   // Observation continuity includes funding-pending samples. These must never
   // advance the separate executable tracker or authorize proposals.
   const observed=gapTracker({...state,observer_resume:{},watch:{stats:{
@@ -348,6 +353,7 @@ function observe(state,until,path){
     stats.observedGapMs=seen.fullGapMs;
     const live=liveTracker.summary();
     stats.unbufferedHandoffMs=live.handoffMs;
+    stats.lastDirect=live.lastVerified;
     stats.unbufferedGapMs=live.fullGapMs;
     const result={parent:state.updated,fast,stats:{...stats,...tracker.summary(),end:Date.now()},latest,events:Object.values(events),tape:Object.values(tape)};
     fs.writeFileSync(path+'.tmp',JSON.stringify(result));fs.renameSync(path+'.tmp',path);

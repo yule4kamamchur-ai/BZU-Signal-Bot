@@ -113,17 +113,27 @@ def refresh(feed,k,q,clock=time.time,reader=public_book,*,after=0):
         book=continuous_book(feed.book_path,k,q,clock(),after)
         if book:return book
     def validate(row):
-        received=clock()
+        now=clock()
         if not row or row['symbol']!=k:return None
         bid,ask=map(float,(row['bid1'],row['ask1']))
         ts=float(row['timestamp'])/1000
-        if not (math.isfinite(ask) and 0<bid<=ask and max(q['asof'],after)<=ts<=received and
-                (received-ts)*1000<=C.WATCH_MAX_AGE_MS):return None
+        received=row['received']/1000 if 'received' in row else now
+        if not (math.isfinite(ask) and 0<bid<=ask and max(q['asof'],after)<=ts<=received<=now and
+                (now-ts)*1000<=C.WATCH_MAX_AGE_MS):return None
         return dict(q,bid=bid,ask=ask,price=(bid+ask)/2,asof=ts,received=received,
                     via=row.get('via','REST'))
     try:
         book=validate(reader(k))
         if book:return book
+    except (OSError,KeyError,TypeError,ValueError,OverflowError):
+        pass
+    try:
+        # A delayed on-demand socket may have missed a newer continuous book.
+        if getattr(feed,'book_path',None):
+            book=continuous_book(feed.book_path,k,q,clock(),after)
+            if book:return book
+        limited=getattr(feed,'limited',0)
+        if isinstance(limited,int) and limited:return None
         feed.cache.pop('https://api.mexc.com/api/v1/contract/ticker',None)
         return validate(next((r for r in feed.get('ticker') if r['symbol']==k),None))
     except (OSError,KeyError,TypeError,ValueError,OverflowError):
