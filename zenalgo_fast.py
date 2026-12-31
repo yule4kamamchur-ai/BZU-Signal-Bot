@@ -31,6 +31,11 @@ def apply(p,q,tick,trail):
     bar=Bar(t/1000,px,px,px,px,0)
     reason=manage(p,dict(q,bid=bid,ask=ask),bar,trail)
     if reason or old!=p['sl']:
+        # The verified stop-upgrade BBO is an observed pre-exit price.
+        # Keep it in excursion bounds even if the same minute later closes.
+        if not reason:
+            gross=side*(px-p['entry'])*p['qty']
+            p.update(mae=min(p.get('mae',0.),gross),mfe=max(p.get('mfe',0.),gross))
         return dict(tick=tick,opened=p['opened'],previous=old,stop=p['sl'],
                     action=reason or p['stop_reason'],terminal=bool(reason))
 

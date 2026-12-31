@@ -1,5 +1,6 @@
 """MOON decision journal. Only the existing PAPER owner can size, fill or exit."""
 from copy import deepcopy
+import os
 from math import isfinite
 import zenalgo_config as C
 from zenalgo_systems import zone_side_ok, setup_time
@@ -81,6 +82,11 @@ def advance_setup(a,at,bar,px,hit,reaction,flow,oi,missing,ready,strong,*,touch_
     for name in ('flow','oi','reaction'):
         if name in marks and at-marks[name]>min(300,a['expires_at']-a['created_at']):
             del marks[name]
+    # Consume a new explicit retest even if the old proof expired while inside.
+    if 'touch' in marks and at-marks['touch']>300:
+        marks.clear()
+        if a.get('inside') and touch_at is None:hit=False
+        a['inside']=False
     if touch_at is not None and not max(a['created_at'],at-300)<=touch_at<=bar:
         hit=False
     if hit and not a.get('inside',False):
@@ -91,9 +97,6 @@ def advance_setup(a,at,bar,px,hit,reaction,flow,oi,missing,ready,strong,*,touch_
         transition(a,'ZONE_REACHED',at)
     if hit:a['inside']=True
     elif px<a['zone']['lo']-a['buffer'] or px>a['zone']['hi']+a['buffer']:a['inside']=False
-    if 'touch' in marks and at-marks['touch']>300:
-        marks.clear()
-        a['inside']=False
     if 'touch' in marks and reaction:
         if 'reaction' not in marks:transition(a,'REACTION_DETECTED',at)
         marks.setdefault('reaction',at)
@@ -146,7 +149,14 @@ def intermediate(a,b,latest,now,receipt):
         hit=True;touch_at=a['consumed_touch']=a['fast_touch']
     reaction=(b.c-b.o)*s>0 and s*(b.c-z['hi' if s>0 else 'lo'])>=0
     flow=None
-    if receipt and receipt.get('valid') and not receipt.get('disputed') and receipt['at']==b.t+60 and receipt.get('recovered_at',0)<=b.t+60:
+    # Preserve the CORE9B #51 known-time cutoff even when strict mode is OFF.
+    # Strict candidate also requires a real, finite, positive clock.
+    known=receipt.get('known_ms') if receipt else None
+    causal=(os.environ.get('MOON_CAUSAL_INTERMEDIATE_FLOW')!='1' or
+            (type(known) in (int,float) and isfinite(known) and 0<known<=(b.t+60)*1000))
+    if causal and receipt and receipt.get('valid') and not receipt.get('disputed') and receipt['at']==b.t+60 and receipt.get('recovered_at',0)<=b.t+60 and (
+            receipt.get('known_ms',0)<=(b.t+60)*1000 and
+            receipt.get('flow_received_ms') is not None and receipt['flow_received_ms']<=(b.t+60)*1000):
         flow=receipt['delta']*s>0
     # Only the price and M1 flow existed at this close. Never copy the newer OI,
     # ATR, regime, route votes or account limits backwards into this step.

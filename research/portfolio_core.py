@@ -1,7 +1,7 @@
 """Shared capital, alternative regime routing, fixed chronological decisions."""
 from collections import defaultdict
 import zenalgo_config as C
-from research.replay import Book
+from research.replay import Book,BarInputs
 
 
 def portfolio(rows,bars,rates,start,end):
@@ -10,24 +10,24 @@ def portfolio(rows,bars,rates,start,end):
     groups=defaultdict(list)
     for r in rows:
         if start<=r['t']<end:groups[r['cycle']].append(r)
-    cursor=start;prev={};used={};pending=[]
+    cursor=start;prev=BarInputs();used={};pending=[]
     def step(limit):
         nonlocal cursor
         while cursor+60<=limit:
             for b in books.values():
                 for k,p in list(b.open.items()):
                     if cursor<p['opened']:continue
-                    last=prev[k]
+                    last=prev.at(k,cursor)
                     trail=last['anchor']-p['side']*last['atr']*C.ATR_BUFFER
                     b.advance(k,bars[k][cursor],last['q'],rates[k].get(cursor,0),trail,60)
                 b.mark()
             cursor+=60
-    for cycle,group in sorted(groups.items()):
+    for cycle,group in sorted(groups.items(),key=lambda item:max(r['t'] for r in item[1])):
         t=max(x['t'] for x in group)
         step(t)
         plans=[]
         for r in group:
-            prev[r['k']]=r
+            prev.add(t,r['k'],r)
             for p,flags in r['plans']:
                 if 'common' in flags:plans.append((r,p,flags))
             for why,p in r.get('refused',[]):

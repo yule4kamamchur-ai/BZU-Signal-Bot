@@ -1,6 +1,7 @@
 """One atomic, restartable PAPER cycle. No account, keys or order API."""
 import argparse, os
 from zenalgo_core import flow_review, refresh, final_plan
+from zenalgo_route_retry import newer_alternatives
 from zenalgo_data import enrich, load_watch, read_tape
 from zenalgo_evidence import evidence, record as record_evidence
 from zenalgo_fast import verified, reconcile
@@ -51,7 +52,11 @@ def snapshot(d):
 
 def advance(p,k,q,feed,trail,manual,fast=(),prior_trail=None):
     since = p["checked"]
-    pending = feed.settlements(k,since)
+    start_clock=time.monotonic()
+    pending = [(at,rate) for at,rate in feed.settlements(k,since)
+               if at>=p.get('opened',since)]
+    if type(feed) is Market:
+        feed.funding_ms[k]=round(1000*(time.monotonic()-start_clock),2)
     # Revisit the previous, then-unfinished minute, except the entry minute.
     start = max((p.get("opened",since)+59)//60*60, since//60*60)
     count = (feed.now//60*60-start)//60
@@ -100,6 +105,7 @@ def cycle(state, feed, manual=None, *, handoff=False):
     if state.get("schema")!=SCHEMA or state["start"]!=C.START or feed.now<=state["updated"]:
         raise ValueError("wrong ledger or non-monotonic cycle")
     positions = state["positions"]
+    if type(feed) is Market:feed.funding_ms={}
     if manual and manual not in positions:
         raise ValueError("no active position")
     data = {k:feed.bars(k) for k in C.SYMBOLS}
@@ -160,6 +166,8 @@ def cycle(state, feed, manual=None, *, handoff=False):
                                  risk_usdt=projected["risk"],reward_usdt=exit_value(projected,projected["tp"],q)[2])
 
         decision=time.time() if type(feed) is Market else feed.now
+        if type(feed) is Market and d.get('suite'):
+            d['suite']['visual']['samples'][-1][0]=ceil(decision)
         if d.get('suite'):
             from zenalgo_events import journal as record_events
             record_events(state,k,d,frame,decision)
@@ -170,7 +178,9 @@ def cycle(state, feed, manual=None, *, handoff=False):
             bounds[k]=(frame['m1'][-1].c,frame['atr'])
             tape=d['suite']['tape']
             measured=tape['valid'] and not tape.get('disputed') and tape['at']==d['trigger_bar']+60
-            d['entry_flow']=dict(source='DEALS' if measured else 'OHLCV_PROXY',
+            from zenalgo_receipts import exact_minute,flow_quality
+            d['entry_flow']=dict(exact_m1=exact_minute(tape,d['trigger_bar']+60),
+                quality=flow_quality(tape,d['trigger_bar']+60),source='DEALS' if measured else 'OHLCV_PROXY',
                 delta=tape['delta'] if measured else tape['proxy'],at=tape['at'],spot_delta=tape.get('spot_delta'),
                 trades=tape.get('trades'),coverage=tape.get('coverage'),via=tape.get('via'),
                 mtf={name:v['ohlc'] for name,v in d['suite']['mtf'].items()
@@ -199,12 +209,38 @@ def cycle(state, feed, manual=None, *, handoff=False):
             closed.add(k)
         else:
             manage_thesis(p,d,d["data_quality"]["decision_timestamp"])
+    _admit(state,feed,rows,quotes,bounds,closed,handoff)
+    from zenalgo_checks import record
+    from zenalgo_v3 import count_funnel
+    count_funnel(state,rows,feed.now)
+    record(state,rows,feed.now)
+    account(state,rows,feed.now)
+    record_evidence(state,rows,feed.now)
+    research(state,rows,candles,feed)
+    state["handoff"]=handoff
+    state["revision_sha"]=os.environ.get("GITHUB_SHA")
+    state["limits"]=dict(rr=C.MIN_NET_RR,cap=C.RISK_CAP,target=C.RISK_TARGET,leverage=C.LEVERAGE,
+                         readiness=C.READY_SCORE,gap=C.DIRECTION_GAP)
+    state.update(expected=len(C.SYMBOLS),slots=C.SLOTS,interval=C.CYCLE_SECONDS,updated=feed.now,rows=rows,stats=stats(state),
+                 health=dict(requests=feed.calls,http429=feed.limited,fallback=feed.fallback))
+    from zenalgo_performance import performance
+    state["system_stats"]=performance(state)
+    state["system_stats"]["groups"]=dimensions(state["closed"])
+    state["stats"]["risk"]=sum(a["risk"] for a in positions.values())
+    state["stats"]["margin"]=sum(a["margin"] for a in positions.values())
+    return state
+
+
+def _admit(state,feed,rows,quotes,bounds,closed,handoff):
+    """One cycle owner, after settlements and exits. Never called by the observer."""
+    positions=state['positions']
     def readiness(pair):
         engine=pair[1].get("engine",{})
         return max(engine.get("long",0),engine.get("short",0))
     for k,d in sorted(rows.items(),key=readiness,reverse=True):
         trigger=d.get("trigger_bar",d["bar"])
         setup=d.get("setup_bar",trigger)
+        newer=newer_alternatives(d,state["used"].get(k),trigger)
         if k in positions:
             d.update(status="IN_TRADE")
         elif d["status"]=="READY":
@@ -212,9 +248,11 @@ def cycle(state, feed, manual=None, *, handoff=False):
                 d.update(status="WAIT_CONFIRM",reason="HANDOFF")
                 continue
             at=time.time() if type(feed) is Market else feed.now
+            if type(feed) is Market:
+                d['owner_timing']=dict(queue_ms=round(1000*(at-d['data_quality']['decision_timestamp'])))
             if type(feed) is Market and quality(d,at)['quality']!='OK':
                 d.update(status="WAIT_CONFIRM",reason="DATA_QUALITY")
-            elif k in closed or state["used"].get(k)==setup:
+            elif k in closed or (state["used"].get(k)==setup and not newer):
                 d.update(status="WAIT_CONFIRM",reason="USED")
             elif feed.now-trigger-(60 if "trigger_bar" in d else C.BAR_SECONDS)>C.SIGNAL_AGE:
                 d.update(status="WAIT_CONFIRM",reason="STALE_SIGNAL")
@@ -224,7 +262,9 @@ def cycle(state, feed, manual=None, *, handoff=False):
                 free=stats(state)["free"]
                 entry_quote=quotes[k]
                 if type(feed) is Market:
+                    start_clock=time.monotonic()
                     entry_quote=refresh(feed,k,entry_quote,after=d['data_quality']['decision_timestamp'])
+                    d['owner_timing']['refresh_ms']=round(1000*(time.monotonic()-start_clock),2)
                     if feed.limited:raise RuntimeError("429 cooldown")
                     at=time.time()
                     if k not in bounds or quality(d,at)['quality']!='OK':
@@ -232,10 +272,11 @@ def cycle(state, feed, manual=None, *, handoff=False):
                     p,why=final_plan(state,k,d,entry_quote,free,at,*bounds[k])
                     if not p:
                         d.update(status="WAIT_CONFIRM",reason=why);continue
+                    d['execution_review']['owner_timing']=dict(d['owner_timing'])
                     setup=d["setup_bar"]
-                else:p = size(d,entry_quote,free)
+                else:p = None if newer is not None else size(d,entry_quote,free)
                 if not p:
-                    for alt in d.get("alternatives",[]):
+                    for alt in (newer if newer is not None else d.get("alternatives",[])):
                         if state["used"].get(k)==alt.get("setup_bar"):
                             continue
                         candidate=size(alt,quotes[k],free)
@@ -262,25 +303,6 @@ def cycle(state, feed, manual=None, *, handoff=False):
                     d["status"] = "IN_TRADE"
                 else:
                     d.update(status="WAIT_CONFIRM",reason=d.get("reject","SIZE_OR_COST"))
-    from zenalgo_checks import record
-    from zenalgo_v3 import count_funnel
-    count_funnel(state,rows,feed.now)
-    record(state,rows,feed.now)
-    account(state,rows,feed.now)
-    record_evidence(state,rows,feed.now)
-    research(state,rows,candles,feed)
-    state["handoff"]=handoff
-    state["revision_sha"]=os.environ.get("GITHUB_SHA")
-    state["limits"]=dict(rr=C.MIN_NET_RR,cap=C.RISK_CAP,target=C.RISK_TARGET,leverage=C.LEVERAGE,
-                         readiness=C.READY_SCORE,gap=C.DIRECTION_GAP)
-    state.update(expected=len(C.SYMBOLS),slots=C.SLOTS,interval=C.CYCLE_SECONDS,updated=feed.now,rows=rows,stats=stats(state),
-                 health=dict(requests=feed.calls,http429=feed.limited,fallback=feed.fallback))
-    from zenalgo_performance import performance
-    state["system_stats"]=performance(state)
-    state["system_stats"]["groups"]=dimensions(state["closed"])
-    state["stats"]["risk"]=sum(a["risk"] for a in positions.values())
-    state["stats"]["margin"]=sum(a["margin"] for a in positions.values())
-    return state
 
 
 def dump(path,obj):
@@ -314,14 +336,20 @@ def run(root, smoke=False, manual=None, *, handoff=False):
         try:
             load_watch(root,state)
             if not smoke:
+                feed.tape_root=root
                 feed.rolling=read_tape(root,time.time())
                 feed.book_path=root/'.book'
                 if os.environ.get('GITHUB_JOB')=='continue-paper':
                     from zenalgo_warm import restore
                     restore(root,state['updated'],feed)
+            prior=state['updated']
+            previous_job=state.get('health',{}).get('job_key')
             cycle(state,feed,manual,handoff=handoff)
             if not smoke:
-                state['health'].update(preloaded_h1=len(feed.closed_hours),
+                job='/'.join(os.getenv(v,'') for v in ('GITHUB_RUN_ID','GITHUB_RUN_ATTEMPT','GITHUB_JOB'))
+                state['health'].update(job_key=job,job_changed=previous_job!=job if previous_job else None,
+                    cycle_seconds=feed.now-prior if prior else None,funding_ms=feed.funding_ms,
+                    preloaded_h1=len(feed.closed_hours),
                     prefetch_seconds=feed.warm_seconds,scan_seconds=round(time.time()-feed.now,3))
         finally:
             if feed.limited:

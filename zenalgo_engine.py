@@ -202,6 +202,10 @@ def manage(p, q, bar, trail=None, manual=False, protect=True):
         half = (q["ask"]-q["bid"])/2
         p["spread_cost"] += half*p["qty"]
         p["slippage_cost"] += (s*(price-fill)-half)*p["qty"]
+        # Only the executed terminal price is known. The remaining bar can be post-exit.
+        gross=s*(fill-p['entry'])*p['qty']
+        p.update(mae=min(p.get('mae',0.),gross),mfe=max(p.get('mfe',0.),gross),
+                 excursion_basis='OBSERVED_INCLUDING_EXIT')
         p.update(exit=fill,exit_fee=fee,net=net,reason=reason,closed=bar.t)
         return reason
     p["unrealized"] = net

@@ -5,6 +5,7 @@ from pathlib import Path
 import zenalgo_config as C
 from zenalgo_engine import size
 from zenalgo_systems import zone_side_ok,in_zone_range
+from zenalgo_route_retry import newer_alternatives
 
 
 def measured_pressure(flow,tape,delta):
@@ -113,17 +114,27 @@ def refresh(feed,k,q,clock=time.time,reader=public_book,*,after=0):
         book=continuous_book(feed.book_path,k,q,clock(),after)
         if book:return book
     def validate(row):
-        received=clock()
+        now=clock()
         if not row or row['symbol']!=k:return None
         bid,ask=map(float,(row['bid1'],row['ask1']))
         ts=float(row['timestamp'])/1000
-        if not (math.isfinite(ask) and 0<bid<=ask and max(q['asof'],after)<=ts<=received and
-                (received-ts)*1000<=C.WATCH_MAX_AGE_MS):return None
+        received=row['received']/1000 if 'received' in row else now
+        if not (math.isfinite(ask) and 0<bid<=ask and max(q['asof'],after)<=ts<=received<=now and
+                (now-ts)*1000<=C.WATCH_MAX_AGE_MS):return None
         return dict(q,bid=bid,ask=ask,price=(bid+ask)/2,asof=ts,received=received,
                     via=row.get('via','REST'))
     try:
         book=validate(reader(k))
         if book:return book
+    except (OSError,KeyError,TypeError,ValueError,OverflowError):
+        pass
+    try:
+        # A delayed on-demand socket may have missed a newer continuous book.
+        if getattr(feed,'book_path',None):
+            book=continuous_book(feed.book_path,k,q,clock(),after)
+            if book:return book
+        limited=getattr(feed,'limited',0)
+        if isinstance(limited,int) and limited:return None
         feed.cache.pop('https://api.mexc.com/api/v1/contract/ticker',None)
         return validate(next((r for r in feed.get('ticker') if r['symbol']==k),None))
     except (OSError,KeyError,TypeError,ValueError,OverflowError):
@@ -150,15 +161,20 @@ def final_plan(state,k,d,q,free,at,bar_close,atr):
     book=state.get('scenarios',{}).get(k,{})
     checks=[]
     d['plan_checks']=checks
-    for original in [d]+d.get('alternatives',[]):
+    newer=newer_alternatives(d,state['used'].get(k),d['trigger_bar'])
+    for original in [d]+(newer if newer is not None else d.get('alternatives',[])):
         plan=dict(original)
         z=plan['zone']
         check=dict(system=plan['system'],family=plan['family'],side=plan['side'],zone=z,
                    quote_age_ms=round(1000*(at-q['asof'])),checked_at=at,
                    distance_atr=max(0,z['lo']-px,px-z['hi'])/atr)
-        from zenalgo_receipts import participation
+        from zenalgo_receipts import participation,comparisons
         check.update(bid=q['bid'],ask=q['ask'],exchange=q['asof'],received=q['received'],
                      participation=participation(d,plan['side']))
+        receipt=check['participation']
+        engine=d['suite']['modules']['Engine']['metrics']['research_v2']
+        vote=engine.get(str(plan['side']),{}).get('tape_oi_vote')
+        receipt['comparisons']=comparisons(plan['side'],d.get('entry_flow',{}).get('mtf',{}),receipt,vote)
         checks.append(check)
         if plan['side']!=s or state['used'].get(k)==plan['setup_bar']:
             check['reason']='USED';continue
@@ -190,6 +206,7 @@ def final_plan(state,k,d,q,free,at,bar_close,atr):
         proof=dict(at=at,via=q.get('via'),exchange=q['asof'],received=q['received'],bid=q['bid'],ask=q['ask'],
                    price=q['price'],age_ms=round(1000*(at-q['asof'])),basis=d['core']['basis'],
                    score=d['core']['scores'][str(s)],sequence=a['setup_id'] if certified else None)
+        if newer is not None:proof['used_route_retry']=True
         proof['fallback_reason']=d['core'].get('fallback_reason')
         if d['core'].get('measured'):proof['measured']=dict(d['core']['measured'])
         proof['flow_minutes']=d['core'].get('minutes')

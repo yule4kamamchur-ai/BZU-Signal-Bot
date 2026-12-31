@@ -10,7 +10,7 @@ function decode(m,k,now){
     bid=+d.bid1;ask=+d.ask1;t=+(d.timestamp||m.ts);
   }else return;
   if(!(Number.isFinite(ask)&&ask>=bid&&bid>0&&Number.isSafeInteger(t)&&t<=now&&now-t<=2000))return;
-  return {symbol:k,bid1:bid,ask1:ask,timestamp:t,via:m.channel};
+  return {symbol:k,bid1:bid,ask1:ask,timestamp:t,received:now,via:m.channel};
 }
 function read(k){
   if(!/^[A-Z0-9]+_USDT$/.test(k))process.exit(1);

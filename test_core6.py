@@ -22,7 +22,7 @@ class CoreSix(TestCase):
             feed=SimpleNamespace(book_path=path,cache={})
             k='SOL_USDT'
             row=dict(timestamp=99900,received=99920,symbol=k,bid1=9,ask1=10,via='push.depth.full')
-            fallback=dict(row,timestamp=100000,bid1=8,via='on demand')
+            fallback=dict(row,timestamp=100000,received=100000,bid1=8,via='on demand')
             def read():
                 return refresh(feed,k,dict(asof=99),clock=lambda:100,reader=lambda _:fallback,after=99.6)
             self.assertEqual(read()['bid'],8)
