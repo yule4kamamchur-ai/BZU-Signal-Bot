@@ -328,6 +328,16 @@ def thesis(p):
 
 def manage_thesis(p,d,now):
     if 'entry_thesis' not in p:p['entry_thesis']=deepcopy(thesis(p))
+    if os.environ.get('MOON_POSITION_REVIEW_V2')=='1':
+        from zenalgo_position_review import update
+        return update(p,d,now,_legacy_manage_thesis)
+    # No stale v2 receipt can be displayed as a fresh assessment after rollback.
+    p.pop('position_review',None)
+    return _legacy_manage_thesis(p,d,now)
+
+
+def _legacy_manage_thesis(p,d,now):
+    if 'entry_thesis' not in p:p['entry_thesis']=deepcopy(thesis(p))
     old=p['entry_thesis'];s=p['side'];e=d.get('engine')
     health='UNKNOWN';reasons=[]
     if e and d.get('data_quality',{}).get('quality')=='OK':

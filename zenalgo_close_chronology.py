@@ -57,6 +57,31 @@ def chronology(p,basis,owner_detected_at,*,bar=None,bars_known_at=None,quote=Non
         # a promise of earliest exchange availability or intraminute fill time.
         receipt.update(basis=basis,time_quality='BAR_INTERVAL',bar_start=start,bar_end=end,
             source_known_at=bars_known_at,source_known_basis='OWNER_BARS_RETURN')
+    elif basis=='SNAPSHOT_BBO':
+        # Unlike a worker's VERIFIED_BBO, this is the native owner's ticker
+        # snapshot with executable-side proof, not a collector event.
+        witness=p.get('snapshot_exit_receipt')
+        q=quote if isinstance(quote,dict) else {}
+        if not isinstance(witness,dict):return receipt
+        exchange,received,bid,ask=(q.get(k) for k in ('asof','received','bid','ask'))
+        side=p.get('side')
+        if type(side)!=int or side not in (-1,1) or not all(finite(x) for x in (exchange,received,bid,ask,witness.get('observed_at'),p.get('sl'),p.get('tp'))):
+            return receipt
+        if not (opened<exchange<=received<=witness['observed_at']<=owner_detected_at and
+                0<bid<=ask and math.isclose(label,exchange,abs_tol=1e-6,rel_tol=0) and
+                witness['observed_at']-exchange<=C.MAX_QUOTE_AGE):
+            return receipt
+        px=bid if side>0 else ask
+        trigger='STOP' if side*(px-p['sl'])<=0 else 'TARGET' if side*(px-p['tp'])>=0 else None
+        expected=p.get('stop_reason') if trigger=='STOP' else 'TAKE_PROFIT' if trigger=='TARGET' else None
+        if not trigger or expected!=p.get('reason') or not all(witness.get(k)==v for k,v in
+                dict(exchange_at=exchange,received_at=received,bid=bid,ask=ask,
+                     quote_side='BID' if side>0 else 'ASK',trigger=trigger,
+                     executable_price=px,reason=expected).items()):
+            return receipt
+        receipt.update(basis=basis,time_quality='EXECUTABLE_SNAPSHOT_QUOTE_CLOCK',
+            quote_exchange_at=exchange,quote_received_at=received,source_known_at=received,
+            source_known_basis='OWNER_TICKER_RECEIPT')
     elif basis=='SNAPSHOT_MARK':
         receipt.update(basis=basis)
         # q is the existing owner's ticker mark. Quote timestamp provenance is

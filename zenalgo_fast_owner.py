@@ -186,7 +186,17 @@ def _account_ok(state,lease,account,books,at):
                     list(tick)!=books.get(k) or not quote(tick,account.at_ms) or
                     tick[0]<=opened*1000 or not quote(tick,at)):
                 return 'ACCOUNT_MARK'
-            if p.get('checked')!=lease.updated:return 'ACCOUNT_MARK'
+            from zenalgo_owner_management import enabled as management_enabled
+            if management_enabled():
+                witness=state.get('fast_owner_management',{})
+                observed=witness.get('positions',{}).get(k,{}) if isinstance(witness,dict) else {}
+                if (witness.get('scan_parent')!=lease.updated or witness.get('revision')!=lease.revision or
+                        witness.get('at_ms')!=account.at_ms or witness.get('complete') is not True or observed.get('opened')!=opened or
+                        observed.get('tick')!=list(tick) or observed.get('outcome')!='HELD' or
+                        observed.get('checked')!=p.get('checked') or p.get('checked')!=tick[0]//1000 or
+                        p.get('owner_last_bbo_ms')!=tick[0] or p.get('owner_last_received_ms')!=tick[1]):
+                    return 'ACCOUNT_MARK'
+            elif p.get('checked')!=lease.updated:return 'ACCOUNT_MARK'
             settlements=p.get('funding_events')
             if not isinstance(settlements,list):return 'ACCOUNT_SETTLEMENT'
             last=0;total=0.
@@ -220,6 +230,120 @@ def _quote_from(row,tick):
                 received=received/1000.,via='BBO')
 
 
+def manage_account(state,lease,raw_books,evidence,at,seen,*,parent,revision):
+    """Actual native management on a detached acknowledged account.
+
+    The caller is the same owner under its ledger lock. Explicit causal
+    complete closed-minute/funding receipts are mandatory per held position.
+    A stale/missing symbol blocks admission; independently proved protection
+    may still commit without a fabricated full-account mark.
+    No watcher, REST quote, cursor reset, network or independent write.
+    """
+    from zenalgo_owner_management import enabled as management_enabled,OwnerReplayFeed
+    from zenalgo import advance,stats,transition
+    if not management_enabled():return None,None,dict(status='MANAGEMENT_OFF')
+    if not lease_valid(state,lease,at,parent,revision):
+        return None,None,dict(status='LEASE_OR_HANDOFF')
+    if at//3600000!=lease.updated//3600:return None,None,dict(status='FUNDING_BOUNDARY')
+    if not position_limits(state):return None,None,dict(status='ACCOUNT_LIMITS')
+    scan=state.get('fast_owner_scan')
+    if (not isinstance(scan,dict) or scan.get('parent')!=lease.updated or scan.get('revision')!=lease.revision or
+            not isinstance(scan.get('closed_in_cycle'),list) or
+            any(not isinstance(k,str) for k in scan['closed_in_cycle'])):
+        return None,None,dict(status='CLOSED_SET_UNVERIFIED')
+    from zenalgo_fast_source import book_witness
+    held=state['positions'];fresh={}
+    for k,p in held.items():
+        after=max(lease.acquired_ms,p['opened']*1000,p['checked']*1000,p.get('owner_last_bbo_ms',0))
+        witness=book_witness(raw_books,k,at,after_ms=after,previous=seen.get(k))
+        if witness is not None:fresh[k]=witness
+    # Genuine observations remain consumed on HOLD and across CAS successors.
+    seen.update(fresh)
+    if not isinstance(evidence,dict) or not set(evidence).issubset(held):
+        return None,None,dict(status='OWNER_MANAGEMENT_SCOPE')
+    work=deepcopy(state);closed=set(scan['closed_in_cycle'])
+    observed={};marks={};outcomes=[];missing={}
+    for k,p0 in held.items():
+        if k not in evidence or k not in fresh:
+            missing[k]='OWNER_MANAGEMENT_FRONTIER';continue
+        p=deepcopy(p0);witness=fresh[k];tick=witness.tick
+        try:
+            replay=OwnerReplayFeed(k,p,tick,at,evidence[k])
+            d=work['rows'][k];q=_quote_from(d,tick)
+            trail=d['vwap']['anchors']['D']-p['side']*C.ATR_BUFFER*d['atr']
+            terminal=advance(p,k,q,replay,trail,False,owner_tick=tick,owner_at_ms=at)
+            # Existing financial identity is immutable even as protection,
+            # funding and unrealized P/L move.
+            immutables=('symbol','opened','entry_cycle','entry','initial_sl','tp','qty','contracts',
+                        'leverage','risk','margin','entry_fee','fee_rate','signal')
+            if any(p.get(field)!=p0.get(field) for field in immutables):
+                return None,None,dict(status='OWNER_MANAGEMENT_INVARIANT')
+            if terminal:
+                if any(c.get('symbol')==k and c.get('opened')==p['opened'] for c in work['closed']):
+                    return None,None,dict(status='OWNER_DUPLICATE_CLOSE')
+                if p.get('scenario'):transition(p['scenario'],'CLOSED',p['closed'])
+                work['positions'].pop(k);work['closed'].append(p);closed.add(k)
+                outcome=p.get('reason') or 'CLOSED'
+            else:
+                if p['checked']!=replay.now or p.get('owner_last_bbo_ms')!=tick[0]:
+                    return None,None,dict(status='OWNER_MANAGEMENT_CURSOR')
+                if os.environ.get('MOON_POSITION_REVIEW_V2')=='1':
+                    # Preserve the native frozen row, structural history and
+                    # account cursor. Only a newer quote receipt is refreshed.
+                    try:
+                        from zenalgo_position_review import refresh_fast_price
+                        refresh_fast_price(p,q,at/1000.)
+                    except (KeyError,TypeError,ValueError,IndexError,OverflowError,ArithmeticError):
+                        # Optional diagnostics must never discard a validated
+                        # native protection or mark transition.
+                        p.pop('position_review',None)
+                else:
+                    # Same immediate rollback behavior as ordinary review.
+                    p.pop('position_review',None)
+                work['positions'][k]=p
+                outcome='HELD';marks[k]=(p['opened'],list(tick))
+            observed[k]=dict(opened=p['opened'],tick=list(tick),checked=p['checked'],outcome=outcome,
+                             source=witness.audit())
+            outcomes.append(dict(symbol=k,opened=p['opened'],code=outcome,
+                                 checked=p['checked'],exchange=tick[0],received=tick[1]))
+        except (KeyError,TypeError,ValueError,IndexError,OverflowError,ArithmeticError) as exc:
+            code=str(exc)
+            if not code.startswith('OWNER_'):code='OWNER_MANAGEMENT_EVIDENCE'
+            missing[k]=code
+    if missing and not observed:
+        return None,None,dict(status=next(iter(missing.values())),missing=missing)
+    if work['closed'][:len(state['closed'])]!=state['closed'] or not position_limits(work):
+        return None,None,dict(status='OWNER_MANAGEMENT_INVARIANT')
+    if held:
+        work['fast_owner_scan']=dict(parent=lease.updated,revision=lease.revision,closed_in_cycle=sorted(closed))
+        work['fast_owner_management']=dict(scan_parent=lease.updated,revision=lease.revision,
+                                           previous_parent=lease.parent,at_ms=at,positions=observed,
+                                           complete=not bool(missing),missing=missing,
+                                           equity_mark_quality='PARTIAL' if missing else 'CURRENT')
+        if missing:
+            # Preserve independently proved protection/realized balance,
+            # but never calculate authoritative equity/free/peak/MDD from a
+            # stale other holding. No AccountReceipt, admission or slot reuse.
+            metrics=stats(deepcopy(work))
+            work['stats']=dict(metrics,equity=None,pnl=None,free=None,mdd=state['mdd'],
+                               equity_mark_quality='PARTIAL')
+        else:
+            work['stats']=stats(work)
+            from zenalgo_performance import performance
+            from zenalgo_audit import dimensions
+            work['system_stats']=performance(work)
+            work['system_stats']['groups']=dimensions(work['closed'])
+        work['stats']['risk']=sum(p['risk'] for p in work['positions'].values())
+        work['stats']['margin']=sum(p['margin'] for p in work['positions'].values())
+    if missing:
+        return work,None,dict(status='PROTECTIVE_ONLY_PARTIAL',management=outcomes,missing=missing)
+    # Detached post-management digest is not a remote ACK; used only inside
+    # this same-owner transaction and committed with its possible admission.
+    account=AccountReceipt(lease.parent,lease.revision,state_digest(work),at,at//3600000,
+                           True,True,True,marks,tuple(sorted(closed)))
+    return work,account,dict(status='MANAGED_OWNER_CANDIDATE',management=outcomes)
+
+
 def process_batch(state,feed,lease,account,raw_books,clock_ms,seen,*,parent,revision):
     """Run real owner admission on a *copy* of one acknowledged state.
 
@@ -237,11 +361,25 @@ def process_batch(state,feed,lease,account,raw_books,clock_ms,seen,*,parent,revi
         return None,dict(status='OWNER_FEED',receipts=[])
     if at//3600000!=lease.updated//3600:
         return None,dict(status='FUNDING_BOUNDARY',receipts=[])
-    books=fresh_books(state['rows'],raw_books,at,lease.acquired_ms)
-    fresh={k:tick for k,tick in books.items() if tick[0]>seen.get(k,0)}
+    from zenalgo_owner_management import enabled as management_enabled
+    if management_enabled():
+        from zenalgo_fast_source import book_witness
+        witnesses={};new={}
+        if len(state['rows'])<=len(C.SYMBOLS):
+            for k in state['rows']:
+                w=book_witness(raw_books,k,at,after_ms=lease.acquired_ms)
+                if w is not None:witnesses[k]=w
+                f=book_witness(raw_books,k,at,after_ms=lease.acquired_ms,previous=seen.get(k))
+                if f is not None:new[k]=f
+        books={k:w.tick for k,w in witnesses.items()}
+        fresh={k:w.tick for k,w in new.items()}
+        seen.update(new)
+    else:
+        books=fresh_books(state['rows'],raw_books,at,lease.acquired_ms)
+        fresh={k:tick for k,tick in books.items() if tick[0]>seen.get(k,0)}
+        seen.update({k:tick[0] for k,tick in fresh.items()})
     # Consume all genuine observations before account checks. A hold cannot
     # let a later invocation move backward to a more attractive older quote.
-    seen.update({k:tick[0] for k,tick in fresh.items()})
     previous=state.get('fast_owner',{})
     if isinstance(previous,dict) and previous.get('scan_parent')==lease.updated and previous.get('blocked_scan'):
         return None,dict(status='SCAN_INVALIDATED',receipts=[])
@@ -249,7 +387,12 @@ def process_batch(state,feed,lease,account,raw_books,clock_ms,seen,*,parent,revi
     # account receipt cannot hide a real invalidation and permit later reclaim.
     # Conservatively stop this whole scan generation, durably, instead of
     # pretending the immutable older native sequence is still usable.
+    # A held or already-closed symbol cannot use a slot in this same
+    # authoritative scan. Its obsolete entry scenario must not retire the
+    # whole unrelated batch when an actual protective exit crosses its zone.
+    native_closed=state.get('fast_owner_scan',{}).get('closed_in_cycle',[]) if management_enabled() else []
     for k,tick in fresh.items():
+        if management_enabled() and (k in state['positions'] or k in native_closed):continue
         for a in state.get('scenarios',{}).get(k,{}).values():
             if not a.get('watch_ready'):continue
             try:invalid=inspect_plan(state,k,a,tick,at)=='INVALIDATED'
@@ -348,6 +491,11 @@ def process_batch(state,feed,lease,account,raw_books,clock_ms,seen,*,parent,revi
     work['stats']=stats(work)
     work['stats']['risk']=sum(p['risk'] for p in work['positions'].values())
     work['stats']['margin']=sum(p['margin'] for p in work['positions'].values())
+    if management_enabled():
+        from zenalgo_performance import performance
+        from zenalgo_audit import dimensions
+        work['system_stats']=performance(work)
+        work['system_stats']['groups']=dimensions(work['closed'])
     prev=state.get('fast_owner',{})
     old_fills=prev.get('fills',[]) if prev.get('scan_parent')==lease.updated else []
     # Bounded same-cycle IDs never erase native used-state or the closed ledger.
@@ -382,7 +530,7 @@ def _fixture_allowed(root,fixture_root,transport):
 
 def run_window(root,*,fixture_root,initial_receipt,revision,feed,account_source,transport,payload_builder,
                current_revision,book_source=None,clock_ms=lambda:time.time_ns()//1000000,
-               sleep=time.sleep,max_ticks=1):
+               sleep=time.sleep,max_ticks=1,management_source=None):
     """Execute the real owner adapter through a bounded local fixture window.
 
     The one native .lock is held across lease validation, each admission and
@@ -392,11 +540,14 @@ def run_window(root,*,fixture_root,initial_receipt,revision,feed,account_source,
     """
     if not enabled():return dict(status='OFF',checks=0,receipts=[])
     root=Path(root)
+    from zenalgo_owner_management import enabled as management_enabled
+    managing=management_enabled()
     if (not _fixture_allowed(root,fixture_root,transport) or type(max_ticks)!=int or
             not 1<=max_ticks<=C.CYCLE_SECONDS*1000//INTERVAL_MS or
-            not all(callable(x) for x in (account_source,payload_builder,current_revision,clock_ms,sleep))):
+            not all(callable(x) for x in (payload_builder,current_revision,clock_ms,sleep)) or
+            (managing and not callable(management_source)) or (not managing and not callable(account_source))):
         return dict(status='FIXTURE_AUTHORITY',checks=0,receipts=[])
-    receipts=[];checks=[];seen={}
+    receipts=[];checks=[];seen={};management_seen={}
     with (root/'.lock').open('a') as lock:
         try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         except BlockingIOError:return dict(status='OWNER_BUSY',checks=0,receipts=[])
@@ -431,10 +582,34 @@ def run_window(root,*,fixture_root,initial_receipt,revision,feed,account_source,
                         not lease_valid(state,lease,now,parent,current_revision())):
                     return result('LEASE_OR_HANDOFF')
                 raw=(book_source or read_books)(root)
-                account=account_source(deepcopy(state),lease,now,deepcopy(raw))
                 checks.append(now)
-                candidate,info=process_batch(state,feed,lease,account,raw,clock_ms,seen,
-                                             parent=parent,revision=current_revision())
+                if managing:
+                    evidence=management_source(deepcopy(state),lease,now,deepcopy(raw))
+                    managed,account,management=manage_account(state,lease,raw,evidence,now,management_seen,
+                                                             parent=parent,revision=current_revision())
+                    if managed is None:
+                        # Account HOLD cannot conceal an invalidating observed
+                        # quote: use existing pure retirement path, no admission.
+                        candidate,info=process_batch(state,feed,lease,None,raw,clock_ms,seen,
+                                                     parent=parent,revision=current_revision())
+                        info=dict(info,management=management)
+                    else:
+                        # Original canonical lease was checked under the lock.
+                        # This lease is a detached same-owner candidate only,
+                        # never confused with an acknowledged remote snapshot.
+                        managed_lease=Lease(lease.parent,lease.revision,state_digest(managed),lease.updated,
+                                            lease.acquired_ms)
+                        candidate,info=process_batch(managed,feed,managed_lease,account,raw,clock_ms,seen,
+                                                     parent=parent,revision=current_revision())
+                        if candidate is None and state_digest(managed)!=state_digest(state):
+                            candidate=managed
+                            status=('UNPUBLISHED_MANAGEMENT_PARTIAL' if account is None else 'UNPUBLISHED_MANAGEMENT')
+                            info=dict(info,status=status,admission_status=info['status'])
+                        info=dict(info,management=management)
+                else:
+                    account=account_source(deepcopy(state),lease,now,deepcopy(raw))
+                    candidate,info=process_batch(state,feed,lease,account,raw,clock_ms,seen,
+                                                 parent=parent,revision=current_revision())
                 if candidate is None:
                     receipts.append(info)
                     if info['status'] in ('LEASE_OR_HANDOFF','FUNDING_BOUNDARY','SCAN_INVALIDATED'):
@@ -466,7 +641,7 @@ def run_window(root,*,fixture_root,initial_receipt,revision,feed,account_source,
                 if successor is None:return result('PUBLICATION_UNVERIFIED')
                 lease=successor
                 receipts.append(dict(info,status='COMMITTED_LOCAL_FIXTURE',publication=ack))
-                if info['status']=='UNPUBLISHED_RETIREMENT':return result('SCAN_INVALIDATED')
+                if info['status']=='UNPUBLISHED_RETIREMENT' or info.get('admission_status')=='SCAN_INVALIDATED':return result('SCAN_INVALIDATED')
             except (OSError,ValueError,KeyError,TypeError,AttributeError,RuntimeError,OverflowError):
                 return result('OWNER_OR_PUBLICATION_ERROR')
         return result('WINDOW_COMPLETE')

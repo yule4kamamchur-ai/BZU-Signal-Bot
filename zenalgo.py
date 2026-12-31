@@ -50,10 +50,19 @@ def snapshot(d):
                                        "proof","system","family","engine","abc","target_source","net_rr","price","near","daily","bar","status","reason","reject","geometry","trigger_bar","grid","sl","tp")}
 
 
-def advance(p,k,q,feed,trail,manual,fast=(),prior_trail=None):
+def advance(p,k,q,feed,trail,manual,fast=(),prior_trail=None,*,owner_tick=None,owner_at_ms=None):
     from zenalgo_close_chronology import enabled as chronology_enabled, record as record_chronology
     want_chronology=chronology_enabled()
+    owner_mode=owner_tick is not None or owner_at_ms is not None
+    if owner_mode:
+        from zenalgo_owner_management import OwnerReplayFeed,enabled as management_enabled
+        if (not management_enabled() or type(feed) is not OwnerReplayFeed or manual or fast or
+                not feed.accepts(k,p,owner_tick,owner_at_ms)):
+            raise ValueError("owner replay not authorized")
+        # Preserve real original executable BBO, never a stale midpoint.
+        q=dict(q,bid=owner_tick[2],ask=owner_tick[3],price=sum(owner_tick[2:])/2)
     def owner_clock():
+        if owner_mode:return owner_at_ms/1000.
         return time.time() if type(feed) is Market else feed.now
     def annotate_terminal(basis,**details):
         record_chronology(p,basis,owner_clock(),**details)
@@ -67,7 +76,7 @@ def advance(p,k,q,feed,trail,manual,fast=(),prior_trail=None):
     start = max((p.get("opened",since)+59)//60*60, since//60*60)
     count = (feed.now//60*60-start)//60
     bars = feed.bars(k,60,count) if count>0 else []
-    bars_known_at=owner_clock() if want_chronology and count>0 else None
+    bars_known_at=(feed.bars_known_at if owner_mode else owner_clock()) if want_chronology and count>0 else None
     if len(bars)!=max(0,count):
         raise ValueError("incomplete position replay")
     x = q["price"]
@@ -99,11 +108,50 @@ def advance(p,k,q,feed,trail,manual,fast=(),prior_trail=None):
             return True
         if old!=p['sl']:
             if current:
-                p['fast_partial']=[minute,old,previous_reason]
+                previous=p.get('fast_partial')
+                # Optional same-owner replay never overwrites the earliest
+                # pre-upgrade SL of this minute with a newer protected SL.
+                preserve=(os.environ.get('MOON_FAST_OWNER_ENABLED')=='1' and
+                          os.environ.get('MOON_FAST_OWNER_MANAGEMENT_ENABLED')=='1' and
+                          isinstance(previous,list) and len(previous)==3 and previous[0]==minute)
+                if not preserve:p['fast_partial']=[minute,old,previous_reason]
             else:
                 # Only later quotes or this close can hit the upgraded stop.
                 b=replace(b,o=b.c,l=b.c) if p['side']>0 else replace(b,o=b.c,h=b.c)
         last_close = b.t+60 == feed.now//60*60
+        if current and owner_mode:
+            # Native closed bars and settlement prefix have already run above.
+            # Exactly one apply on the direct executable quote. No subsequent
+            # midpoint manage or normal snapshot guard on this same point.
+            from zenalgo_fast import apply
+            previous=p['sl'];previous_reason=p['stop_reason']
+            event=apply(p,q,owner_tick,trail)
+            p['owner_last_bbo_ms']=owner_tick[0]
+            p['owner_last_received_ms']=owner_tick[1]
+            p['checked']=feed.now
+            if event:
+                p.setdefault('fast_events',[]).append(event)
+                if event['terminal']:
+                    if want_chronology:annotate_terminal('VERIFIED_BBO',event=event)
+                    return True
+                saved=p.get('fast_partial')
+                if p['sl']!=previous and not (isinstance(saved,list) and len(saved)==3 and saved[0]==minute):
+                    p['fast_partial']=[minute,previous,previous_reason]
+            # apply deliberately returns no event on a midpoint-only TP.
+            # Even then the held mark must reflect this exact real BBO.
+            p['unrealized']=exit_value(p,q['price'],q)[2]
+            mark_excursions(p,Bar(owner_tick[0]/1000.,q['price'],q['price'],q['price'],q['price'],0))
+            continue
+        if current and os.environ.get('MOON_SNAPSHOT_BBO_PROTECTION')=='1':
+            from zenalgo_position_review import snapshot_protection
+            guarded=snapshot_protection(p,q,b,time.time() if type(feed) is Market else feed.now,
+                                        manual=manual)
+            if guarded is True:
+                if want_chronology:annotate_terminal('SNAPSHOT_BBO',quote=q)
+                return True
+            if guarded is False:
+                mark_excursions(p,b)
+                continue
         if manage(p,q,b,trail if last_close else None,manual and current,
                   protect=not current):
             if want_chronology:
