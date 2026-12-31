@@ -1681,7 +1681,7 @@ function drawSuite(ctx,size){
   }
   if(indicatorChoice==='Heavy Delta'&&s.curves){
     for(const [name,color] of Object.entries({MA13:'#65dbbd',MA21:'#64b6f0',EMA50:'#e9bf6f',EMA200:'#ef86a1'})){
-      const c=snapCurve(s.curves['Heavy averages']?.[name]);
+      const c=snapCurve(s.curves['Heavy '+name]);
       for(let i=1;i<c.length;i++)segment(c[i-1][0],c[i-1][1],c[i][0],c[i][1],color);
     }
   }
@@ -1829,7 +1829,7 @@ function paint(history=false,overlayOnly=false){
       }
       if(indicatorChoice==='Q')caption.push('одна модель RSI · стрілки перетину RSI та EMA 100');
       if(indicatorChoice==='Heavy Delta'){
-        const names=Object.entries(d.suite.curves?.['Heavy averages']||{}).filter(([,v])=>v.length).map(([key])=>key);
+        const names=['MA13','MA21','EMA50','EMA200'].filter(key=>d.suite.curves?.['Heavy '+key]?.length);
         if(names.length)caption.push('M5 · '+names.join(' / '));
       }
       if(indicatorChoice==='Detector'){

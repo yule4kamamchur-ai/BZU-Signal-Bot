@@ -177,7 +177,7 @@ def extended(d,f,history,flow):
         suite['curves']['Q EMA100']=[[bars[i].t+300,line[i]] for i in range(max(99,len(rs)-size),len(rs))]
         suite['curves']['Q crosses']=[[bars[i].t+300,crossing(rs[i-1:i+1],line[i-1:i+1])]
             for i in range(max(100,len(rs)-size),len(rs)) if crossing(rs[i-1:i+1],line[i-1:i+1])]
-    suite['curves']['Heavy averages']=heavy_averages(bars)
+    suite['curves'].update({'Heavy '+key:points for key,points in heavy_averages(bars).items()})
     out['Q']=dict(transition=timing['transition'],ema100=timing['ema100'],ema100_cross=timing['ema100_cross'],histogram=avg[-1]-50,distance=avg[-1]-metric('Q')['trail'],
                   divergence=divergence(bars,avg),slope=avg[-1]-avg[-2])
     out['Advanced RSI']=dict(histogram=timing['histogram'],extreme_cross=timing['extreme_cross'],cross=timing['cross'],acceleration=rs[-1]-2*rs[-2]+rs[-3],
