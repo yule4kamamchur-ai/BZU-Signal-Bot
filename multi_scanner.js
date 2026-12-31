@@ -257,8 +257,8 @@
     const out=[['Оцінка ціни · останній знімок',age===null||age>90?'Дані несвіжі':(status[p.status]||status.UNKNOWN)]];
     if(age!==null)out.push(['Вік котирування',Math.floor(age)+' с']);
     if(age!==null&&age<=90&&p.status!=='UNKNOWN'){
-      if(Number.isFinite(p.stop_distance_pct))out.push(['Відстань до чинного SL',fmt(p.stop_distance_pct,2)+'%']);
-      if(Number.isFinite(p.net_r))out.push(['Оцінка чистого R',fmt(p.net_r,2)+' R']);
+      if(Number.isFinite(p.stop_distance_pct))out.push(['Відстань до чинного SL',p.stop_distance_pct.toFixed(2)+'%']);
+      if(Number.isFinite(p.net_r))out.push(['Оцінка чистого R',p.net_r.toFixed(2)+' R']);
       if(p.zone_breached===true)out.push(['Зона входу','Ціна поза зоною · не доказ розвороту']);
     }
     if(r.missing?.length)out.push(['Бракує підтвердження',r.missing.map(x=>missing[x]||'невідоме джерело').join(' · ')]);
