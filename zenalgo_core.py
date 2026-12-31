@@ -4,7 +4,7 @@ import time, json, subprocess
 from pathlib import Path
 import zenalgo_config as C
 from zenalgo_engine import size
-from zenalgo_systems import zone_side_ok
+from zenalgo_systems import zone_side_ok,in_zone_range
 
 
 def measured_pressure(flow,tape,delta):
@@ -139,7 +139,8 @@ def within_drift(mid,executable,bar_close,atr):
 def final_plan(state,k,d,q,free,at,bar_close,atr):
     """Native plans only, original preference order. Never alter structural SL or TP."""
     if not q or not (0<q['bid']<=q['ask'] and math.isfinite(q['ask']) and q['price']>0 and
-                     math.isfinite(q['price']) and 0<=at-q['asof']<=C.WATCH_MAX_AGE_MS/1000 and q['asof']<=q['received']<=at):
+                     math.isfinite(q['price']) and 0<=at-q['asof']<=C.WATCH_MAX_AGE_MS/1000 and
+                     d['data_quality']['decision_timestamp']<=q['asof']<=q['received']<=at):
         return None,'BBO_UNAVAILABLE'
     s=d['side']
     if not d['core']['passed'][str(s)]:return None,'FLOW_READINESS'
@@ -147,28 +148,40 @@ def final_plan(state,k,d,q,free,at,bar_close,atr):
     px=q['ask'] if s>0 else q['bid']
     if not within_drift(q['price'],px,bar_close,atr):return None,'DRIFT'
     book=state.get('scenarios',{}).get(k,{})
-    why='SIZE'
+    checks=[]
+    d['plan_checks']=checks
     for original in [d]+d.get('alternatives',[]):
         plan=dict(original)
+        z=plan['zone']
+        check=dict(system=plan['system'],family=plan['family'],side=plan['side'],zone=z,
+                   quote_age_ms=round(1000*(at-q['asof'])),checked_at=at,
+                   distance_atr=max(0,z['lo']-px,px-z['hi'])/atr)
+        checks.append(check)
         if plan['side']!=s or state['used'].get(k)==plan['setup_bar']:
-            why='USED';continue
+            check['reason']='USED';continue
         if not all(zone_side_ok(x,plan['zone'],s) for x in (px,q['price'])):
-            why='ZONE_SIDE';continue
+            check['reason']='ZONE_SIDE';continue
         conflict=pressure_block(d['core'],plan['system'],s)
         if conflict:
-            why=conflict;continue
+            check['reason']=conflict;continue
         a=book.get(f"{plan['system']}/{plan['family']}/{s}")
         certified=sequence(a,plan,d,at)
         if a and a.get('watch_ready') and not certified:
-            why='SEQUENCE_EXPIRED';continue
+            check['reason']='SEQUENCE_EXPIRED';continue
         # Match inspect_plan: a long would exit on bid, a short on ask.
         # The entry quote can still look valid when the spread spans the level.
         exit_px=q['bid'] if s>0 else q['ask']
         if a and any(s*(x-a['invalidation_level'])<=0 for x in (px,q['price'],exit_px)):
-            why='INVALIDATED';continue
+            check['reason']='INVALIDATED';continue
+        # The native trigger used this M5 radius at scan time. Recheck it
+        # for each candidate using both the new midpoint and executable side.
+        if not in_zone_range(plan['zone'],C.NEAR_ATR*atr,px,q['price']):
+            check['reason']='DISTANCE';continue
+        if certified and not in_zone_range(a['zone'],a['buffer'],px):
+            check['reason']='DISTANCE';continue
         p=size(plan,q,free)
         if not p:
-            why=plan['reject'];continue
+            check['reason']=plan['reject'];continue
         proof=dict(at=at,via=q.get('via'),exchange=q['asof'],received=q['received'],bid=q['bid'],ask=q['ask'],
                    price=q['price'],age_ms=round(1000*(at-q['asof'])),basis=d['core']['basis'],
                    score=d['core']['scores'][str(s)],sequence=a['setup_id'] if certified else None)
@@ -176,6 +189,9 @@ def final_plan(state,k,d,q,free,at,bar_close,atr):
         if d['core'].get('measured'):proof['measured']=dict(d['core']['measured'])
         proof['flow_minutes']=d['core'].get('minutes')
         proof['setup_bar']=plan['setup_bar']
+        proof['zone_distance_atr']=max(0,plan['zone']['lo']-px,px-plan['zone']['hi'])/atr
+        proof['execution_lag_ms']=round(1000*(at-d['trigger_bar']-60))
+        proof['decision_to_fill_ms']=round(1000*(at-d['data_quality']['decision_timestamp']))
         proof['net_rr']=p['net_rr']
         proof['cost_r']=p['cost_r']
         proof['risk']=p['risk']
@@ -185,6 +201,7 @@ def final_plan(state,k,d,q,free,at,bar_close,atr):
                 from zenalgo_five import review
                 proof['five']=review(a,d,plan,at)
         d.update(original)
+        d['plan_checks']=checks
         d.update(cost_r=p['cost_r'],net_rr=p['net_rr'],execution_review=proof)
         return p,None
-    return None,why
+    return None,checks[-1]['reason']

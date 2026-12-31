@@ -37,7 +37,7 @@ def apply(p,q,tick,trail):
 def inspect_plan(state,k,a,tick,at):
     """Read-only BBO check. Decisions expire at the next scan, never place an order."""
     from zenalgo_engine import size
-    from zenalgo_systems import zone_side_ok
+    from zenalgo_systems import zone_side_ok,in_zone_range
     d=state['rows'][k]
     if not quote(tick,at) or not state['updated']*1000<tick[0]<=at<(state['updated']+C.CYCLE_SECONDS)*1000:
         return 'STALE'
@@ -69,7 +69,8 @@ def inspect_plan(state,k,a,tick,at):
     setup=ref['setup_bar'] if ref else a['last_bar']
     if state.get('used',{}).get(k)==setup:return 'USED'
     if not all(zone_side_ok(x,zone,s) for x in (px,mid)):return 'ZONE_SIDE'
-    if abs(px-a['zone']['center'])>a['buffer']+(a['zone']['hi']-a['zone']['lo'])/2:return 'DISTANCE'
+    if ref and not in_zone_range(zone,C.NEAR_ATR*ref['atr'],px,mid):return 'DISTANCE'
+    if not in_zone_range(a['zone'],a['buffer'],px):return 'DISTANCE'
     reg=d['engine']['sides'][str(s)]['regime']
     plan=dict(a['entry_plan'],side=s,risk_target=reg['risk'])
     sized=size(plan,dict(d['quote'],bid=bid,ask=ask,price=mid),state['stats']['free'])
@@ -85,7 +86,7 @@ def preview(state,k,a,tick,at):
     d=state['rows'][k]
     if not d.get('core') or not d.get('system') or not d.get('quote'):return
     if d.get('status')!='READY' and not (d.get('status')=='WAIT_CONFIRM' and
-            d.get('reason') in ('BBO_UNAVAILABLE','DRIFT','ZONE_SIDE','NET_RR','COST_R','SIZE')):return
+            d.get('reason') in ('BBO_UNAVAILABLE','DRIFT','DISTANCE','ZONE_SIDE','NET_RR','COST_R','SIZE')):return
     if at>=(d['trigger_bar']+120)*1000 or tick[0]//3600000!=state['updated']//3600:return
     if inspect_plan(state,k,a,tick,at)!='PRICE_OK':return
     current=flow_review(d)

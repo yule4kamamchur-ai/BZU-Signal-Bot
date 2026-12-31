@@ -21,5 +21,15 @@ PYTHON
       fi
     ) </dev/null &
   fi
+  # Only the already closed H1 batch can be fetched ahead of the deadline.
+  # The reader never updates the ledger or takes over live observation.
+  warm_pid=''
+  if [[ "${GITHUB_JOB:-}" == continue-paper && -f zenalgo_warm.py ]]; then
+    python3 zenalgo_warm.py </dev/null &
+    warm_pid=$!
+  fi
   timeout 120s node zenalgo_watch.cjs runtime/zenalgo_state.json runtime/.watch || echo "::warning::Observer unavailable"
+  if [[ -n "$warm_pid" ]]; then
+    wait "$warm_pid" || echo "::warning::Closed H1 prefetch unavailable, using regular requests"
+  fi
 fi

@@ -31,12 +31,20 @@ def by_frame(m,h,now):
                       proxy_delta=sum(a-z for a,z,_ in map(split,tail)) if valid and len(tail)==C.DELTA_LENGTH else None)
     return out
 
+def trade_integer(value):
+    if type(value) is int:return value
+    if isinstance(value,str) and value.isascii() and value.isdecimal():return int(value)
+    raise ValueError('invalid integer in trade')
+
+
 def observed_flow(deals,bar,contract):
     # Never infer missing aggressor trades from price movement.
     unique={}
     for x in deals:
         try:
-            t,side,qty,ident=int(x["t"]),int(x["T"]),float(x["v"])*contract,str(x["i"]) if x.get("i") is not None else ""
+            if type(x["i"]) not in (int,str) or isinstance(x["v"],bool):continue
+            t,side=trade_integer(x["t"]),trade_integer(x["T"])
+            qty,ident=float(x["v"])*contract,str(x["i"]).strip()
             if not (bar.t*1000<=t<(bar.t+60)*1000 and ident and side in (1,2)
                     and math.isfinite(qty) and qty>0):continue
             if ident in unique and unique[ident]!=(side,qty,t,x.get('p')):return None
@@ -108,12 +116,12 @@ def update_history(hist,m,raw,ws_rows,k,contract,now,rolling=None):
     window=m[-C.DELTA_LENGTH:]
     if not window:return []
     for trade in raw or ():
-        try:minute=int(trade['t'])//60000*60
+        try:minute=trade_integer(trade['t'])//60000*60
         except (TypeError,KeyError,OverflowError,ValueError):continue
         if not window[0].t<=minute<=m[-1].t:continue
         ident=trade.get('i')
-        if ident is not None:
-            other=seen.setdefault(str(ident),minute)
+        if type(ident) in (int,str) and str(ident).strip():
+            other=seen.setdefault(str(ident).strip(),minute)
             if other!=minute:disputed.update((other,minute))
         pages.setdefault(minute,[]).append(trade)
     restored=[]
@@ -191,6 +199,7 @@ def enrich(state,k,d,f,h,q,feed):
         ratio=(spot['buy']+spot['sell'])/cash.v
         flow["spot_coverage"]=ratio
         if spot['n']>=C.TAPE_MIN_TRADES and C.TAPE_COVERAGE<=ratio<=1/C.TAPE_COVERAGE:
+            flow.update(spot_buy=spot['buy'],spot_sell=spot['sell'])
             flow["spot_delta"]=spot['buy']-spot['sell']
             flow["spot_ratio_actual"]=flow["spot_delta"]/(spot['buy']+spot['sell'])
             current.update(spot_ratio_actual=flow["spot_ratio_actual"],spot_delta=flow["spot_delta"])

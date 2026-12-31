@@ -39,6 +39,7 @@ if [[ "${GITHUB_REF:-}" == refs/heads/main && "${GITHUB_JOB:-}" == scan ]]; then
       git push origin "$expected:refs/tags/$name" || return 1
     fi
   }
+  pin_backup moon-core7-pre-bf38575 backup/moon-core7-bf38575 bf385759cae901899b1b043fc680d23f89e4932b || echo "::warning::Check Core 7 backup tag"
   pin_backup moon-core6-pre-ddf9b8c backup/moon-core6-ddf9b8c ddf9b8cbe4048fd808641bbda2969cf614b6d905 || echo "::warning::Check Core 6 backup tag"
   pin_backup moon-core4-pre-4bfa5fb backup/moon-core4-4bfa5fb 4bfa5fb87acba696f2f64fb71e49dbc4a233d072 || echo "::warning::Check Core 4 backup tag"
   pin_backup moon-flow-pre-9272b07 backup/moon-flow-9272b07 9272b0716d6cd7e5788f9c6ae55c54db451f1c3e || echo "::warning::Check evidence backup tag"

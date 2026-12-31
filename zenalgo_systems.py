@@ -142,6 +142,10 @@ def zones(d,f,s):
     return result
 
 
+def in_zone_range(z,radius,*prices):
+    return all(z['lo']-radius<=v<=z['hi']+radius for v in prices)
+
+
 def reaction(z,a,b,s,r):
     edge=z["hi"] if s>0 else z["lo"]
     hit=(b.l<=z["hi"]+r and b.h>=z["lo"]-r) or (a.l<=z["hi"]+r and a.h>=z["lo"]-r)
@@ -176,7 +180,7 @@ def triggers(d,f,p,s,trend,r,tilt,trace=None):
     def line(name,x):
         return dict(name=name,lo=x,hi=x,fresh=True)
     def near(z):
-        return reaction(z,a,b,s,r) and z["lo"]-r<=d["price"]<=z["hi"]+r
+        return reaction(z,a,b,s,r) and in_zone_range(z,r,d["price"])
     points=sorted(zones(d,f,s),key=lambda z:abs(d["price"]-(z["lo"]+z["hi"])/2))
     hits=[z for z in points if near(z)]
     value=next((z for z in hits if "VWAP" in z["name"] or "FVG" in z["name"] or

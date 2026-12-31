@@ -126,7 +126,9 @@ def record(state,rows,now):
             filled=(pos.get('entry_cycle')==now and pos.get('side')==p['side'] and
                     all(sig.get(i)==p.get(i) for i in ('system','family','zone')))
             initial_failure=p.get('reject') or ('SIZE' if p.get('risk_usdt') is None else None)
-            if initial_failure and not filled:continue
+            repriced=any((r['system'],r['family'],r['side'],r['zone'])==
+                (p['system'],p['family'],p['side'],p['zone']) for r in d.get('plan_checks',()))
+            if initial_failure and not filled and not repriced:continue
             side=p['side'];name=p['system'];a=dict(p['confirmation'])
             x=d['engine']['sides'][str(side)]
             common=(not x['veto'] and x['regime']['allowed'] and x['score']>=C.READY_SCORE and
@@ -134,9 +136,8 @@ def record(state,rows,now):
             outcome=next((r for r in reversed(state['execution_audit']['recent']) if r['at']==now and
                           (r['symbol'],r['system'],r['family'],r['side'])==(k,name,p['family'],side)),None)
             execution=(outcome['reason'] or 'EXECUTED') if outcome else 'UNATTRIBUTED'
-            if filled:
-                execution='EXECUTED'
-                if initial_failure:a.update(initial_reject=initial_failure,repriced=True)
+            if filled:execution='EXECUTED'
+            if initial_failure:a.update(initial_reject=initial_failure,repriced=True)
             if execution=='EXECUTED' and d.get('execution_review'):
                 a['execution_review']=d['execution_review']
             result=report['systems'].setdefault(name,dict(plans=0,common=0,ready=0,execution={},conditions={}))
