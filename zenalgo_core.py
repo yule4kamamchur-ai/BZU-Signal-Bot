@@ -156,9 +156,13 @@ def final_plan(state,k,d,q,free,at,bar_close,atr):
         check=dict(system=plan['system'],family=plan['family'],side=plan['side'],zone=z,
                    quote_age_ms=round(1000*(at-q['asof'])),checked_at=at,
                    distance_atr=max(0,z['lo']-px,px-z['hi'])/atr)
-        from zenalgo_receipts import participation
+        from zenalgo_receipts import participation,comparisons
         check.update(bid=q['bid'],ask=q['ask'],exchange=q['asof'],received=q['received'],
                      participation=participation(d,plan['side']))
+        receipt=check['participation']
+        engine=d['suite']['modules']['Engine']['metrics']['research_v2']
+        vote=engine.get(str(plan['side']),{}).get('tape_oi_vote')
+        receipt['comparisons']=comparisons(plan['side'],d.get('entry_flow',{}).get('mtf',{}),receipt,vote)
         checks.append(check)
         if plan['side']!=s or state['used'].get(k)==plan['setup_bar']:
             check['reason']='USED';continue

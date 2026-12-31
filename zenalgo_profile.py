@@ -21,18 +21,25 @@ def interaction(level, prev, bar):
     return {"TOUCH":touch, "CROSS":cross, "HIT":touch or cross}
 
 
-def historical(name, price, later):
-    count, away = 0, C.TOUCH_SEPARATION
+def touch_distances(later):
     from collections import deque
     ranges = deque(maxlen=C.ATR_LENGTH)
     prev = None
     for b in later[:-1]:
         ranges.append(b.h-b.l if prev is None else max(prev,b.h)-min(prev,b.l))
         prev = b.c
+        yield C.TOUCH_ATR*sum(ranges)/len(ranges)
+
+
+def historical(name, price, later, distances=None):
+    count, away = 0, C.TOUCH_SEPARATION
+    if distances is None:distances=touch_distances(later)
+    for b,threshold in zip(later,distances):
         if b.l <= price <= b.h:
             count += int(away >= C.TOUCH_SEPARATION)
             away = 0
-        elif max(b.l-price,price-b.h) >= C.TOUCH_ATR*sum(ranges)/len(ranges):
+        elif away >= C.TOUCH_SEPARATION:continue
+        elif max(b.l-price,price-b.h) >= threshold:
             away += 1
         elif away < C.TOUCH_SEPARATION:
             away = 0
@@ -126,8 +133,9 @@ def controls(bars, cache):
         for group in groups[0 if full else 1:-1][-C.NAKED_DAYS:]:
             levels = Profile(group).levels()
             later = [b for b in bars if b.t > group[-1].t]
+            distances=list(touch_distances(later))
             for k in ("POC","VAH","VAL"):
-                item = historical("n"+k,levels[k],later)
+                item = historical("n"+k,levels[k],later,distances)
                 item.update(unit=unit, start=group[0].t)
                 naked.append(item)
             prev = dict(levels, extensions=ladder(levels))

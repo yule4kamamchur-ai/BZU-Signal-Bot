@@ -123,6 +123,13 @@ def rsi_signals(rs,avg):
                 ema100_cross=crossing(rs,long_ma) if long_ma else None)
 
 
+def oi_intervals(prior):
+    # M1 backfills have no OI quote. Keep actual scan observations only.
+    samples=[r for r in prior if r.get('oi') and r['oi']>0]
+    return [b['oi']/a['oi']-1 for a,b in zip(samples,samples[1:])
+            if b['at']-a['at']==C.CYCLE_SECONDS]
+
+
 def extended(d,f,history,flow):
     suite=d['suite'];mods=suite['modules'];e=d['engine'];m=f['m1'];bars=f['m5']
     def metric(name):return mods[name]['metrics']
@@ -224,6 +231,11 @@ def extended(d,f,history,flow):
         if aligned is not None and quadrant not in ('UNKNOWN','NEUTRAL') else None))
     waves={};mars={};ultimate={}
     for tf,seq,step in [('M1',m,60),('M5',bars,300),('M15',f['m15'],900),('H1',f['h1'],3600),('H4',f['h4'],14400)]:
+        # Discard the prefix before the most recent missing candle.
+        for i in range(len(seq)-1,0,-1):
+            if seq[i].t-seq[i-1].t!=step:
+                seq=seq[i:]
+                break
         if len(seq)<max(C.SUITE_WAVE_SLOW,C.SUITE_RSI_LENGTH)+C.SUITE_WAVE_SIGNAL:continue
         if seq[-1].t+step>f['now']:continue
         waves[tf],mars[tf]=oscillators(seq)
@@ -238,8 +250,8 @@ def extended(d,f,history,flow):
         ultimate[tf]=dict(close=seq[-1].t+step,proxy_ratio=sum(map(signed_volume,tail))/vol if vol else None,
             actual_ratio=tape_sum/vol if tape_sum is not None and vol else None)
     out['Ultimate']=ultimate
-    out['Waves']=dict(frames=waves,consensus=mean(sign(x['spread']) for x in waves.values()))
-    out['Mars']=dict(frames=mars,consensus=mean(x['alignment'] for x in mars.values()))
+    out['Waves']=dict(frames=waves,consensus=mean(sign(x['spread']) for x in waves.values()) if waves else None)
+    out['Mars']=dict(frames=mars,consensus=mean(x['alignment'] for x in mars.values()) if mars else None)
     groups=(('Avenger','Haze','ADX'),('Waves','Mars','Q','Advanced RSI'),('Delta','Heavy Delta','Ultimate'),
             ('Golden Vein','Control','Ranger'))
     votes=[[side(k) for k in g if mods[k]['available']] for g in groups]
@@ -252,7 +264,7 @@ def extended(d,f,history,flow):
         0 if previous5 is not None and delta5 is not None else None)
     out['Doji']=dict(tape_turn=turn,confirmed=bool(metric('Doji')['active'] and turn) if turn is not None else None,body=div(abs(last.c-last.o),last.h-last.l),upper=last.h-max(last.o,last.c),
         lower=min(last.o,last.c)-last.l,flow_side=sign(delta5) if metric('Doji')['active'] and delta5 is not None else None)
-    oi_changes=[b['oi']/a['oi']-1 for a,b in zip(prior,prior[1:]) if a.get('oi') and b.get('oi') and b['at']-a['at']==C.CYCLE_SECONDS]
+    oi_changes=oi_intervals(prior)
     out['MoniThor']=dict(volume_z=zs['volume'],oi_z=zs['oi'],
         change_z=zscore(d['oi']['oi_pct']/100,oi_changes) if d['oi'].get('oi_pct') is not None and interval*60==C.CYCLE_SECONDS else None,
         joint=zs['oi']*zs['volume'] if zs['oi'] is not None and zs['volume'] is not None else None)

@@ -40,3 +40,32 @@ def size_receipt(q,free,entry,loss,contracts,target):
     cause=('LIMIT' if cap<minimum else 'FREE_MARGIN' if available<minimum else 'ROUNDING')
     return dict(cause=cause,free=free,entry=entry,loss_per_contract=unit,contracts=contracts,
                 minimum=minimum,required=minimum*cost,shortfall=max(0,minimum*cost-free))
+
+
+def exact_minute(t,end):
+    """Measured volume for analysis only. Does not modify the entry vote."""
+    if (t.get('at')!=end or t.get('disputed') or t.get('via') not in ('REST','WS')
+            or not (t.get('valid') and not t.get('reason') or
+                    t.get('reason')=='LOW_COUNT' and not t.get('valid'))):
+        return None
+    n=t.get('trades')
+    if type(n)!=int or n<1 or (n>=C.TAPE_MIN_TRADES)!=bool(t.get('valid')):return None
+    try:
+        b,s,v=t['buy'],t['sell'],t['ohlcv'][4]
+        if not all(type(x) in (int,float) and math.isfinite(x) for x in (b,s,v)):return None
+        if min(b,s)<0 or v<=0 or not math.isclose(b+s,v,rel_tol=1e-10):return None
+        if t.get('valid') and not math.isclose(t['delta'],b-s,abs_tol=1e-9):return None
+        return b-s
+    except (KeyError,TypeError,IndexError,OverflowError):
+        return None
+
+
+def comparisons(side,mtf,receipt,oi_vote=None):
+    """None means insufficient evidence. Never pass a missing observation."""
+    h=[mtf.get(k) for k in ('H1','H4')]
+    role=receipt['role']
+    dx=receipt['m1_signed']
+    return dict(delta_oi=None if dx is None or oi_vote is None else dx>0 and oi_vote is True,
+                short_trend=True if side>0 else None if None in h else h==[-1,-1],
+                short_no_unwind=True if side>0 else None if role=='UNKNOWN' else role!='CLOSING',
+                opening_flow=None if role=='UNKNOWN' or dx is None else receipt['opening_with_flow'])

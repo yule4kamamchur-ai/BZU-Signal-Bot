@@ -170,7 +170,8 @@ def cycle(state, feed, manual=None, *, handoff=False):
             bounds[k]=(frame['m1'][-1].c,frame['atr'])
             tape=d['suite']['tape']
             measured=tape['valid'] and not tape.get('disputed') and tape['at']==d['trigger_bar']+60
-            d['entry_flow']=dict(source='DEALS' if measured else 'OHLCV_PROXY',
+            from zenalgo_receipts import exact_minute
+            d['entry_flow']=dict(exact_m1=exact_minute(tape,d['trigger_bar']+60),source='DEALS' if measured else 'OHLCV_PROXY',
                 delta=tape['delta'] if measured else tape['proxy'],at=tape['at'],spot_delta=tape.get('spot_delta'),
                 trades=tape.get('trades'),coverage=tape.get('coverage'),via=tape.get('via'),
                 mtf={name:v['ohlc'] for name,v in d['suite']['mtf'].items()
