@@ -125,3 +125,5 @@ console.log('Continuous MEXC minute isolation OK');
   for(const i of [' 42 ',42,'  ',{}])v.trade('perp',{...x,i,t:now});
   assert.equal(Object.values(v.tape)[0].n,1);
 }
+
+require('./test_core10_fast_continuity.cjs');
