@@ -71,6 +71,7 @@ def verified_chain(history,bars,end):
         if b.t+60!=end-60*len(chain):break
         r=rows.get(b.t+60)
         if not r or not r.get('valid') or r.get('disputed') or r.get('trades',0)<C.TAPE_MIN_TRADES:break
+        if 'ohlcv' in r and r['ohlcv']!=[b.o,b.h,b.l,b.c,b.v]:break
         buy,sell=r['buy'],r['sell']
         if not (b.v>0 and min(buy,sell)>=0 and C.TAPE_COVERAGE<=(buy+sell)/b.v<=1/C.TAPE_COVERAGE
                 and isclose(buy-sell,r['delta'],abs_tol=1e-9)

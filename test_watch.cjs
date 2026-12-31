@@ -98,3 +98,20 @@ tape4.ingest(k,{...tick4,t:61000},62000);
 assert.ok(tape4.snapshot(120000).rows.every(x=>x.conflict));
 assert.equal(tape4.snapshot(1500000).rows.length,0);
 console.log('Continuous MEXC minute isolation OK');
+
+{
+  const at=Date.now();
+  const a={...zoneA,last_bar:Math.floor(at/60000)*60-120,created_at:(at-1500)/1000,
+    updated_at:at/1000,watch_ready:true,entry_plan:{sl:90,tp:100}};
+  const row={trigger_bar:a.last_bar,data_quality:{quality:'OK',decision_timestamp:a.updated_at}};
+  const z=recorder({rows:{[k]:row},positions:{},scenarios:{[k]:{a}}});
+  z.accept(k,88,at-100,'ticker');
+  z.accept(k,92,at,'ticker');
+  assert.deepEqual(Object.values(z.events).map(e=>e.status),['ZONE_TOUCH']);
+  const c=require('./zenalgo_books.cjs').cache([k]);
+  assert.equal(c.ingest(depth,t),true);
+  assert.equal(c.ingest(depth,t+1),false);
+  assert.equal(c.ingest({...depth,symbol:'BAD'},t+2),false);
+  assert.equal(c.ingest({...depth,data:{...depth.data,cts:t+8}},t+7),false);
+  assert.equal(c.rows[k].received,t);
+}

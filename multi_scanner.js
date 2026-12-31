@@ -1405,7 +1405,7 @@ function chartPlan(d,p){
 }
 const paneMap={
   'Advanced RSI':['Advanced RSI','RSI MA','MFI'],Q:['Q RSI','Q','Q EMA100'],Waves:['Waves','Wave signal'],
-  Mars:['Mars','Mars signal'],ADX:['ADX','+DI','-DI'],Squeeze:['Squeeze'],
+  Mars:['Mars','Mars signal'],ADX:['ADX','+DI','-DI'],Squeeze:['Basis Z','Delta Z'],
   'Advanced Open Interest':['OI'],Bender:['Bender'],Ultimate:['Ultimate'],
   'Heavy Delta':['M5 proxy'],Delta:['M1 proxy14'],Detector:['Perp','Spot'],
   'Five Elements':['Volume Z','Delta Z','Open interest Z','Basis Z','USDC Z'],Engine:['LONG','SHORT'],'Coin X':['vs BTC'],Dominator:['Ранг'],
@@ -1465,7 +1465,7 @@ function refreshOscillators(d){
     for(const [i,key] of keys.entries()){
       const isSample=names.includes(key)||key==='OI'||key.endsWith(' Z');
       const series=curves[key]||[];
-      const tail=name==='Five Elements'&&key.endsWith(' Z')?series.slice(1+series.findLastIndex(x=>x[1]==null)):series;
+      const tail=['Five Elements','Squeeze'].includes(name)&&key.endsWith(' Z')?series.slice(1+series.findLastIndex(x=>x[1]==null)):series;
       const data=bucketData(tail,!isSample);
       if(!data.length)continue;
       if(!added++)pane++;
@@ -1479,6 +1479,9 @@ function refreshOscillators(d){
       const points=hist?data.map(x=>({...x,color:key==='M5 volume'?'#718ca7aa':x.value>=0?'#52ba9bba':'#da7889ba'})):data;
       item.setData(points);oscillators.push(item);
       values.push(label+' '+fmt(data.at(-1).value,4));
+      if(!i&&name==='Squeeze'){
+        for(const price of [-4,-3,-2,0,2,3,4])item.createPriceLine({price,color:'#8398ac66',lineWidth:1,lineStyle:L.LineStyle.Dotted,axisLabelVisible:false});
+      }
       if(i===0&&['Advanced RSI','Q','Mars'].includes(name)){
         for(const price of [30,70])item.createPriceLine({price,color:'#8398ac88',lineWidth:1,lineStyle:L.LineStyle.Dotted,axisLabelVisible:false});
       }
@@ -1808,7 +1811,9 @@ function paint(history=false,overlayOnly=false){
       if(indicatorChoice==='Q')caption.push('одна модель RSI · EMA 100');
       if(indicatorChoice==='Advanced RSI')caption.push('мітки перетину в зонах 30/70');
       if(indicatorChoice==='Waves'&&m?.metrics?.mfi_change!=null)caption.push('Зміна MFI '+fmt(m.metrics.mfi_change,2));
-      if(indicatorChoice==='Squeeze'&&m)caption.push(({ACTIVE:'стиснення',WARNING:'звуження',RELEASE:'розширення'})[m.metrics.state]||'');
+      if(indicatorChoice==='Squeeze'&&m)caption.push('Базис Z і Δ угод Z · на час рішення',
+        m.metrics.z_pair?.cross===1?'Базис перетнув Δ вгору':m.metrics.z_pair?.cross===-1?'Базис перетнув Δ вниз':
+        m.metrics.z_pair?.spread==null?'немає повної пари':'різниця Z '+fmt(m.metrics.z_pair.spread,2));
       if(indicatorChoice==='Ultimate'&&m?.metrics.mtf)caption.push(Object.entries(m.metrics.mtf).map(([k,v])=>k+' '+fmt(v,2)).join(' / '));
       if(indicatorChoice==='Five Elements'&&d.engine)caption.push('LONG '+d.engine.long+'% · SHORT '+d.engine.short+'%');
       if(indicatorChoice==='Control')caption.push('Попередній період '+period);

@@ -89,14 +89,35 @@ def public_book(k):
         return None
 
 
-def refresh(feed,k,q,clock=time.time,reader=public_book):
-    """On demand only. Reject stale CDN ticker replies and crossed or older books."""
+def continuous_book(path,k,q,now,after):
+    """A cache hit must be newer than the signal and retain both original clocks."""
+    try:
+        if path.stat().st_size>16384:return
+        r=json.loads(path.read_text())[k]
+        if r['symbol']!=k or r['via'] not in ('push.depth.full','push.ticker'):return
+        stamp,received=r['timestamp'],r['received']
+        if type(stamp)!=int or type(received)!=int:return
+        bid,ask=r['bid1'],r['ask1']
+        if not all(type(v) in (float,int) and math.isfinite(v) for v in (bid,ask)):return
+        if (0<bid<=ask and max(q['asof'],after)<=stamp/1000<=received/1000<=now and
+                now*1000-stamp<=min(500,C.WATCH_MAX_AGE_MS)):
+            return dict(q,asof=stamp/1000,received=received/1000,bid=bid,ask=ask,
+                        price=(bid+ask)/2,via='continuous/'+r['via'])
+    except (OSError,KeyError,TypeError,ValueError,OverflowError,RecursionError):
+        return None
+
+
+def refresh(feed,k,q,clock=time.time,reader=public_book,*,after=0):
+    """Use the hot socket first and retain both existing fallbacks."""
+    if getattr(feed,'book_path',None):
+        book=continuous_book(feed.book_path,k,q,clock(),after)
+        if book:return book
     def validate(row):
         received=clock()
         if not row or row['symbol']!=k:return None
         bid,ask=map(float,(row['bid1'],row['ask1']))
         ts=float(row['timestamp'])/1000
-        if not (math.isfinite(ask) and 0<bid<=ask and q['asof']<=ts<=received and
+        if not (math.isfinite(ask) and 0<bid<=ask and max(q['asof'],after)<=ts<=received and
                 (received-ts)*1000<=C.WATCH_MAX_AGE_MS):return None
         return dict(q,bid=bid,ask=ask,price=(bid+ask)/2,asof=ts,received=received,
                     via=row.get('via','REST'))

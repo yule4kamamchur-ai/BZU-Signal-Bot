@@ -185,8 +185,9 @@ def observe(state,k,d,frame,now):
         return
     prev_sample=next((r for r in reversed(state.get('measurements',{}).get(k,[]))
                       if r['at']==bar.t),None)
-    flow=tape['delta'] if tape.get('valid') else None
-    d['confirmation_source']='DEALS' if tape.get('valid') else 'OHLCV_PROXY'
+    trusted=tape.get('valid') and not tape.get('disputed') and tape.get('at')==bar.t+60
+    flow=tape['delta'] if trusted else None
+    d['confirmation_source']='DEALS' if trusted else 'OHLCV_PROXY'
     for side,x in e['sides'].items():
         s=int(side); ev=x['evidence']
         for name,checks in x['checks'].items():
@@ -304,7 +305,8 @@ def manage_thesis(p,d,now):
     if e and d.get('data_quality',{}).get('quality')=='OK':
         own=e['sides'][str(s)];opp=e['sides'][str(-s)]
         zone=old['entry_zone'];px=d['price']
-        tape=d['suite']['tape'];real=tape.get('valid')
+        tape=d['suite']['tape']
+        real=tape.get('valid') and not tape.get('disputed') and tape.get('at')==d['trigger_bar']+60
         flow=tape['delta'] if real else None
         waves=d['suite']['modules']['Waves']['metrics']
         broken=zone and (px-zone['lo' if s>0 else 'hi'])*s<0
