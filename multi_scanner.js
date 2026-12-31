@@ -309,7 +309,7 @@
           (fallback[core.fallback_reason]||'бракує даних')+' · '+Math.min(core.minutes,14)+'/14 хв']);
         if(core.measured)view.push(['Δ14 угод · перевірка напрямку',fmt(core.measured.total,2)+
           (core.measured.spot_proxy?' · спот оцінено за свічками':' · ф’ючерси')]);
-        const blocked={FLOW_PRESSURE:'Фактичний потік не підтверджує тиск',FLOW_DETECTOR:'Δ14 суперечить Detector',
+        const blocked={DISTANCE:'Ціна виконання вже поза зоною входу',FLOW_PRESSURE:'Фактичний потік не підтверджує тиск',FLOW_DETECTOR:'Δ14 суперечить Detector',
           HANDOFF:'Зміна версії · тільки супровід',BBO_UNAVAILABLE:'Немає свіжої ціни купівлі та продажу',FLOW_READINESS:'Потік не підтвердив готовність',
           SEQUENCE_EXPIRED:'Послідовність застаріла',INVALIDATED:'Сценарій втратив чинність'};
         if(!pos&&blocked[row.reason])view.push(['Причина відмови',blocked[row.reason]]);
@@ -1283,7 +1283,7 @@ function explain(d) {
   const reasons={ZONE_SIDE:d.side>0?'Чекаємо повернення вище нижньої межі зони':'Чекаємо повернення нижче верхньої межі зони',DATA_QUALITY:'Перевіряємо свіжість котирувань і свічок',READINESS:'Недостатня перевага одного напрямку',REGIME:'Ринок проти цього напрямку',
     OI_WARMUP:'Очікуємо суміжні зрізи OI',LOW_VOLUME:'Замалий обсяг M1',WARMUP:'Бракує закритих свічок',
     BASIS:'Завелика різниця між спотом і ф’ючерсом',STABLE:'Відхилення USDC/USDT',
-    DRIFT:'Ціна відійшла від сигналу',NET_RR:'Чистий RR нижче 1,20',NET_TP:'Ціль не покриває витрат',COST_R:'Витрати понад 0,20R',SIZE:'Обсяг поза лімітом ризику',SL:'Непридатний стоп',MARGIN:'Недостатня маржа',RISK_CAP:'Сукупний ризик перевищить 5 USDT',SLOTS:'Обидві позиції зайняті',USED:'Цей сигнал уже використано',STALE_SIGNAL:'Сигнал застарів',SIZE_OR_COST:'Ризик або витрати завеликі',NO_STRUCTURE:'Немає надійної цілі чи стопа'};
+    DISTANCE:'Ціна виконання вже поза зоною входу',DRIFT:'Ціна відійшла від сигналу',NET_RR:'Чистий RR нижче 1,20',NET_TP:'Ціль не покриває витрат',COST_R:'Витрати понад 0,20R',SIZE:'Обсяг поза лімітом ризику',SL:'Непридатний стоп',MARGIN:'Недостатня маржа',RISK_CAP:'Сукупний ризик перевищить 5 USDT',SLOTS:'Обидві позиції зайняті',USED:'Цей сигнал уже використано',STALE_SIGNAL:'Сигнал застарів',SIZE_OR_COST:'Ризик або витрати завеликі',NO_STRUCTURE:'Немає надійної цілі чи стопа'};
   if(d.status==='IN_TRADE') return ['У позиції','Бот супроводжує угоду'];
   if(d.status==='READY') return ['Готово до входу','Сигнал підтверджено'];
   if(d.reason) return ['Не входимо',reasons[d.reason]||'Умови входу не виконані'];
@@ -1477,7 +1477,20 @@ function refreshOscillators(d){
         pointMarkersVisible:data.length<=3||key==='Spot',pointMarkersRadius:2};
       const item=chart.addSeries(hist&&key!=='Spot'?L.HistogramSeries:L.LineSeries,opts,pane);
       const points=hist?data.map(x=>({...x,color:key==='M5 volume'?'#718ca7aa':x.value>=0?'#52ba9bba':'#da7889ba'})):data;
+      if(name==='Q'&&(key==='Q EMA100'||key==='Q RSI')){
+        for(let j=1;j<points.length;j++){
+          const falling=points[j].value<points[j-1].value;
+          points[j].color=key==='Q EMA100'?(falling?'#ed8797':'#51cb9b'):(falling?'#fca85a':'#e8efff');
+        }
+      }
       item.setData(points);oscillators.push(item);
+      if(name==='Q'&&key==='Q EMA100'&&L.createSeriesMarkers){
+        const stamps=new Set(data.map(x=>x.time));
+        const marks=bucketData(curves['Q crosses']||[]).filter(x=>stamps.has(x.time)).map(x=>({
+          time:x.time,position:x.value>0?'belowBar':'aboveBar',color:x.value>0?'#5bbcff':'#bd97ff',
+          shape:x.value>0?'arrowUp':'arrowDown',size:.6}));
+        markerPanes.set(item,L.createSeriesMarkers(item,marks));
+      }
       values.push(label+' '+fmt(data.at(-1).value,4));
       if(!i&&name==='Squeeze'){
         for(const price of [-4,-3,-2,0,2,3,4])item.createPriceLine({price,color:'#8398ac66',lineWidth:1,lineStyle:L.LineStyle.Dotted,axisLabelVisible:false});
@@ -1666,6 +1679,12 @@ function drawSuite(ctx,size){
       const c=snapCurve(s.curves[name]);for(let i=1;i<c.length;i++)segment(c[i-1][0],c[i-1][1],c[i][0],c[i][1],color);
     }
   }
+  if(indicatorChoice==='Heavy Delta'&&s.curves){
+    for(const [name,color] of Object.entries({MA13:'#65dbbd',MA21:'#64b6f0',EMA50:'#e9bf6f',EMA200:'#ef86a1'})){
+      const c=snapCurve(s.curves['Heavy '+name]);
+      for(let i=1;i<c.length;i++)segment(c[i-1][0],c[i-1][1],c[i][0],c[i][1],color);
+    }
+  }
   if(indicatorChoice==='Avenger'&&s.curves){
     for(const [name,color] of [['Avenger швидка','#76d2bc'],['Avenger повільна','#d9b479']]){
       const c=snapCurve(s.curves[name]);for(let i=1;i<c.length;i++)segment(c[i-1][0],c[i-1][1],c[i][0],c[i][1],color);
@@ -1808,7 +1827,18 @@ function paint(history=false,overlayOnly=false){
         const ok=m?.metrics?.research_v2?.confirmed;
         caption.push(!m?.metrics?.active?'немає активного Doji M5':ok?'Doji M5 · розворот Δ підтверджено':ok===false?'Doji M5 · без розвороту Δ':'Doji M5 · бракує угод');
       }
-      if(indicatorChoice==='Q')caption.push('одна модель RSI · EMA 100');
+      if(indicatorChoice==='Q')caption.push('одна модель RSI · стрілки перетину RSI та EMA 100');
+      if(indicatorChoice==='Heavy Delta'){
+        const names=['MA13','MA21','EMA50','EMA200'].filter(key=>d.suite.curves?.['Heavy '+key]?.length);
+        if(names.length)caption.push('M5 · '+names.join(' / '));
+      }
+      if(indicatorChoice==='Detector'){
+        const v=m?.metrics?.research_v2?.volume;
+        for(const [key,title] of [['perp','Ф’ючерси'],['spot','Спот'],['total','Разом']]){
+          if(v?.[key])caption.push(title+' M1 · купівля '+fmt(v[key][0],3)+' · продаж '+fmt(v[key][1],3));
+        }
+        if(!v?.total)caption.push('немає повної пари');
+      }
       if(indicatorChoice==='Advanced RSI')caption.push('мітки перетину в зонах 30/70');
       if(indicatorChoice==='Waves'&&m?.metrics?.mfi_change!=null)caption.push('Зміна MFI '+fmt(m.metrics.mfi_change,2));
       if(indicatorChoice==='Squeeze'&&m)caption.push('Базис Z і Δ угод Z · на час рішення',

@@ -1,6 +1,6 @@
 """Causal, local MEXC extensions. Never overwrite the production vote."""
 from statistics import mean, pstdev
-from math import sqrt, isclose
+from math import sqrt, isclose, isfinite
 from itertools import accumulate
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -80,6 +80,33 @@ def verified_chain(history,bars,end):
     return chain[::-1]
 
 
+def detector_volume(flow,close):
+    # MEXC contract amounts have already been converted to base units.
+    def pair(prefix,delta):
+        a,b=[flow.get(prefix+name) for name in ('buy','sell')]
+        if not all(type(v) in (float,int) and isfinite(v) and v>=0 for v in (a,b)):return
+        if a+b<=0 or delta is None or not isclose(a-b,delta,abs_tol=1e-9):return
+        return [a,b]
+    if flow.get('at')!=close:return dict(perp=None,spot=None,total=None)
+    p=pair('',flow.get('delta')) if flow.get('valid') and not flow.get('disputed') else None
+    s=pair('spot_',flow.get('spot_delta'))
+    return dict(perp=p,spot=s,total=[x+y for x,y in zip(p,s)] if p and s else None)
+
+
+def heavy_averages(bars):
+    xs=[b.c for b in bars]
+    curves={}
+    for n in (13,21,50,200):
+        smooth=ema(xs,n) if n>=50 else None
+        rows=[]
+        for i in range(max(n-1,len(xs)-C.SUITE_SERIES_LENGTH),len(xs)):
+            if bars[i].t-bars[i-n+1].t!=(n-1)*300:continue
+            value=smooth[i] if smooth is not None else mean(xs[i-n+1:i+1])
+            rows.append([bars[i].t+300,value])
+        curves[('EMA' if n>=50 else 'MA')+str(n)]=rows
+    return curves
+
+
 def rsi_signals(rs,avg):
     cross=crossing(rs,avg)
     extreme=(1 if cross>0 and rs[-1]<=C.SUITE_MOMENTUM_DOWN else
@@ -137,7 +164,7 @@ def extended(d,f,history,flow):
     prev=prior[-1] if prior and prior[-1]['at']==flow['at']-60 else {}
     before=prev.get('spot_ratio_actual')
     old=ratio(prev['buy'],prev['sell']) if prev.get('valid') else None
-    out['Detector']=dict(total_delta=flow['delta']+flow['spot_delta'] if paired else None,
+    out['Detector']=dict(volume=detector_volume(flow,m[-1].t+60),total_delta=flow['delta']+flow['spot_delta'] if paired else None,
         spot_turn=sign(spot) if paired and before is not None and spot*before<0 else None,
         perp_turn=sign(signed) if old is not None and signed is not None and signed*old<0 else None,
         state=('DIVERGENT' if spot*signed<0 else 'ALIGNED' if spot*signed>0 else 'FLAT') if paired else 'NO_PAIR')
@@ -145,7 +172,12 @@ def extended(d,f,history,flow):
     timing=rsi_signals(rs,avg)
     if timing['ema100'] is not None:
         size=C.SUITE_SERIES_LENGTH
-        suite['curves']['Q EMA100']=[[b.t+300,v] for b,v in zip(bars[-size:],ema(rs,100)[-size:])]
+        # The crossing uses raw RSI and its EMA. Never plot an EMA before warm-up.
+        line=ema(rs,100)
+        suite['curves']['Q EMA100']=[[bars[i].t+300,line[i]] for i in range(max(99,len(rs)-size),len(rs))]
+        suite['curves']['Q crosses']=[[bars[i].t+300,crossing(rs[i-1:i+1],line[i-1:i+1])]
+            for i in range(max(100,len(rs)-size),len(rs)) if crossing(rs[i-1:i+1],line[i-1:i+1])]
+    suite['curves'].update({'Heavy '+key:points for key,points in heavy_averages(bars).items()})
     out['Q']=dict(transition=timing['transition'],ema100=timing['ema100'],ema100_cross=timing['ema100_cross'],histogram=avg[-1]-50,distance=avg[-1]-metric('Q')['trail'],
                   divergence=divergence(bars,avg),slope=avg[-1]-avg[-2])
     out['Advanced RSI']=dict(histogram=timing['histogram'],extreme_cross=timing['extreme_cross'],cross=timing['cross'],acceleration=rs[-1]-2*rs[-2]+rs[-3],

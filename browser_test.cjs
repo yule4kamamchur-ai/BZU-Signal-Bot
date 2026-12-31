@@ -94,6 +94,12 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
  await page.click('#ha-switch');
  assert.match(await page.locator('#ohlc').innerText(),/HA ·/);
  await page.click('#ha-switch');
+ await page.selectOption('#indicator-select','Heavy Delta');
+ assert.match(await page.locator('#indicator-caption').textContent(),/MA13 .*MA21 .*EMA50 .*EMA200/);
+ await page.selectOption('#indicator-select','Detector');
+ assert.match(await page.locator('#indicator-caption').textContent(),/немає повної пари/);
+ await page.selectOption('#indicator-select','Q');
+ assert.match(await page.locator('#indicator-caption').textContent(),/EMA 100/);
  await page.selectOption('#indicator-select','Squeeze');
  assert.match(await page.locator('#indicator-caption').textContent(),/Базис Z і Δ угод Z/);
  assert.match(await page.locator('#pane-values').textContent(),/Базис Z .*Δ угод Z/);

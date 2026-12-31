@@ -316,7 +316,13 @@ def run(root, smoke=False, manual=None, *, handoff=False):
             if not smoke:
                 feed.rolling=read_tape(root,time.time())
                 feed.book_path=root/'.book'
+                if os.environ.get('GITHUB_JOB')=='continue-paper':
+                    from zenalgo_warm import restore
+                    restore(root,state['updated'],feed)
             cycle(state,feed,manual,handoff=handoff)
+            if not smoke:
+                state['health'].update(preloaded_h1=len(feed.closed_hours),
+                    prefetch_seconds=feed.warm_seconds,scan_seconds=round(time.time()-feed.now,3))
         finally:
             if feed.limited:
                 cooldown.write_text(str(time.time()+C.COOL_OFF))

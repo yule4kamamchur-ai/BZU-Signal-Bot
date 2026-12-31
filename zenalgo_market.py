@@ -21,6 +21,8 @@ class Market:
         self.now = now
         self.cache = {}
         self.minute_batches = {}
+        self.closed_hours = {}
+        self.warm_seconds = None
         self.calls = self.limited = 0
         self.last = 0
         self.fallback = []
@@ -78,12 +80,28 @@ class Market:
                              fee=C.TAKER_FALLBACK if fee is None else abs(float(fee)))
         return result
 
+    @staticmethod
+    def validate_batch(raw,seconds,end,count):
+        bars=[]
+        for i,row in enumerate(raw):
+            t,o,h,l,c,v=row
+            if (type(t)!=int or t!=end-(count-i)*seconds or
+                not all(type(n) in (int,float) and math.isfinite(n) for n in (o,h,l,c,v)) or
+                not 0<l<=min(o,c)<=max(o,c)<=h or v<0):
+                raise ValueError("invalid preloaded bar")
+            bars.append(Bar(t,o,h,l,c,v))
+        if len(bars)!=count:raise ValueError("incomplete preloaded series")
+        return tuple(bars)
+
     def bars(self,k,seconds=C.BAR_SECONDS,count=C.HISTORY):
         end = self.now//seconds*seconds
         if count>C.API_BARS:
             raise ValueError("missing history, recovery required")
         # Only reuse an exact suffix of this scan's validated, closed raw M1s.
         # Position replay uses prices from the same exchange window as analysis.
+        if seconds==3600 and (k,count) in self.closed_hours and not self.limited:
+            batch=self.closed_hours[k,count]
+            if batch[-1].t+seconds==end:return list(batch)
         if seconds==60 and count>0:
             recent=self.minute_batches.get((k,end),())
             if len(recent)>=count:return list(recent[-count:])

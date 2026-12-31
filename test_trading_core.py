@@ -159,9 +159,14 @@ class Core(unittest.TestCase):
             row['engine']['sides']['1']['score']=70
             row['engine']['sides']['-1']['score']=40
             return row
-        quote=dict(Q,asof=now-.1,received=now,via='push.depth.full')
-        with patch('time.time',return_value=now),patch('zenalgo.analyze',side_effect=inject),patch('zenalgo.refresh',return_value=quote):
-            result=cycle(fresh(),feed)
+        quote=dict(Q,asof=now+.1,received=now+.2,via='push.depth.full')
+        with patch('time.time',return_value=now) as clock,patch('zenalgo.analyze',side_effect=inject):
+            def refreshed(*args,after):
+                self.assertEqual(after,now)
+                clock.return_value=quote['received']
+                return quote
+            with patch('zenalgo.refresh',side_effect=refreshed):
+                result=cycle(fresh(),feed)
         self.assertEqual(len(result['positions']),1,result['rows'][C.SYMBOLS[0]].get('reason'))
         pos=result['positions'][C.SYMBOLS[0]]
         self.assertEqual(pos['signal']['execution_review']['age_ms'],100)
