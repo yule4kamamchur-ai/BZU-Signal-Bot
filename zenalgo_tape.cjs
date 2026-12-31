@@ -39,6 +39,7 @@ function run(){
   if(state.mode!=='PAPER'||process.env.GITHUB_JOB!=='continue-paper')return;
   const symbols=Object.keys(state.rows),book=collector(symbols,Date.now());
   const file='runtime/.tape';
+  require('./zenalgo_books.cjs').stream(symbols,'runtime/.book');
   let reconnects=0,errors=0;
   setInterval(()=>{
     fs.writeFileSync(file+'.tmp',JSON.stringify({...book.snapshot(Date.now()),reconnects,errors}));

@@ -1,19 +1,47 @@
-name: MOON 6 pinned research
+name: MOON read only M5 and BBO
 on:
   push:
     branches: [moon/study6-31d6618]
 permissions:
   contents: read
 jobs:
-  research:
+  timing:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 22
     steps:
       - uses: actions/checkout@v4
-      - run: |
-          git fetch --no-tags --depth=1250 origin 31d6618f3ab85046ec662c9efd2e4662dee2a17b
-          python3 -u -m research.core6 31d6618f3ab85046ec662c9efd2e4662dee2a17b 1250
+        with:
+          persist-credentials: false
+      - run: python3 -u -m research.momentum_history 1798694580
       - uses: actions/upload-artifact@v4
         with:
-          name: core6
-          path: sample/
+          name: timing365
+          path: history/
+  books:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: |
+          node <<'JS'
+          const fs=require('node:fs'),symbols=['SOL','LINK','NEAR','SUI','ORDI','LTC','APT'].map(x=>x+'_USDT');
+          require('./zenalgo_books.cjs').stream(symbols,'.book');
+          let n=0,ok={},unique={},prev={},worst={};
+          setInterval(()=>{
+            n++;
+            const b=fs.existsSync('.book')?JSON.parse(fs.readFileSync('.book')):{};
+            for(const k of symbols){
+              const t=b[k]?.timestamp;
+              if(Date.now()-t<=500)ok[k]=(ok[k]||0)+1;
+              if(t&&t!==prev[k]){
+                unique[k]=(unique[k]||0)+1;
+                worst[k]=Math.max(worst[k]||0,prev[k]?t-prev[k]:0);prev[k]=t;
+              }
+            }
+            if(n===300){console.log('BOOK6',JSON.stringify({n,ok,unique,worst}));process.exit(0);}
+          },200)
+          JS

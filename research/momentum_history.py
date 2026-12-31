@@ -23,7 +23,7 @@ def study(bars,end):
     mf=dict(money_flow(bars))
     trail=q_trail(avg)
     signed=[buy-sell for buy,sell,_ in map(split,bars)]
-    windows={d:Counter() for d in (30,90,180)}
+    windows={d:Counter() for d in (30,90,180,365)}
     seq=defaultdict(dict)
     slope=None
     for i in range(287,len(bars)):
@@ -64,12 +64,12 @@ if __name__=='__main__':
     end=int(sys.argv[1])//86400*86400
     total=defaultdict(Counter);report={}
     for k in C.SYMBOLS:
-        raw,info=load(root,k,end-181*86400,end,300)
+        raw,info=load(root,k,end-366*86400,end,300)
         if info['duplicates'] or info['missing']:
             print('GAPS',k,info['missing'],info['duplicates']);continue
         out=study([Bar(*b) for b in raw],end)
         for d,counts in out.items():total[d].update(counts)
         report[k]=dict(source=info,windows=out)
-        print('SERIES',k,out[180],flush=True)
+        print('SERIES',k,out[365],flush=True)
     print('TIMING',end,json.dumps(total))
     (root/'timing.json').write_text(json.dumps(dict(end=end,assets=report,total=total),indent=2))
