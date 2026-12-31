@@ -261,7 +261,23 @@ def enrich(state,k,d,f,h,q,feed):
     current.update(oi=q["oi"],quote_time=feed.now,exchange_time=q.get("asof"),received=q.get('received'),bid=q["bid"],ask=q["ask"],spread=q["ask"]-q["bid"],
                    funding=q.get("funding_rate"),basis=e["flow"]["basis"],volume=m[-1].v,
                    proxy=e['flow']['delta'],stable=e['stable'])
+    from zenalgo_market_receipts import (oi_enabled,exact_oi_interval,spot_enabled,
+                                          clear_current_spot,verified_spot)
+    exact_oi=oi_enabled(); revalidate_spot=spot_enabled()
+    if exact_oi:
+        current['ticker_price']=q['price']
+    else:
+        # Prevent a same-minute repeat while OFF from carrying an older
+        # opt-in price beside newly overwritten ticker clocks.
+        current.pop('ticker_price',None)
+    if revalidate_spot:clear_current_spot(current)
+    else:
+        for field in ('spot_receipt','spot_buy','spot_sell','spot_coverage'):
+            current.pop(field,None) # additive metadata only; legacy ratio/delta untouched
     history[:]=[hist[t] for t in sorted(hist)[-C.OBSERVATIONS:]]
+    if exact_oi:
+        suite['oi_trade_alignment']=exact_oi_interval(history,m,raw,q['contract'],
+                            getattr(feed,'receipts_ms',{}).get(url),stamp)
     prev=total=None;curves=[];run=0
     for r in history:
         if r.get('disputed') and r.get('valid'):
@@ -271,10 +287,21 @@ def enrich(state,k,d,f,h,q,feed):
         if prev!=r['at']-60 or total is None:total=0.;run=0;curves=[]
         total+=r['delta'];prev=r['at'];run+=1;curves.append([prev,total])
     flow=dict(current,recovered=restored,cvd=total,minutes=run,source='DEALS' if current['valid'] else 'OHLCV_PROXY')
-    spot=next((i for i in state.get('watch',{}).get('tape',[]) if i['k']==k and
-               i['src']=='spot' and i['at']==m[-1].t),None)
+    if revalidate_spot:
+        matched=[i for i in state.get('watch',{}).get('tape',[]) if isinstance(i,dict) and
+                 i.get('k')==k and i.get('src')=='spot' and i.get('at')==m[-1].t]
+        spot=matched[0] if len(matched)==1 else None
+    else:
+        spot=next((i for i in state.get('watch',{}).get('tape',[]) if i['k']==k and
+                   i['src']=='spot' and i['at']==m[-1].t),None)
     cash=f.get('spot',{}).get(m[-1].t)
-    if spot and not spot.get('conflict') and cash and cash.v:
+    if revalidate_spot:
+        proof=verified_spot(spot,cash,m[-1].t,stamp)
+        if proof is not None:
+            flow.update(proof)
+            current.update(spot_ratio_actual=proof['spot_ratio_actual'],
+                           spot_delta=proof['spot_delta'],spot_receipt=proof['spot_receipt'])
+    elif spot and not spot.get('conflict') and cash and cash.v:
         ratio=(spot['buy']+spot['sell'])/cash.v
         flow["spot_coverage"]=ratio
         if spot['n']>=C.TAPE_MIN_TRADES and C.TAPE_COVERAGE<=ratio<=1/C.TAPE_COVERAGE:
