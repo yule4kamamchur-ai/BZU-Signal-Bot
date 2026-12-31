@@ -1,6 +1,6 @@
 # MOON CORE9B — реєстр приймання
 
-Стан 31.12.2026, 20:49 Київ. Активний `e36cbf7`; база інтеграції `c910244` (Draft PR50), попередні Draft PR48/49. Власна гілка `mike/moon-core9b-integration`. Підстави: [CORE9 Research](https://github.com/yule4kamamchur-ai/BZU-Signal-Bot/blob/a52fa710a53405c430c80f08b825dc5d4081508a/research/mike_core9/CORE9_REPORT.md), [HANDOFF](https://github.com/yule4kamamchur-ai/BZU-Signal-Bot/blob/a52fa710a53405c430c80f08b825dc5d4081508a/research/mike_core9/HANDOFF.md), [PR50](https://github.com/yule4kamamchur-ai/BZU-Signal-Bot/pull/50).
+Стан 31.12.2026, 20:49 Київ. Активний `e36cbf7`; база інтеграції `d783a217` (Draft PR52), повний стек Draft PR48–52; PR51/52 основного розробника з'явились до передачі. Власна гілка `mike/moon-core9b-integration`. Підстави: [CORE9 Research](https://github.com/yule4kamamchur-ai/BZU-Signal-Bot/blob/a52fa710a53405c430c80f08b825dc5d4081508a/research/mike_core9/CORE9_REPORT.md), [HANDOFF](https://github.com/yule4kamamchur-ai/BZU-Signal-Bot/blob/a52fa710a53405c430c80f08b825dc5d4081508a/research/mike_core9/HANDOFF.md), [PR50](https://github.com/yule4kamamchur-ai/BZU-Signal-Bot/pull/50).
 
 ## Методика
 
@@ -11,7 +11,7 @@
 | 1 | Real Delta / OI | PARTIAL: PR48–50: джерела, дедуплікація, час доступності | PASS_CI | INSUFFICIENT | Строгий M1/M5/Δ14/CVD, повнота OI, причинні ревізії після рестарту; після ON порівняти зі свідченнями 16 циклів |
 | 2 | Setup Memory | PARTIAL: PR49: повторний дотик, receipt після відмови | PASS_CI | INSUFFICIENT | Одна послідовність серед 32 закриттів; перевірити шлях дотик → реакція → каскад → новий BBO → відкриття; 30/15/15 незалежних подій |
 | 3 | Entry Blockers | PARTIAL: PR48/49 журнал; 2 262 receipts; 12 пізніх NO_STRUCTURE збігів | PASS_CI | INSUFFICIENT | Перевірити якісні альтернативи та реальну частку корисних/шкідливих відмов без підгонки; не називати модельні входи PAPER |
-| 4 | Fast Execution | PARTIAL: PR49 локальна оптимізація і спостерігач; 9A runtime не активований | PASS_CI | FAIL_ACTIVE | 52.294 s між спостереженнями; 2–3 s реальні прямі перевірки через handoff і відкриття, не preview |
+| 4 | Fast Execution | PARTIAL: PR49 локальна оптимізація, PR52 owner timing + 20 route-side fixture; runtime не активований | PASS_CI | FAIL_ACTIVE | 52.294 s між спостереженнями; 2–3 s реальні прямі перевірки через handoff і відкриття, не preview |
 | 5 | 10 незалежних стратегій | PARTIAL: Нативні route audits; груповані фактори 229 immutable snapshots | PASS_RESEARCH | INSUFFICIENT | Власні causal умови, дійсні заміщення, незалежний rank/portfolio на достатній вибірці |
 | 6 | Five Elements | PARTIAL: Оцінка п’яти факторів: 36/112 повний комплект | PASS_RESEARCH | INSUFFICIENT | Обидві гілки та часово синхронізовані реальні фактори; out-of-sample |
 | 7 | Momentum | PARTIAL: Вікна 1/2/3/5: 180d M5 proxy, не фактична M1 tape+OI | PASS_RESEARCH | INSUFFICIENT | Синхронна M1+OI, витрати, незалежні часові відрізки, не markout-only |

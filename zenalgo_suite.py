@@ -210,12 +210,25 @@ ROUTE_MODULES={
  "Swing Map":("Boxer","Control","ADX","Swing Volume Profile","Grid","ABC"),
  "Orderflow":("Heavy Delta","Ultimate","Advanced Open Interest","Delta","Detector","Crypto Trend")
 }
+# A sensitivity check only. Never use family_mean as a routing score.
+SOURCE_FAMILY={"Coin X":"relative","Dominator":"relative",
+               "Q":"rsi","Mars":"rsi","Advanced RSI":"rsi"}
+
+
 def route_support(suite,name,s):
     modules=suite["modules"]
     names=ROUTE_MODULES[name]
     evidence={k:modules[k]["side"]*s for k in names if modules[k]["available"] and k not in ("Grid","ABC","Engine")}
     # Missing data and neutral indicators are disclosed; never manufacture a vote.
-    return dict(score=div(sum(evidence.values()),len(evidence)),evidence=evidence)
+    families={}
+    for key,vote in evidence.items():
+        families.setdefault(SOURCE_FAMILY.get(key,key),[]).append(vote)
+    grouped=[sum(v)/len(v) for v in families.values()]
+    return dict(score=div(sum(evidence.values()),len(evidence)),evidence=evidence,
+                family_mean=sum(grouped)/len(grouped) if grouped else None,
+                family_count=len(grouped))
+
+
 def extra_routes(x,suite,side,regime,trace=None):
     from zenalgo_checks import check
     m=suite["modules"]

@@ -23,6 +23,9 @@ class AvailabilityTests(unittest.TestCase):
         r=dict(at=180,valid=True,delta=10,flow_received_ms=179000,known_ms=302000)
         with patch.dict(os.environ,{'MOON_CAUSAL_INTERMEDIATE_FLOW':'0'}):
             intermediate(a,b,180,302,r)
+            self.assertEqual(a['confirmation_timestamps'],{'touch':180,'reaction':180})
+            a=scenario();r.pop('known_ms')
+            intermediate(a,b,180,302,r)
         self.assertEqual(a['confirmation_timestamps'],{'touch':180,'reaction':180,'flow':180})
     def test_corrected_repeated_ws_cannot_backdate(self):
         h={}
