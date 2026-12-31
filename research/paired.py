@@ -2,7 +2,8 @@
 import json,gzip,math,sys
 from collections import Counter
 from pathlib import Path
-from research.replay import Book
+from research.replay import Book,BarInputs
+from research.causal_time import timing,finite
 from research.download import load
 from zenalgo_suite import SYSTEMS
 from zenalgo_frames import roll
@@ -18,10 +19,15 @@ VARIANTS=('common','verified','memory','independent','independent_flow','soft','
 
 def eligible(r,b):
     t=r['t'];q=r['q'];v=r['tape'];end=b.t+60
-    if r['bar']!=b.t or v['at']!=end or not end<=t<end+60:return 'bar'
-    if not end<=q['asof']<end+60 or abs(q['asof']-t)>C.MAX_QUOTE_AGE:return 'quote'
+    if r['bar']!=b.t or v['at']!=end:return 'bar'
+    at,basis=timing(r,tape=v)
+    if at is None:return basis.lower()
+    if t!=at:return 'decision_time'
+    if r.get('quality') not in (None,'OK'):return 'data_quality'
+    if not end<=r['cycle']<end+60 or not end<=r['decision']<end+60:return 'bar'
+    if not end<=q['asof']<end+60:return 'quote'
     if not (q['ask']>=q['bid']>0 and r['oi']['valid'] and q['oi']==v.get('oi')==r['oi']['oi']
-            and q['oi']>0 and v.get('quote_time')==t):return 'oi'
+            and q['oi']>0 and v.get('quote_time')==r['cycle']):return 'oi'
     if not v.get('valid') or v.get('trades',0)<C.TAPE_MIN_TRADES:return 'trades'
     if not math.isclose(v['volume'],b.v*q['contract'],rel_tol=1e-7) or not v['volume']:return 'volume'
     if not C.TAPE_COVERAGE<=(v['buy']+v['sell'])/v['volume']<=1/C.TAPE_COVERAGE:return 'coverage'
@@ -75,21 +81,25 @@ def proposals(r,m,h):
 
 def simulate(rows,bars,rates,start,end):
     books={(n,v):Book() for n in SYSTEMS for v in VARIANTS+(('exploratory',) if n in RELAX else ())}
-    prev={};used={};cursor=start
+    prev=BarInputs();used={};cursor=start
     def step(through):
         nonlocal cursor
         while cursor+60<=through:
             for book in books.values():
                 for k,p in list(book.open.items()):
                     if cursor<p['opened']:continue
-                    old=prev[k]
+                    old=prev.at(k,cursor)
                     trail=old['anchor']-p['side']*old['atr']*C.ATR_BUFFER
                     book.advance(k,bars[k][cursor],old['q'],rates[k].get(cursor,0),trail,60)
                 book.mark()
             cursor+=60
-    for r in rows:
+    for r in sorted(rows,key=lambda r:r['t']):
         if not start<=r['t']<end:continue
-        k=r['k'];q=r['q'];step(r['t']);prev[k]=r
+        at,_=timing(r)
+        if at!=r['t'] or not finite(r.get('bar')) or r['bar']+60>r['decision']:continue
+        k=r['k'];q=r['q'];step(at);prev.add(at,k,r)
+        candidate_at,_=timing(r,tape=r.get('tape',{}))
+        if candidate_at!=at or r.get('quality') not in (None,'OK'):continue
         for plan,extra in r['plans']:
             n=plan['system'];side=plan['side']
             p=dict(plan,risk_target=r['sides'][str(side)]['regime']['risk'])
@@ -102,7 +112,7 @@ def simulate(rows,bars,rates,start,end):
                 if v=='memory' and not p.get('remembered'):continue
                 if not permits(r,side,v):book.block('FILTER');continue
                 if used.get((n,v,k))==setup:book.block('USED');continue
-                if book.enter(k,max(r['t'],q['asof']),p,q):used[n,v,k]=setup
+                if book.enter(k,at,p,q):used[n,v,k]=setup
     step(end)
     result={n:{} for n in SYSTEMS}
     for (n,v),b in books.items():
@@ -112,7 +122,7 @@ def simulate(rows,bars,rates,start,end):
 
 def run(root):
     data=json.loads(gzip.decompress((root/'sync.gz').read_bytes()))
-    rows=data['rows'];start=rows[0]['t']//60*60;end=rows[-1]['t']//60*60
+    rows=sorted(data['rows'],key=lambda r:r['t']);start=rows[0]['t']//60*60;end=rows[-1]['t']//60*60
     counts={n:dict(checks=0,passed=0,distance=Counter(),missing=Counter(),sole=Counter(),pairs=Counter()) for n in SYSTEMS}
     bars={};h={};rates={};sources={}
     for k in C.SYMBOLS:
@@ -124,12 +134,12 @@ def run(root):
         bars[k]={b[0]:Bar(*b) for b in raw};h[k]=[Bar(*b) for b in hours]
         rates[k]={int(t):v for t,v in json.loads((root/(k+'-funding.json')).read_text()).items()}
         if not rates[k] or min(rates[k])>start:raise ValueError(k+' funding')
-    used=set();bad=Counter();valid=Counter()
+    used=set();bad=Counter();valid=Counter();availability=Counter()
     for r in rows:
         k=r['k'];key=k,r['bar'];r['plans']=[]
         reason='duplicate' if key in used else eligible(r,bars[k][r['bar']])
         if reason:bad[reason]+=1;continue
-        used.add(key);valid[k]+=1;diagnose(r,counts)
+        used.add(key);valid[k]+=1;availability[timing(r,tape=r['tape'])[1]]+=1;diagnose(r,counts)
         # Recompute the original signal drift from the same closed M5 prefix.
         m=bars[k];t=r['bar']+60
         five=roll([m[i] for i in range(t-6000,t,60)],300)
@@ -154,7 +164,7 @@ def run(root):
         selections[n]=dict(train_choice=best,status='LOW_SAMPLE' if not best or
             not results[n][best]['sample_ok'] else 'NEEDS_FRESH_VALIDATION')
     return dict(selections=selections,ref=data['ref'],commits=data['commits'],start=start,end=end,cut=cut,total=len(rows),
-        accepted=len(used),by_symbol=valid,excluded=bad,sources=sources,detectors=counts,systems=results,
+        accepted=len(used),by_symbol=valid,excluded=bad,availability=availability,sources=sources,detectors=counts,systems=results,
         discovery_only=True,approved=[],funding=json.loads((root/'funding.json').read_text()))
 
 if __name__=='__main__':

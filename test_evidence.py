@@ -41,10 +41,10 @@ class Evidence(unittest.TestCase):
         self.assertEqual(oscillators(bars)[0]['spread'],0)
     def test_join(self):
         b=Bar(120,1,1,1,1,100)
-        r=dict(t=183,bar=120,q=dict(asof=184,bid=.99,ask=1,contract=.1,oi=1),
+        r=dict(t=186,cycle=183,decision=185.1,bar=120,q=dict(asof=184,received=184.5,bid=.99,ask=1,contract=.1,oi=1),
                oi=dict(valid=True,oi=1),tape=dict(at=180,trades=20,valid=True,volume=10,buy=6,sell=4,delta=2,quote_time=183,oi=1))
         self.assertIsNone(eligible(r,b))
-        self.assertEqual(eligible(dict(r,q=dict(r['q'],asof=249)),b),'quote')
+        self.assertEqual(eligible(dict(r,q=dict(r['q'],asof=249)),b),'quote_time')
         self.assertEqual(eligible(dict(r,tape=dict(r['tape'],at=240)),b),'bar')
         self.assertEqual(eligible(dict(r,oi=dict(valid=False)),b),'oi')
         self.assertEqual(eligible(dict(r,tape=dict(r['tape'],volume=99)),b),'volume')

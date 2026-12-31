@@ -6,6 +6,7 @@ from zenalgo_audit import summary,mark_excursions
 from zenalgo_delta import Bar
 from zenalgo_suite import SYSTEMS
 from research.download import load
+from research.causal_time import timing,finite
 import zenalgo_config as C
 
 class BarInputs:
@@ -70,10 +71,18 @@ def run(root):
     gates={'50/8':(50,8,True),'65/12':(65,12,True),'no_gap':(50,0,True),
            'no_score':(0,8,True),'no_regime':(50,8,False),'independent':(0,None,False)}
     books={name:Book() for name in (*gates,*SYSTEMS,'TV','CV','PBV')}
-    prev={};cursor=start;lags=[];inputs=BarInputs()
+    prev={};cursor=start;lags=[];inputs=BarInputs();availability=collections.Counter();candidate_availability=collections.Counter()
+    scheduled=[]
     for snap in data:
-        t=max([snap['ts']]+[max(d['q'].get('received',0),d['q'].get('asof',0)) for d in snap['rows'].values()])
-        while cursor+60<=t:
+        available={}
+        for k,d in snap['rows'].items():
+            at,basis=timing(d)
+            availability[basis]+=1
+            if at is not None:available[k]=(at,d)
+        if available:scheduled.append((max(at for at,_ in available.values()),snap,available))
+    def step(through):
+        nonlocal cursor
+        while cursor+60<=min(through,end):
             for book in books.values():
                 for k in list(book.open):
                     b=bars[k][cursor]
@@ -83,13 +92,22 @@ def run(root):
                         book.advance(k,b,row['q'],fund[k].get(cursor,0),trail,60)
                 book.mark()
             cursor+=60
+    for t,snap,available in sorted(scheduled,key=lambda row:row[0]):
+        step(t)
+        if t>=end:continue
         candidates=[]
-        for k,d in snap['rows'].items():
+        for k,(_,d) in available.items():
             inputs.add(t,k,d)
             prev[k]=d['q'];reasons[d['reason'] or d['status']]+=1
             for b in books.values():
                 if k in b.open:b.open[k]['trail']=d['vwap']-b.open[k]['side']*C.ATR_BUFFER*d['atr']
+            at,basis=timing(d,tape=d.get('tape_timing',{}))
+            if at is None or d.get('quality') not in (None,'OK') or t-d['q']['asof']>C.MAX_QUOTE_AGE:
+                candidate_availability[basis if at is None else 'DATA_QUALITY_OR_STALE']+=len(d['cand']);continue
             for c in d['cand']:
+                if not finite(c.get('trigger_bar')) or c['trigger_bar']+60>d['decision']:
+                    candidate_availability['FUTURE_BAR']+=1;continue
+                candidate_availability[basis]+=1
                 s=c['side'];name=c['system'];key=(k,c['trigger_bar'],s,name,c['family'])
                 if key in seen:continue
                 seen.add(key);counts[name]+=1;lags.append(t-c['trigger_bar']-60)
@@ -107,9 +125,12 @@ def run(root):
                 elif x['veto']:b.block(x['veto'])
                 else:b.enter(k,t,plan,prev[k])
         for b in books.values():
-            for k,p in b.open.items():p['trail']=snap['rows'][k]['vwap']-p['side']*C.ATR_BUFFER*snap['rows'][k]['atr']
+            for k,p in b.open.items():
+                if k in available:
+                    d=available[k][1];p['trail']=d['vwap']-p['side']*C.ATR_BUFFER*d['atr']
+    step(end)
     return dict(start=data[0]['ts'],end=data[-1]['ts'],rev=data[-1]['rev'],source='stored geometry across revisions; counterfactual, not exact baseline',snapshots=len(data),
-                candidates=len(seen),counts=counts,reasons=reasons,lag_seconds=sorted(lags),manifest=meta,
+                candidates=len(seen),counts=counts,reasons=reasons,availability=availability,candidate_availability=candidate_availability,lag_seconds=sorted(lags),manifest=meta,
                 assumptions='Frozen most recent observed spread for exits, first full M1 after snapshot. Approximate fills, intraminute exposure omitted. No historical live tape. No trading authorization.',
                 results={name:b.stats() for name,b in books.items()})
 if __name__=='__main__':
