@@ -12,6 +12,20 @@ ctx.LightweightCharts={ColorType:{},LineStyle:{},PriceLineSource:{},CrosshairMod
   priceScale:()=>({applyOptions(){}}),timeScale:()=>({applyOptions(){},scrollToPosition(){}})};}};
 
 const src=fs.readFileSync('multi_scanner.js','utf8');
+
+{
+  const fn=vm.runInNewContext('('+src.slice(src.indexOf('function cohortLines('),src.indexOf('function renderChartFor('))+')');
+  const p={start:1798796455,scan:1798820695,closed:3,opened:1,net:-6.7139107,flags:[true,false,false],other:0,unknown:0};
+  const show=extra=>fn({updated:p.scan,paper_cohort:{...p,...extra}});
+  assert.match(show({})[0],/Закрито 3.*-6\.7139 USDT.*Відкрито 1/);
+  assert.match(show({})[1],/\bON\b.*OFF.*OFF/);
+  assert.doesNotMatch(show({flags:[1,null,'yes'],closed:0}).join(' '),/\bON\b|\bOFF\b|-6\.7139/);
+  assert.equal(show({scan:p.scan-1}),null);
+  assert.equal(fn({}),null);
+  assert.ok(nodes['moon-cohort-config']);
+  console.log('CORE15 cohort provenance and missing flags OK');
+}
+
 const chart="const $=id=>document.getElementById(id);const livePrices={},livePriceTs={};function patchLivePriceDom(){};"+src.split('// ZenAlgo chart adapter')[1].split('  wireLayers();init();')[0];
 ctx.fixture=data;
 vm.runInNewContext(chart+";state=fixture;selected='LINK_USDT';bars=state.rows[selected].chart;paint(true)",ctx);

@@ -452,8 +452,31 @@
     const clock=$('ms-updated');
     clock.classList.toggle('delayed',age>180);
     clock.dataset.analysisTs=String(s.updated);
+    const cohort=$('moon-cohort');
+    if(cohort){
+      const lines=cohortLines(s);
+      cohort.hidden=!lines;
+      ['result','config','scope'].forEach((id,i)=>{
+        const node=$('moon-cohort-'+id);
+        if(node)node.textContent=lines?.[i]??'';
+      });
+    }
     clock.title=snapshotSource?'Джерело аналізу · '+snapshotSource:'';
   }
+  function cohortLines(s){
+    const p=s.paper_cohort;
+    if(!p||p.scan!==s.updated||p.start!==1798796455||
+       ![p.opened,p.closed,p.unknown,p.other].every(n=>Number.isSafeInteger(n)&&n>=0))return null;
+    const flags=Array.isArray(p.flags)&&p.flags.length===3?p.flags:[];
+    const net=p.closed&&Number.isFinite(p.net)?p.net.toFixed(4)+' USDT':'—';
+    return [
+      'PAPER · BTC-only від 01.01.2027 11:40:55 Київ · Закрито '+p.closed+' · Net '+net+' · Відкрито '+p.opened,
+      'Налаштування цього скану · '+['SHORT проти BTC','SHORT за LONG_CLOSE','Вимога Δ1'].map((name,i)=>
+        name+' '+(flags[i]===true?'ON':flags[i]===false?'OFF':'?')).join(' · '),
+      'Ураховано входи з квитанцією BTC-only. У Net тільки закриті угоди. Старі входи виключено. Інші режими '+p.other+' · Без підтвердження '+p.unknown
+    ];
+  }
+
   function renderChartFor(item){
     state=latestData.zen; selected=item.symbol;
     const d=state.rows[selected];
