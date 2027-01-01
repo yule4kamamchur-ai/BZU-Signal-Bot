@@ -18,6 +18,7 @@ permissions:
   contents: read
 env:
   MOON_PASSIVE_DATA_PROOF_ENABLED: ${{ vars.MOON_PASSIVE_DATA_PROOF_ENABLED }}
+  MOON_LATE_FUNDING_RECONCILIATION_ENABLED: ${{ vars.MOON_LATE_FUNDING_RECONCILIATION_ENABLED }}
 jobs:
   scan:
     if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || vars.ZENALGO_PAPER != 'OFF')
