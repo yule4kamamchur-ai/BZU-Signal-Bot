@@ -2575,7 +2575,7 @@ body.atlas-chart-scroll-lock { overflow:hidden!important; }
 #feed,#freshness{display:none!important}
 
 #ms-chart-panel:not(:fullscreen):not(.atlas-chart-expanded) #ms-chart {
-  min-height:calc(390px + var(--panes,0)*106px)!important;
+  min-height:calc(390px + var(--pane-total,0px))!important;
 }
 #pane-values {font-variant-numeric:tabular-nums;color:#a5c4d6;white-space:pre-wrap}
 #layers button:disabled {opacity:.44;cursor:default}
@@ -2757,3 +2757,25 @@ body.bzu-multi-clean.atlas-studio.moon {
 
 /* Hide verbose thesis, score, systems, and ZenAlgo details blocks from trade card */
 #moon-thesis,.bz-score,#systems,#details{display:none!important}
+
+/* MOON: indicator panels use local exported values, with explicit unknowns. */
+.moon-chart-context{display:flex;flex-wrap:wrap;gap:7px;margin:6px 0;max-width:100%;align-items:flex-start}
+.moon-chart-context:empty{display:none}
+.moon-chart-context-card{min-width:0;max-width:100%;background:#0c121d;border:1px solid #29384c;border-radius:7px;padding:6px 8px;overflow-x:auto}
+.moon-chart-context-card>strong{display:block;font-size:11px;color:#b8cbe4;margin-bottom:3px}
+.moon-chart-context-card table{font-size:10.5px;border-collapse:collapse;white-space:nowrap;font-variant-numeric:tabular-nums;width:auto}
+.moon-chart-context-card :is(th,td){text-align:right;padding:2px 7px;border-bottom:1px solid #253245;line-height:1.25}
+.moon-chart-context-card :is(th,td):first-child{text-align:left}
+.moon-chart-context-card th{color:#93a8c4;font-weight:600}
+.moon-chart-context-card td{color:#d4e2f0}
+.moon-chart-context-card td.moon-context-up{color:#60d6ae}.moon-chart-context-card td.moon-context-down{color:#ff8998}.moon-chart-context-card td.moon-context-unknown{color:#8190a4}
+@media(max-width:670px){.moon-chart-context-card{flex:1 1 auto}.moon-chart-context-card table{font-size:10px}.moon-chart-context-card :is(th,td){padding:2px 5px}}
+
+/* Compact position receipt; intentionally outside hidden research panels. */
+.moon #moon-position-review { margin-top:8px; }
+.moon .moon-review-badge {display:grid;gap:3px;padding:7px 9px;border:1px solid #394762;background:#1b293b;border-radius:8px;color:#c3deeb;overflow-wrap:anywhere;}
+.moon .moon-review-badge strong{font-size:.80rem;line-height:1.15;color:inherit;}
+.moon .moon-review-badge small{font-size:.68rem;color:#c4d0dd;line-height:1.2;}
+.moon .moon-review-badge[data-tone="risk"]{color:#ff9ca9;border-color:#713c4a;background:#38232d;}
+.moon .moon-review-badge[data-tone="warn"]{color:#ffcf89;border-color:#72572f;background:#342b22;}
+.moon .moon-review-badge[data-tone="unknown"]{color:#c1cbd8;border-color:#465367;background:#243145;}
