@@ -278,6 +278,8 @@ def enrich(state,k,d,f,h,q,feed):
     if exact_oi:
         suite['oi_trade_alignment']=exact_oi_interval(history,m,raw,q['contract'],
                             getattr(feed,'receipts_ms',{}).get(url),stamp)
+    from zenalgo_oi_receipt_history import attach as attach_oi_receipts
+    attach_oi_receipts(state,k,suite,m,history,q,feed,stamp)
     prev=total=None;curves=[];run=0
     for r in history:
         if r.get('disputed') and r.get('valid'):

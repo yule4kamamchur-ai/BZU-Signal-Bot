@@ -1,0 +1,33 @@
+# CORE12 — risk / execution evidence (research only)
+
+Base exact Draft PR63 `5b8942cad4254089a4a13d4f3ace5018ea85350b`. No exchange GET, live decisions, order, capital mutation, threshold/flag or native code changes. User wants actual MEXC history and source quality in existing free GitHub workflow, not a server.
+
+## New immutable native cohort (not a strategy A/B)
+
+35 exact `zenalgo-state` blobs with Git blob SHA checks from `0de0fc8ac15da8fd9a605ed551b787b251520e86` (boundary of previous PR62 evidence, 08:14:55 Kyiv) to `bf4480a6fd336e455efd3cde96cb7c6a7bec357b` (09:22:55 Kyiv). All 34 full-cycle deltas exactly 120 s, one existing anchor and 34 new cycles. Shared strategy manifest SHA256 `a6d8f5f34e14925df866de910277716b457e7e2ec93bcd72e0e658cca315f6ee`. Before PR61 one-time credit two slots were almost out of free margin; one recorded negative free mark −0.08844690 USDT was a held position mark, not another admission. 34 observations had two held positions; one had one. Maximum observed reserved risk 4.64952 ≤5; no identity/slot/risk/accounting or recorded funding ledger mismatches. Capital credit receipt +35.14353889967988 to 100, created at `fcec9266`, preserved exactly thereafter; existing 38 realized records untouched. 39 closures at final cutoff.
+
+| Exact new native PAPER receipt | Independently reproduced result |
+|---|---|
+| `16226324163951bcb62f17bbe2fb084baef06000`, LTC SHORT (carried open at cutoff) | Use owner's original captured WS BBO 39.79/39.80, age 83.95 ms, original same-cycle fee/tick/contract data and original strategy plan. Compute free before admission 76.499022 from surviving APT mark and post-closure ledger (one-time capital receipt known from prior snapshot), then native `size` reproduces **14/14** original financial fields: 641 contracts ×0.01 = 6.41, fill39.78, margin50.99796, risk2.49990, Net RR1.5897436, cost_r0.0897436, 5×, fee_rate=0 captured. Two total slots, risk4.64952. No closure or independent economic outcome for LTC. |
+| `c2f913642d9cb5fd4e47cb8d7c2ee43068d47266`, SUI SHORT (already open at anchor) | Previous committed held record plus original terminal fast STOP BBO bid0.5540/ask0.5542, exchange1798786335949 ms/receive1798786336027 ms. Replay native `apply` with the same closure-cycle spec used by native reconciliation reproduces **10/10** terminal fields: exit0.5544, net −2.1546 USDT, STOP, original costs/funding/MAE/MFE. *That spec was fetched after the terminal tick*; it proves native arithmetic (not historical venue fee validity). Recorded funding zero reconciles to empty ledger event list, but historical provider completeness across position lifetime remains UNKNOWN. Left-censored entry and no continuous complete tick path, so not a fully replayed holdout trade. |
+
+Same recorded SUI fills cost sensitivity only: extra 0/6/12 basis points per side produce −2.15460/−2.41875396/−2.68290792 USDT; this is not a different strategy replay. Actual fee zero was the recorded native fee, not assumed universally or historically. No alternative trade substitution or `risk=cap` claim. Gap execution can lose more than planned stop risk.
+
+## New reusable conservative economic model
+
+`execution_evidence.py` verifies immutable raw blobs, chronological cycle continuity, closed-ledger retention/credit, position identity, risk and account arithmetic. It independently reconstructs final-book entry sizing and single original terminal point; labels actual **native PAPER simulator** records separately from market counterfactuals. `bar_touch` gives only chart-only STOP/TP/RANGE hints, with conservative STOP-first tie, no entry-minute guess, malformed clocks/geometry rejected and no P&L. A candle cannot prove executable BBO, actual funding or fee-effective dates.
+
+`recorded_path.py` is an isolated **recorded BBO PAPER model**, never a native signal detector or live caller. It accepts only explicit source-audited per-symbol event sequence, original exchange/receive/check clocks, prior-known effective-dated fee/tick/contract rules, and separately verified funding-schedule coverage. Due funding requires actual unique received timestamp, original settlement mark and rate; zero funding is never a fallback. Candidates must supply immutable original decision digest/revision, clock, symbol, frozen side/SL/TP/risk; route admission eligibility and ordering come from an independent signal audit. Uses the native adverse-slippage `size`, executable-side `apply`/stop management and actual lot/fee arithmetic, with a common margin ledger, two slots, 2–3 USDT position planned risk, 5 USDT cap, 5× leverage. Entry/exit quote, trailing anchor and effective specs cannot arrive from the future. An ambiguous market sequence/gap, settlement tie, unavailable source, changed unit contract or stale held mark freezes the full book; no optimistic slot release or subsequent returns. Malformed multi-candidate event rolls back every mutation. The model's `closed_prefix` can be shown descriptively; full Net/MDD remain null even for a flat processed prefix unless an independent terminal source watermark is established (none is provided by this model). `flat_processed_prefix_net` and `observed_prefix_mdd` explicitly identify only processed observations; an empty or truncated source is never a complete backtest. Even a valid typed receipt is not provider completeness: raw bytes, source sequence integrity, external schedule/spec history and chronological holdout must be independently audited before feeding the model. No raw venue execution or strategy profitability inferred from synthetic fixtures.
+
+## Evidence decision
+
+**HOLD profitability/activation**: exact new recorded entry and exit points verified, but no jointly continuous authenticated BBO/tape, independently effective-dated spec/fees and actual complete funding schedule over the historical evaluation span. Full independent native historical execution replay remains `UNKNOWN`, metrics n/PF/WR/EV/MDD null, not zero. Existing many-month M5 chart archive can provide geometry sensitivity only; it is not used to replace MEXC tick data. Active PAPER untouched.
+
+Reproduce exact native results (manifest supplied by strategy workstream):
+
+```sh
+python -m research.core12.execution_evidence --root /path/to/frozen-native-blobs --manifest /path/to/manifest.txt
+python -m unittest -v test_core12_execution_evidence
+```
+
+13 isolated Python tests include next/previous-clock reconciliation, stop gap, midpoint TP not executable, shared slot/risk limit, both-direction funding/duplicate/missing, causal trail, gap/future/duplicate/censor, atomic rollback, chart tie and entry-minute treatment. Independent reviewer audits raw results and edge cases separately.

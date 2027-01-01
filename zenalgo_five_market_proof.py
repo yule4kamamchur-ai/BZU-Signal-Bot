@@ -203,6 +203,14 @@ def attach(state, symbol, d, frame, feed, decision):
         history=state["measurements"][symbol]
         cutoff=int(decision*1000)
         end=d["trigger_bar"]+60
+        from zenalgo_five_sequence import enabled as causal_sequence, prefix, rejected
+        causal=causal_sequence()
+        if causal:
+            eligible,reason=prefix(history,end)
+            if reason:
+                rejected(metrics,history,end,reason);return True
+            # Use the same eligible prefix even if a later archived row is present.
+            history=eligible
         current=[r for r in history if r["at"]==end]
         if len(current)!=1:
             metrics["research_v6_market_sources"]={"status":"CURRENT_RECEIPT_MISSING_OR_DUPLICATE"}
@@ -242,11 +250,18 @@ def attach(state, symbol, d, frame, feed, decision):
             current["five_market_receipt"]=receipt
         else:
             current.pop("five_market_receipt",None)
+        if causal:
+            from zenalgo_five_sequence import attach as attach_sequence
+            attach_sequence(symbol,metrics,history,cutoff,previous)
     except Exception:
         # No market diagnostics can abort analysis. Avoid emitting a partial
         # clock-proof if an unexpected malformed object slipped through.
         if isinstance(current,dict):
             current.pop("five_market_receipt",None)
+            if os.environ.get("MOON_FIVE_CAUSAL_SEQUENCE")=="1":
+                current.pop("five_sequence_receipt",None)
         if isinstance(metrics,dict):
             metrics["research_v6_market_sources"]={"status":"DIAGNOSTIC_ERROR"}
+            if os.environ.get("MOON_FIVE_CAUSAL_SEQUENCE")=="1":
+                metrics["research_v7_causal_sequence"]={"status":"DIAGNOSTIC_ERROR"}
     return True
