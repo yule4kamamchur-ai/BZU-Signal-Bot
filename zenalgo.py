@@ -114,7 +114,7 @@ def advance(p,k,q,feed,trail,manual,fast=(),prior_trail=None):
     return finish()
 
 
-def cycle(state, feed, manual=None, *, handoff=False):
+def cycle(state, feed, manual=None, *, handoff=False, report_flags=None):
     if state.get("schema")!=SCHEMA or state["start"]!=C.START or feed.now<=state["updated"]:
         raise ValueError("wrong ledger or non-monotonic cycle")
     positions = state["positions"]
@@ -126,6 +126,8 @@ def cycle(state, feed, manual=None, *, handoff=False):
         data[k] = feed.bars(k,count=C.MACRO_LOOKBACK+1)
     market = macro({k:[x.c for x in bars[-C.MACRO_LOOKBACK-1:]] for k,bars in data.items()})
     defensive_flags=defensive.flags()
+    if report_flags is not None:
+        report_flags.update(defensive_flags)
     btc_receipt=(defensive.build_btc_receipt(data['BTC_USDT'],feed.now)
                  if defensive_flags['BLOCK_SHORT_BTC_UP'] else None)
     stable=spot_bars(feed,"USDC_USDT").get(feed.now//60*60-60)
@@ -426,7 +428,9 @@ def run(root, smoke=False, manual=None, *, handoff=False):
                     restore(root,state['updated'],feed)
             prior=state['updated']
             previous_job=state.get('health',{}).get('job_key')
-            cycle(state,feed,manual,handoff=handoff)
+            panel=os.getenv('MOON_PAPER_COHORT_PANEL_ENABLED')=='1'
+            report_flags={} if panel else None
+            cycle(state,feed,manual,handoff=handoff,report_flags=report_flags)
             if not smoke:
                 job='/'.join(os.getenv(v,'') for v in ('GITHUB_RUN_ID','GITHUB_RUN_ATTEMPT','GITHUB_JOB'))
                 state['health'].update(job_key=job,job_changed=previous_job!=job if previous_job else None,
@@ -440,6 +444,9 @@ def run(root, smoke=False, manual=None, *, handoff=False):
         from zenalgo_adapter import export, journal
         journal(state)
         display, events = export(state)
+        if panel:
+            from zenalgo_paper_cohort import attach
+            attach(display,state,report_flags)
         dump(root/"multi_scanner_state.json",display)
         dump(root/"multi_scanner_events.json",events)
         dump(file,state)
