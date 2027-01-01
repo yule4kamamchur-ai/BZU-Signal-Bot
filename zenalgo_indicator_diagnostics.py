@@ -12,12 +12,13 @@ FLAG = "MOON_INDICATOR_WARMUP_DIAGNOSTICS"
 
 def q_ema100(bars, now, step=300):
     """Local RSI/EMA100, using only warmed RSI and a contiguous closed suffix."""
-    # Input order is part of the receipt. Reject duplicates/unsorted, not repair.
-    if any(b.t <= a.t for a,b in zip(bars,bars[1:])):
-        return dict(status="INVALID_ORDER", points=[], cross=None)
+    # Input order is part of the eligible receipt. Reject duplicates/unsorted
+    # closed observations, but never let later ineligible rows rewrite history.
     closed = [b for b in bars if b.t + step <= now]
     if not closed:
         return dict(status="NO_CLOSED_BARS", points=[], cross=None)
+    if any(b.t <= a.t for a,b in zip(closed,closed[1:])):
+        return dict(status="INVALID_ORDER", points=[], cross=None)
     # No silent use of a stale suffix if the most recent bar is absent.
     if now - (closed[-1].t+step) >= step:
         return dict(status="STALE_END", points=[], cross=None)
