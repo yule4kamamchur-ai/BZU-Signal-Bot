@@ -39,16 +39,21 @@ function stream(symbols,path){
       }
     };
     ws.onmessage=e=>{
+      const received=Date.now();
+      if(record.session&&typeof e.data!=='string')record('gap',received,'NON_TEXT_FRAME');
       try{
-        const received=Date.now();
         const msg=JSON.parse(e.data);
         if(book.ingest(msg,received)){last=received;dirty=true;}
         if(msg.channel==='push.depth.full'||msg.channel==='push.ticker')record('data',received,e.data);
-      }catch{}
+        else if(record.session)record('control',received,e.data);
+      }catch{
+        if(record.session)record('gap',received,typeof e.data==='string'?e.data:'WIRE_PARSE_OR_INGEST');
+      }
     };
-    ws.onerror=()=>ws.close();
+    ws.onerror=()=>{if(record.session)record('gap',Date.now(),'WS_ERROR');ws.close();};
     ws.onclose=()=>{record("close",Date.now(),"");clearInterval(timer);setTimeout(connect,1000);};
   }
   connect();
+  return record;
 }
 module.exports={cache,stream};

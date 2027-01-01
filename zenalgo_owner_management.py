@@ -34,6 +34,7 @@ class ReplayEvidence:
     funding_known_ms:int
     funding_through:int
     funding_complete:bool
+    frontier:object=None
 
 
 class OwnerReplayFeed:
@@ -51,6 +52,8 @@ class OwnerReplayFeed:
                 tick[0]<=max(p['opened']*1000,p['checked']*1000,p.get('owner_last_bbo_ms',0)) or
                 tick[1]<p.get('owner_last_received_ms',0)):
             raise ValueError('OWNER_REPLAY_CURSOR')
+        from zenalgo_owner_frontier import enabled as frontier_enabled, verify as verify_frontier
+        if frontier_enabled():verify_frontier(k,p,tick,at,evidence)
         self.now=tick[0]//1000
         self._tick=tuple(tick);self._at=at;self._k=k;self._opened=p['opened'];self._checked=p['checked']
         # Production funding cadence/source completeness is not established

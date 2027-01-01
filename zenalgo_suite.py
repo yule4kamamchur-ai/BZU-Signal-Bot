@@ -64,7 +64,13 @@ def impulse_blocks(bars):
         s=sign(b.c-b.o)
         if s and (a.c-a.o)*s<0 and b.v>=C.SUITE_BLOCK_VOLUME*mean(x.v for x in bars[i-C.VECTOR_LOOKBACK:i]) and (b.c-(a.h if s>0 else a.l))*s>0:
             if all((x.c-a.l if s>0 else a.h-x.c)>0 for x in bars[i+1:]):
-                active.append(dict(name="Order Block",lo=a.l,hi=a.h,side=s,start=a.t,end=bars[-1].t+300,fresh=True))
+                block=dict(name="Order Block",lo=a.l,hi=a.h,side=s,start=a.t,end=bars[-1].t+300,fresh=True)
+                if os.environ.get('MOON_CAUSAL_BLOCK_REACTION')=='1':
+                    # The M5 impulse close first establishes this block. The
+                    # display endpoint moves with the scan; reaction() must
+                    # use immutable formation time, not its chart endpoint.
+                    block['known_at']=b.t+300
+                active.append(block)
     return active[-6:]
 def season(h1,now):
     local=datetime.fromtimestamp(now,ZoneInfo("Europe/Kyiv"))

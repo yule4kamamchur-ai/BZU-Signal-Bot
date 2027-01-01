@@ -2,9 +2,10 @@
 // Each stream has its own writer and closed segments. Missing end = incomplete.
 'use strict';
 const fs=require('node:fs'),path=require('node:path'),crypto=require('node:crypto');
-function archive(stream,dir='runtime',limit=64*1024*1024){
+function archive(stream,dir='runtime',limit=64*1024*1024,options={}){
   const idle=()=>false;
   if(process.env.MOON_PUBLIC_ARCHIVE!=='1'||!['deals','book'].includes(stream))return idle;
+  if(process.env.MOON_PUBLIC_ARCHIVE_V2==='1')return require('./zenalgo_capture_v2.cjs').archiveV2(stream,dir,limit,options);
   const id=crypto.randomUUID();
   let bytes=0,seq=0,part=0,pending=[],queued=0,writing=false,stopped=false;
   function flush(){

@@ -73,6 +73,8 @@ def advance(p,k,q,feed,trail,manual,fast=(),prior_trail=None,*,owner_tick=None,o
     pending = [(at,rate) for at,rate in feed.settlements(k,since)
                if at>=p.get('opened',since)]
     if type(feed) is Market:
+        from zenalgo_owner_frontier import native_enabled, native_guard
+        if native_enabled():native_guard(feed,k,p,pending)
         feed.funding_ms[k]=round(1000*(time.monotonic()-start_clock),2)
     # Revisit the previous, then-unfinished minute, except the entry minute.
     start = max((p.get("opened",since)+59)//60*60, since//60*60)
@@ -233,6 +235,8 @@ def cycle(state, feed, manual=None, *, handoff=False):
         if type(feed) is Market and d.get('suite'):
             d['suite']['visual']['samples'][-1][0]=ceil(decision)
         if d.get('suite'):
+            from zenalgo_five_market_proof import attach as attach_five_market_sources
+            attach_five_market_sources(state,k,d,frame,feed,decision)
             from zenalgo_events import journal as record_events
             record_events(state,k,d,frame,decision)
         observe(state,k,d,frame,decision)
