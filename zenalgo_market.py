@@ -142,10 +142,13 @@ class Market:
                 self.fallback.append(k+":deals")
         return spot,tape
 
-    def settlements(self,k,since):
+    def settlements(self,k,since,*,required_since=None):
         rows = self.get("funding_rate/history",symbol=k,page_num=1,
                         page_size=C.FUNDING_PAGE)["resultList"]
-        if not rows or min(int(r["settleTime"])//1000 for r in rows)>since:
+        oldest=min((int(r["settleTime"])//1000 for r in rows),default=None)
+        if oldest is None or oldest>(since if required_since is None else required_since):
             raise ValueError("missing funding history "+k)
+        if required_since is not None and oldest>since:
+            self.fallback.append(k+":funding_overlap_truncated")
         return sorted((int(r["settleTime"])//1000,float(r["fundingRate"])) for r in rows
                       if since<int(r["settleTime"])//1000<=self.now)

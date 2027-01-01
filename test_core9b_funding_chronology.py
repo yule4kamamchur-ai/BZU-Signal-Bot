@@ -1,4 +1,5 @@
-import unittest
+import unittest, os, json
+from unittest.mock import patch
 from copy import deepcopy
 from zenalgo import advance
 from zenalgo_delta import Bar
@@ -51,5 +52,48 @@ class FundingChronology(unittest.TestCase):
                 self.assertEqual(restored['checked'],f.now)
                 self.assertEqual(restored['funding'],previous['funding'])
                 self.assertEqual(restored['funding_events'],previous['funding_events'])
+
+
+    def test_late_settlement_after_cursor_charged_once(self):
+        class Delayed(FundingFeed):
+            now=3602
+            def settlements(self,k,since):
+                return [(3600,.001)] if since<3600 and self.now>=3721 else []
+            def bars(self,k,seconds,count):
+                return [Bar(b.t,101,101,101,101,1) if b.t==3600 else b
+                        for b in super().bars(k,seconds,count)]
+        # Default ON, including the empty workflow-variable interpolation.
+        with patch.dict(os.environ,{},clear=True):
+            for side in (1,-1):
+                with self.subTest(side=side):
+                    f=Delayed()
+                    p=position(side,3599)
+                    self.assertFalse(advance(p,'X',Q,f,None,False))
+                    self.assertEqual(p['checked'],3602)
+                    p=json.loads(json.dumps(p))
+                    f.now=3721
+                    self.assertFalse(advance(p,'X',Q,f,None,False))
+                    self.assertEqual(len(p['funding_events']),1)
+                    event=p['funding_events'][0]
+                    self.assertEqual(event['at'],3600)
+                    self.assertTrue(event['late'])
+                    self.assertAlmostEqual(event['cost'],side*p['qty']*101*.001)
+                    p=json.loads(json.dumps(p))
+                    f.now=3781
+                    self.assertFalse(advance(p,'X',Q,f,None,False))
+                    self.assertEqual(p['funding_events'],[event])
+
+    def test_late_settlement_before_opened_ignored(self):
+        class Delayed(FundingFeed):
+            def settlements(self,k,since):
+                # Defensive parser should reject out-of-hold rows even if
+                # a custom or malformed source ignores its cutoff.
+                return [(3600,.001)]
+        with patch.dict(os.environ,{},clear=True):
+            p=position(1,3603)
+            p['checked']=3662
+            self.assertFalse(advance(p,'X',Q,Delayed(),None,False))
+            self.assertEqual(p['funding_events'],[])
+            self.assertEqual(p['funding'],0)
 
 if __name__=='__main__':unittest.main()

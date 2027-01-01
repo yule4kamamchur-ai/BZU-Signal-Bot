@@ -55,8 +55,11 @@ def snapshot(d):
 def advance(p,k,q,feed,trail,manual,fast=(),prior_trail=None):
     since = p["checked"]
     start_clock=time.monotonic()
-    pending = [(at,rate) for at,rate in feed.settlements(k,since)
-               if at>=p.get('opened',since)]
+    from zenalgo_funding import enabled, query, Recovery
+    recovery = Recovery(p,query(p,k,feed),feed.now) if enabled() else None
+    pending = (recovery.timely if recovery else
+               [(at,rate) for at,rate in feed.settlements(k,since)
+                if at>=p.get('opened',since)])
     if type(feed) is Market:
         feed.funding_ms[k]=round(1000*(time.monotonic()-start_clock),2)
     # Revisit the previous, then-unfinished minute, except the entry minute.
@@ -65,10 +68,14 @@ def advance(p,k,q,feed,trail,manual,fast=(),prior_trail=None):
     bars = feed.bars(k,60,count) if count>0 else []
     if len(bars)!=max(0,count):
         raise ValueError("incomplete position replay")
+    def finish(closed=False):
+        if recovery:
+            recovery.finish(p,k,feed,bars,p["closed"] if closed else None)
+        return closed
     x = q["price"]
     # The entry minute is never replayed as a whole. Only post-fill quotes qualify.
     early=[e for e in fast if e['tick'][0]<min(start,feed.now//60*60)*1000]
-    if early and reconcile(p,q,early,prior_trail):return True
+    if early and reconcile(p,q,early,prior_trail):return finish(True)
     for b in bars+[Bar(feed.now,x,x,x,x,0)]:
         while pending and pending[0][0]<=b.t:
             at,rate = pending.pop(0)
@@ -87,7 +94,7 @@ def advance(p,k,q,feed,trail,manual,fast=(),prior_trail=None):
                 p.update(sl=old,stop_reason=saved[2])
                 actions=[]
         previous_reason=p['stop_reason']
-        if actions and reconcile(p,q,actions,prior_trail,None if current else b):return True
+        if actions and reconcile(p,q,actions,prior_trail,None if current else b):return finish(True)
         if old!=p['sl']:
             if current:
                 p['fast_partial']=[minute,old,previous_reason]
@@ -97,10 +104,10 @@ def advance(p,k,q,feed,trail,manual,fast=(),prior_trail=None):
         last_close = b.t+60 == feed.now//60*60
         if manage(p,q,b,trail if last_close else None,manual and current,
                   protect=not current):
-            return True
+            return finish(True)
         mark_excursions(p,b)
     p["checked"] = feed.now
-    return False
+    return finish()
 
 
 def cycle(state, feed, manual=None, *, handoff=False):
