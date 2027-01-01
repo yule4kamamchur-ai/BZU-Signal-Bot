@@ -132,6 +132,9 @@ def cycle(state, feed, manual=None, *, handoff=False):
     quotes = feed.quotes()
     rows = {}
     passive_inputs = [] if os.getenv("MOON_PASSIVE_DATA_PROOF_ENABLED") == "1" else None
+    if passive_inputs is not None and os.getenv("MOON_PASSIVE_WS_PRINTS_ENABLED") == "1":
+        from zenalgo_passive_ws import capture
+        capture(feed)
     candles = {}
     bounds = {}
     returns={k:100*(v[-1].c/v[-C.MACRO_LOOKBACK-1].c-1) for k,v in data.items()}
