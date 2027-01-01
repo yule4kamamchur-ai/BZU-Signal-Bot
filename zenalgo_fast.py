@@ -4,6 +4,7 @@ from copy import deepcopy
 from zenalgo_delta import Bar
 from zenalgo_engine import manage
 import zenalgo_config as C
+import zenalgo_defensive as defensive
 
 def quote(tick,at):
     t,received,bid,ask=tick
@@ -81,6 +82,10 @@ def inspect_plan(state,k,a,tick,at):
     sized=size(plan,dict(d['quote'],bid=bid,ask=ask,price=mid),state['stats']['free'])
     if not sized:return plan['reject']
     if sized['risk']+sum(x['risk'] for x in state['positions'].values())>C.RISK_CAP:return 'RISK_CAP'
+    enabled=defensive.flags()
+    if any(enabled.values()):
+        proof=defensive.evaluate(d,s,at/1000,enabled=enabled)
+        if proof['reasons']:return proof['reasons'][0]
     return 'PRICE_OK'
 
 
@@ -103,6 +108,8 @@ def preview(state,k,a,tick,at):
     p,why=final_plan(state,k,row,q,state['stats']['free'],at/1000,ref['close'],ref['atr'])
     if why or not p or row['execution_review']['sequence']!=a['setup_id']:return
     if p['risk']+sum(x['risk'] for x in state['positions'].values())>C.RISK_CAP:return
+    enabled=defensive.flags()
+    if any(enabled.values()) and defensive.evaluate(row,p['side'],at/1000,enabled=enabled)['reasons']:return
     return dict(parent=state['updated'],setup=a['setup_id'],at=at,book=tick,
                 model={i:p[i] for i in ('entry','sl','tp','qty','risk','net_rr','cost_r')})
 

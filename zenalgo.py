@@ -16,6 +16,7 @@ from pathlib import Path
 import time
 import fcntl
 import zenalgo_config as C
+import zenalgo_defensive as defensive
 from zenalgo_delta import Bar
 from zenalgo_market import Market
 from zenalgo_engine import analyze, manage, size, exit_value
@@ -48,8 +49,11 @@ def stats(state):
 
 
 def snapshot(d):
-    return {key:d.get(key) for key in ("market_state","core","execution_review","entry_flow","data_quality","trend","macro","flow","oi","channel","zone",
+    result={key:d.get(key) for key in ("market_state","core","execution_review","entry_flow","data_quality","trend","macro","flow","oi","channel","zone",
                                        "proof","system","family","engine","abc","target_source","net_rr","price","near","daily","bar","status","reason","reject","geometry","trigger_bar","grid","sl","tp")}
+    if 'defensive_admission' in d:
+        result['defensive_admission']=d['defensive_admission']
+    return result
 
 
 def advance(p,k,q,feed,trail,manual,fast=(),prior_trail=None):
@@ -121,6 +125,9 @@ def cycle(state, feed, manual=None, *, handoff=False):
     for k in ("BTC_USDT","ETH_USDT"):
         data[k] = feed.bars(k,count=C.MACRO_LOOKBACK+1)
     market = macro({k:[x.c for x in bars[-C.MACRO_LOOKBACK-1:]] for k,bars in data.items()})
+    defensive_flags=defensive.flags()
+    btc_receipt=(defensive.build_btc_receipt(data['BTC_USDT'],feed.now)
+                 if defensive_flags['BLOCK_SHORT_BTC_UP'] else None)
     stable=spot_bars(feed,"USDC_USDT").get(feed.now//60*60-60)
     quotes = feed.quotes()
     rows = {}
@@ -157,7 +164,8 @@ def cycle(state, feed, manual=None, *, handoff=False):
         frame["symbol"]=k
         frame["market_breadth"]=dict(returns=returns,moni=moni)
 
-        d = analyze(bars,q,state["prior"].get(k),market,state["profiles"].setdefault(k,{}),spot,tape,frame)
+        prior=state['prior'].get(k)
+        d = analyze(bars,q,prior,market,state["profiles"].setdefault(k,{}),spot,tape,frame)
         state["prior"][k] = dict(price=q["price"],oi=q["oi"],ts=feed.now)
         d["quote"] = q
         candles[k]=frame["m1"]
@@ -176,6 +184,14 @@ def cycle(state, feed, manual=None, *, handoff=False):
                                  risk_usdt=projected["risk"],reward_usdt=exit_value(projected,projected["tp"],q)[2])
 
         decision=time.time() if type(feed) is Market else feed.now
+        if defensive_flags['BLOCK_SHORT_BTC_UP']:
+            d['defensive_btc']=btc_receipt
+        if defensive_flags['BLOCK_SHORT_LONG_CLOSE']:
+            # The prior point must come from the prior canonical cycle; a row
+            # with matching values from any older observation is insufficient.
+            previous_quote=(state.get('rows',{}).get(k,{}).get('quote')
+                            if (prior or {}).get('ts')==state.get('updated') else None)
+            d['defensive_oi']=defensive.build_oi_receipt(prior,previous_quote,q,feed.now)
         if type(feed) is Market and d.get('suite'):
             d['suite']['visual']['samples'][-1][0]=ceil(decision)
         # Capture references and the ORIGINAL decision cut only. Hashing and
@@ -223,7 +239,7 @@ def cycle(state, feed, manual=None, *, handoff=False):
             closed.add(k)
         else:
             manage_thesis(p,d,d["data_quality"]["decision_timestamp"])
-    _admit(state,feed,rows,quotes,bounds,closed,handoff)
+    _admit(state,feed,rows,quotes,bounds,closed,handoff,defensive_flags=defensive_flags)
     from zenalgo_checks import record
     from zenalgo_v3 import count_funnel
     count_funnel(state,rows,feed.now)
@@ -262,9 +278,39 @@ def cycle(state, feed, manual=None, *, handoff=False):
     return state
 
 
-def _admit(state,feed,rows,quotes,bounds,closed,handoff):
+def _defensive_review(state,d,p,at,cycle_now,enabled):
+    """One terminal owner candidate, after all native checks; no duplicate route counts."""
+    proof=defensive.evaluate(d,p['side'],at,enabled=enabled)
+    proof['evaluated_at']=at
+    proof['side']=p['side']
+    d['defensive_admission']=proof
+    log=state.setdefault('defensive_admissions_v1',dict(since=cycle_now,
+        evaluated=0,passed=0,rejected=0,primary={},matched_nonadditive={},missing_diagnostics={}))
+    log['evaluated']+=1
+    reasons=proof['reasons']
+    log['passed' if not reasons else 'rejected']+=1
+    if p['side']==-1:
+        missing=log.setdefault('missing_diagnostics',{})
+        for field,label in (('btc','BTC_MISSING'),('oi','OI_MISSING')):
+            if proof[field]['status']=='UNKNOWN':
+                missing[label]=missing.get(label,0)+1
+    if reasons:
+        primary=reasons[0]
+        counts=log['primary']
+        counts[primary]=counts.get(primary,0)+1
+        # Multiple gates can match a single candidate; preserve overlap but
+        # never add these counts to the mutually exclusive primary totals.
+        for reason in dict.fromkeys(reasons):
+            hits=log['matched_nonadditive']
+            hits[reason]=hits.get(reason,0)+1
+        return primary
+
+
+def _admit(state,feed,rows,quotes,bounds,closed,handoff,*,defensive_flags=None):
     """One cycle owner, after settlements and exits. Never called by the observer."""
     positions=state['positions']
+    if defensive_flags is None:
+        defensive_flags=defensive.flags()
     def readiness(pair):
         engine=pair[1].get("engine",{})
         return max(engine.get("long",0),engine.get("short",0))
@@ -321,6 +367,11 @@ def _admit(state,feed,rows,quotes,bounds,closed,handoff):
                     d.update(status="WAIT_CONFIRM",reason="RISK_CAP")
                     continue
                 if p:
+                    if any(defensive_flags.values()):
+                        why=_defensive_review(state,d,p,at,feed.now,defensive_flags)
+                        if why:
+                            d.update(status='WAIT_CONFIRM',reason=why)
+                            continue
                     if type(feed) is Market:
                         d['data_quality']['execution_timestamp']=at
                     p.update(symbol=k,opened=ceil(at),entry_cycle=feed.now,checked=feed.now,signal=snapshot(d))
