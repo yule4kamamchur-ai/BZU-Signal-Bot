@@ -1,5 +1,8 @@
 from datetime import datetime, timezone
 from itertools import groupby
+from hashlib import sha256
+import json
+import os
 import zenalgo_config as C
 from zenalgo_delta import split
 
@@ -63,6 +66,12 @@ def ditch(vol, low, step):
         return [low+a*step, low+b*step]
 
 
+def _prefix_digest(bars, vol, delta):
+    # Bind both the exact OHLCV prefix and its two derived histograms.
+    payload = [[[b.t,b.o,b.h,b.l,b.c,b.v] for b in bars],vol,delta]
+    return sha256(json.dumps(payload,separators=(',',':')).encode()).hexdigest()
+
+
 class Profile:
     """Append only with stable bounds. Rebin the bounded window otherwise."""
     def __init__(self, bars, cache=None):
@@ -71,6 +80,10 @@ class Profile:
         key = [bars[0].t,low,high,C.BINS]
         n = cache["n"] if cache and cache["key"] == key else 0
         if n and (len(bars)<n or bars[n-1].t != cache["end"]):
+            n = 0
+        verify = cache is not None and os.getenv('MOON_PROFILE_PREFIX_CHECK_ENABLED') == '1'
+        if n and verify and (not cache.get('prefix_v1') or
+                cache['prefix_v1'] != _prefix_digest(bars[:n],cache.get('vol'),cache.get('delta'))):
             n = 0
         self.incremental = bool(n)
         self.low, self.high = low,high
@@ -81,6 +94,10 @@ class Profile:
             self.add(b)
         if cache is not None:
             cache.update(key=key,n=len(bars),end=bars[-1].t,vol=self.vol,delta=self.delta)
+            if verify:
+                cache['prefix_v1'] = _prefix_digest(bars,self.vol,self.delta)
+            else:
+                cache.pop('prefix_v1',None)
 
     def add(self,b):
         a,z,_ = split(b)
