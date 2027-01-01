@@ -108,7 +108,7 @@ def export(s):
     return state,index
 
 
-def journal(s):
+def journal(s, *, owner_tick=False):
     events=s.setdefault("notifications",[])
     for p in [*s["positions"].values(),*s["closed"][-2:]]:
         side="LONG" if p["side"]>0 else "SHORT"
@@ -122,8 +122,11 @@ def journal(s):
             append("entry","Відкрито угоду",f'Вхід {p["entry"]:g}',p["opened"])
             p["announced"]=True
         if p.get("last_sl",p["initial_sl"])!=p["sl"]:
+            changed=p.get("closed",s["updated"])
+            if owner_tick and "closed" not in p:
+                changed=p["owner_last_bbo_ms"]/1000
             append("action","Profit Lock" if p["stop_reason"]=="PROFIT_LOCK_STOP" else "BE · Беззбиток",
-                   f'SL {p["sl"]:g}',p.get("closed",s["updated"]))
+                   f'SL {p["sl"]:g}',changed)
         p["last_sl"]=p["sl"]
         if "closed" in p and not p.get("reported"):
             labels={"MANUAL":"Вручну","TAKE_PROFIT":"Тейк-профіт","STOP":"Стоп",

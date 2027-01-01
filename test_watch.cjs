@@ -127,3 +127,23 @@ console.log('Continuous MEXC minute isolation OK');
 }
 
 require('./test_core10_fast_continuity.cjs');
+
+{
+  const {archive}=require('./zenalgo_capture.cjs');
+  const saved=process.env.MOON_PUBLIC_ARCHIVE;
+  delete process.env.MOON_PUBLIC_ARCHIVE;
+  require('node:assert/strict').equal(archive('deals')('data',1,'{}'),false);
+  process.env.MOON_PUBLIC_ARCHIVE='1';
+  const os=require('node:os'),fs=require('node:fs'),path=require('node:path');
+  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'moon-archive-'));
+  const put=archive('deals',dir);
+  const raw='{"i":9876543210987654321,"pad":"'+'a'.repeat(262144)+'"}';
+  require('node:assert/strict').equal(put('data',123,raw),true);
+  if(saved===undefined)delete process.env.MOON_PUBLIC_ARCHIVE;else process.env.MOON_PUBLIC_ARCHIVE=saved;
+  process.once('beforeExit',()=>{
+    const names=fs.readdirSync(dir);
+    require('node:assert/strict').equal(names.length,1);
+    require('node:assert/strict').deepEqual(JSON.parse(fs.readFileSync(path.join(dir,names[0]),'utf8')).slice(1),['deals',0,'data',123,raw]);
+    fs.rmSync(dir,{recursive:true});
+  });
+}
