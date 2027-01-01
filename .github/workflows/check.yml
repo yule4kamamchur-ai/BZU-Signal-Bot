@@ -6,6 +6,11 @@ on:
     branches: [main]
 permissions:
   contents: read
+# Preserve baseline suite behavior; dedicated defensive tests set each switch ON.
+env:
+  BLOCK_SHORT_BTC_UP: '0'
+  BLOCK_SHORT_LONG_CLOSE: '0'
+  REQUIRE_CONFIRMED_M1_DELTA: '0'
 jobs:
   tests:
     runs-on: ubuntu-latest

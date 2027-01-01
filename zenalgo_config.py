@@ -96,3 +96,9 @@ SEASON_Z = 1.96
 FLOW_EMA = 9
 WAVE_SCALE = .015
 WATCH_MAX_QUOTES = 1200
+
+# Experimental PAPER admissions, candidate Draft defaults. Each can be
+# disabled independently through the matching environment variable (0/OFF).
+BLOCK_SHORT_BTC_UP = True
+BLOCK_SHORT_LONG_CLOSE = True
+REQUIRE_CONFIRMED_M1_DELTA = True
