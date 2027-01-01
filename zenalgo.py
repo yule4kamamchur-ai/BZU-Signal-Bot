@@ -117,6 +117,7 @@ def cycle(state, feed, manual=None, *, handoff=False):
     stable=spot_bars(feed,"USDC_USDT").get(feed.now//60*60-60)
     quotes = feed.quotes()
     rows = {}
+    passive_inputs = [] if os.getenv("MOON_PASSIVE_DATA_PROOF_ENABLED") == "1" else None
     candles = {}
     bounds = {}
     returns={k:100*(v[-1].c/v[-C.MACRO_LOOKBACK-1].c-1) for k,v in data.items()}
@@ -170,6 +171,10 @@ def cycle(state, feed, manual=None, *, handoff=False):
         decision=time.time() if type(feed) is Market else feed.now
         if type(feed) is Market and d.get('suite'):
             d['suite']['visual']['samples'][-1][0]=ceil(decision)
+        # Capture references and the ORIGINAL decision cut only. Hashing and
+        # retention run after native admissions, exits and accounting.
+        if passive_inputs is not None:
+            passive_inputs.append((k,d,frame,decision))
         if d.get('suite'):
             from zenalgo_events import journal as record_events
             record_events(state,k,d,frame,decision)
@@ -237,6 +242,16 @@ def cycle(state, feed, manual=None, *, handoff=False):
     state["system_stats"]["groups"]=dimensions(state["closed"])
     state["stats"]["risk"]=sum(a["risk"] for a in positions.values())
     state["stats"]["margin"]=sum(a["margin"] for a in positions.values())
+    if passive_inputs is not None:
+        # Never delay a remaining native owner decision with proof processing.
+        try:
+            from zenalgo_passive_data import attach as collect_passive_data
+            for k,d,frame,decision in passive_inputs:
+                collect_passive_data(state,k,d,frame,feed,decision)
+        except Exception:
+            # Diagnostic failure cannot stop or invalidate the native cycle.
+            # Do not present prior proof as current if the module failed.
+            state["moon_passive_data_proof_v1"] = {"status":"DIAGNOSTIC_ERROR"}
     return state
 
 
