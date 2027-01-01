@@ -113,6 +113,33 @@ const fs=require('node:fs'),assert=require('node:assert/strict'),{chromium}=requ
    await select(name);
    await shot(name.replaceAll(' ','-'),'#ms-chart-panel');
  }
+ // Verify actual chart contents, not just menu switching. These are local
+ // display series, with no authority to open/close a PAPER position.
+ await page.click('#ms-tf-5m');
+ await select('Advanced RSI');
+ assert.match(await page.locator('#pane-values').textContent(),/RSI − MA/);
+ assert.equal(await page.locator('#indicator-context table').count(),1);
+ assert.ok((await page.evaluate(()=>audit())).items>=3,'RSI, MA and histogram');
+ await select('Mars');
+ assert.match(await page.locator('#pane-values').textContent(),/MA − сигнал/);
+ assert.equal(await page.locator('#indicator-context tbody tr').count(),6);
+ assert.ok((await page.evaluate(()=>audit())).items>=3,'Mars, signal and histogram');
+ await select('Waves');
+ assert.match(await page.locator('#pane-values').textContent(),/MoneyFlow/);
+ assert.equal(await page.locator('#indicator-context tbody tr').count(),6);
+ await select('Q');
+ assert.match(await page.locator('#pane-values').textContent(),/RSI − 50/);
+ await select('Advanced Open Interest');
+ assert.equal(await page.locator('#indicator-context table').count(),2);
+ await select('Avenger');
+ assert.match(await page.locator('#indicator-context').textContent(),/Відстань/);
+ await select('Engine');
+ assert.match(await page.locator('#indicator-context').textContent(),/READY.*PAPER/);
+ assert.ok(await page.locator('#indicator-context table').count()>=2);
+ await select('Five Elements');
+ assert.equal(await page.locator('#indicator-context table').count(),2);
+ assert.equal(await page.locator('#indicator-context table').first().locator('tbody tr').count(),5);
+ report.fidelity='RSI/Mars histograms, Waves moneyflow, Q centered histogram, Avenger distance, OI context, Engine vote table, Five Elements factor table';
  await select('ADX');await page.click('#pin-pane');await select('Waves');
  assert.equal((await page.evaluate(()=>audit())).panes,3);
  await page.locator('#ms-chart').scrollIntoViewIfNeeded();
@@ -137,6 +164,12 @@ const fs=require('node:fs'),assert=require('node:assert/strict'),{chromium}=requ
  await page.click('[data-layer="base"]');
  await page.setViewportSize({width:390,height:844});await page.evaluate(()=>window.scrollTo(0,0));await shot('02-mobile');
  report.mobileWidth=await page.evaluate(()=>document.documentElement.scrollWidth);
+ await select('Five Elements');await shot('03-mobile-indicators','#ms-chart-panel');
+ report.mobileIndicatorWidth=await page.evaluate(()=>document.documentElement.scrollWidth);
+ assert.ok(report.mobileIndicatorWidth<=392,'indicator table overflows mobile viewport');
+ await select('Engine');await shot('04-mobile-engine','#ms-chart-panel');
+ report.mobileEngineWidth=await page.evaluate(()=>document.documentElement.scrollWidth);
+ assert.ok(report.mobileEngineWidth<=392,'Engine table overflows mobile viewport');
  assert.deepEqual(errors,[]);
  console.log('MOON chart audit 7 × 4 × 35 OK');
  }finally{

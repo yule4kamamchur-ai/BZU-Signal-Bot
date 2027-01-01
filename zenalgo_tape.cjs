@@ -41,7 +41,7 @@ function run(){
   if(state.mode!=='PAPER'||process.env.GITHUB_JOB!=='continue-paper')return;
   const symbols=Object.keys(state.rows),book=collector(symbols,Date.now());
   const file='runtime/.tape';
-  require('./zenalgo_books.cjs').stream(symbols,'runtime/.book');
+  const captureBook=require('./zenalgo_books.cjs').stream(symbols,'runtime/.book');
   let reconnects=0,errors=0;
   setInterval(()=>{
     try{
@@ -49,6 +49,18 @@ function run(){
       fs.renameSync(file+'.tmp',file);
     }catch{errors++;} // A failed write must not stop both subscriptions.
   },1000);
+  const record=require('./zenalgo_capture.cjs').archive('deals');
+  // Opt-in, orderly archival drain when the runner stops the tape process.
+  // Never alter the cache or trading state and never block a scan.
+  if(record.session||captureBook?.session){
+    let ending=false;
+    const finish=async()=>{
+      if(ending)return;ending=true;
+      await Promise.allSettled([record.finish?.(),captureBook?.finish?.()]);
+      process.exit(0);
+    };
+    process.once('SIGTERM',finish);process.once('SIGINT',finish);
+  }
   function connect(){
     const ws=new WebSocket('wss://contract.mexc.com/edge');
     let last=Date.now();
@@ -57,18 +69,28 @@ function run(){
       else if(ws.readyState===1)ws.send(JSON.stringify({method:'ping'}));
     },10000);
     ws.onopen=()=>{
+      record("open",Date.now(),"");
       for(const symbol of symbols)ws.send(JSON.stringify({method:'sub.deal',param:{symbol,compress:false},gzip:false}));
     };
     ws.onmessage=e=>{
+      const received=Date.now();
+      if(record.session&&typeof e.data!=='string')record('gap',received,'NON_TEXT_FRAME');
       try{
         const m=JSON.parse(e.data,(key,x,ctx)=>key==='i'&&typeof x==='number'&&!Number.isSafeInteger(x)&&ctx?.source?ctx.source:x);
-        if(m.channel!=='push.deal')return;
+        if(m.channel!=='push.deal'){
+          if(record.session)record('control',received,e.data);
+          return;
+        }
         last=Date.now();
         for(const tick of Array.isArray(m.data)?m.data:[m.data])book.ingest(m.symbol||tick.symbol,tick,last);
-      }catch{errors++;}
+        record("data",received,e.data);
+      }catch{
+        errors++;
+        if(record.session)record('gap',received,typeof e.data==='string'?e.data:'WIRE_PARSE_OR_INGEST');
+      }
     };
-    ws.onerror=()=>{errors++;ws.close();};
-    ws.onclose=()=>{clearInterval(timer);reconnects++;setTimeout(connect,1500);};
+    ws.onerror=()=>{errors++;if(record.session)record('gap',Date.now(),'WS_ERROR');ws.close();};
+    ws.onclose=()=>{record("close",Date.now(),"");clearInterval(timer);reconnects++;setTimeout(connect,1500);};
   }
   connect();
 }

@@ -138,6 +138,8 @@ def recheck_volume(old,bar,contract,now):
 def update_history(hist,m,raw,ws_rows,k,contract,now,rolling=None,rest_ms=None,observed_ms=None):
     # A REST page may span many quiet minutes. Bucket it once. Never apply
     # an overlapping WS total as extra volume or infer missing aggressors.
+    from zenalgo_flow_clock import enabled,retain
+    record_economic=enabled()
     pages={};seen={};disputed=set()
     window=m[-C.DELTA_LENGTH:]
     if not window:return []
@@ -153,6 +155,8 @@ def update_history(hist,m,raw,ws_rows,k,contract,now,rolling=None,rest_ms=None,o
     restored=[]
     for b in window:
         old=hist.get(b.t+60,{})
+        # Snapshot primary source before the native clock/provenance is revised.
+        prior=dict(old) if record_economic else None
         if b.t+60>now:continue
         previous=old.get('valid')
         older=b.t<m[-1].t-120
@@ -208,6 +212,10 @@ def update_history(hist,m,raw,ws_rows,k,contract,now,rolling=None,rest_ms=None,o
             old['checked_volume_at']=now
             old['contract_size']=contract
         old.update(rec,ohlcv=[b.o,b.h,b.l,b.c,b.v])
+        if record_economic:
+            proof=retain(prior,old)
+            if proof is None:old.pop('economic_receipt',None)
+            else:old['economic_receipt']=proof
         if older and rec['valid'] and not previous and b.t+60<=now:
             old['recovered_at']=now
             restored.append(rec['at'])
@@ -253,7 +261,25 @@ def enrich(state,k,d,f,h,q,feed):
     current.update(oi=q["oi"],quote_time=feed.now,exchange_time=q.get("asof"),received=q.get('received'),bid=q["bid"],ask=q["ask"],spread=q["ask"]-q["bid"],
                    funding=q.get("funding_rate"),basis=e["flow"]["basis"],volume=m[-1].v,
                    proxy=e['flow']['delta'],stable=e['stable'])
+    from zenalgo_market_receipts import (oi_enabled,exact_oi_interval,spot_enabled,
+                                          clear_current_spot,verified_spot)
+    exact_oi=oi_enabled(); revalidate_spot=spot_enabled()
+    if exact_oi:
+        current['ticker_price']=q['price']
+    else:
+        # Prevent a same-minute repeat while OFF from carrying an older
+        # opt-in price beside newly overwritten ticker clocks.
+        current.pop('ticker_price',None)
+    if revalidate_spot:clear_current_spot(current)
+    else:
+        for field in ('spot_receipt','spot_buy','spot_sell','spot_coverage'):
+            current.pop(field,None) # additive metadata only; legacy ratio/delta untouched
     history[:]=[hist[t] for t in sorted(hist)[-C.OBSERVATIONS:]]
+    if exact_oi:
+        suite['oi_trade_alignment']=exact_oi_interval(history,m,raw,q['contract'],
+                            getattr(feed,'receipts_ms',{}).get(url),stamp)
+    from zenalgo_oi_receipt_history import attach as attach_oi_receipts
+    attach_oi_receipts(state,k,suite,m,history,q,feed,stamp)
     prev=total=None;curves=[];run=0
     for r in history:
         if r.get('disputed') and r.get('valid'):
@@ -263,10 +289,21 @@ def enrich(state,k,d,f,h,q,feed):
         if prev!=r['at']-60 or total is None:total=0.;run=0;curves=[]
         total+=r['delta'];prev=r['at'];run+=1;curves.append([prev,total])
     flow=dict(current,recovered=restored,cvd=total,minutes=run,source='DEALS' if current['valid'] else 'OHLCV_PROXY')
-    spot=next((i for i in state.get('watch',{}).get('tape',[]) if i['k']==k and
-               i['src']=='spot' and i['at']==m[-1].t),None)
+    if revalidate_spot:
+        matched=[i for i in state.get('watch',{}).get('tape',[]) if isinstance(i,dict) and
+                 i.get('k')==k and i.get('src')=='spot' and i.get('at')==m[-1].t]
+        spot=matched[0] if len(matched)==1 else None
+    else:
+        spot=next((i for i in state.get('watch',{}).get('tape',[]) if i['k']==k and
+                   i['src']=='spot' and i['at']==m[-1].t),None)
     cash=f.get('spot',{}).get(m[-1].t)
-    if spot and not spot.get('conflict') and cash and cash.v:
+    if revalidate_spot:
+        proof=verified_spot(spot,cash,m[-1].t,stamp)
+        if proof is not None:
+            flow.update(proof)
+            current.update(spot_ratio_actual=proof['spot_ratio_actual'],
+                           spot_delta=proof['spot_delta'],spot_receipt=proof['spot_receipt'])
+    elif spot and not spot.get('conflict') and cash and cash.v:
         ratio=(spot['buy']+spot['sell'])/cash.v
         flow["spot_coverage"]=ratio
         if spot['n']>=C.TAPE_MIN_TRADES and C.TAPE_COVERAGE<=ratio<=1/C.TAPE_COVERAGE:
@@ -318,6 +355,27 @@ def load_watch(root,state):
         isinstance(r,dict) and k in state.get('positions',{}) and
         state['positions'][k]['opened']==r.get('opened') and
         type(r.get('at'))==int and 0<r['at']<=state['updated']*1000}
+    # Keep direct, buffered and funding-pending observation clocks distinct.
+    # No quote, proposal or trade is carried across a missing observer file.
+    # Optional CORE10 telemetry; OFF preserves the previous state shape.
+    import os
+    if os.environ.get('MOON_FAST_CONTINUITY_ENABLED')=='1':
+        prior_stats=old.get('stats',{}) if isinstance(old,dict) else {}
+        if not isinstance(prior_stats,dict):prior_stats={}
+        for key,source in (('observer_resume_direct','lastDirect'),
+                           ('observer_resume_observed','lastObserved')):
+            saved={}
+            for clock in (state.get(key,{}),prior_stats.get(source,{})):
+                if not isinstance(clock,dict):continue
+                for k,r in clock.items():
+                    position=state.get('positions',{}).get(k)
+                    opened=position.get('opened') if position else None
+                    if (not isinstance(r,dict) or type(opened)!=int or opened<=0 or
+                            opened!=r.get('opened') or type(r.get('opened'))!=int or
+                            type(r.get('at'))!=int or not opened*1000<r['at']<=state['updated']*1000 or
+                            r['at']<=saved.get(k,{}).get('at',0)):continue
+                    saved[k]=dict(opened=position['opened'],at=r['at'])
+            state[key]=saved
     if not path.exists():return
     try:
         data=json.loads(path.read_text())

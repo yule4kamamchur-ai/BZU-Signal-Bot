@@ -193,6 +193,24 @@ def observe(state,k,d,frame,now):
     if d['market_state']=='UNKNOWN':
         d['confirmation_source']='UNKNOWN'
         return
+    if os.environ.get('MOON_DORMANT_SETUP_INVALIDATION')=='1':
+        # Some native detectors report only the currently selected family
+        # (e.g. Orderflow PBV vs CV). Their dormant sibling is not visited by
+        # advance_setup, but it must not survive an observed structure breach.
+        # Leave still-valid dormant setup IDs/TTL, active-family processing and
+        # all native admission checks alone; never infer a breach from a gap.
+        emitted={f"{name}/{branch['family']}/{side}"
+                 for side,x in e['sides'].items()
+                 for name,branches in x['checks'].items() for branch in branches}
+        px=d.get('price')
+        if type(px) in (int,float) and isfinite(px) and px>0:
+            for key,a in list(book.items()):
+                level=a.get('invalidation_level');s=a.get('direction')
+                if (key not in emitted and type(s)==int and s in (-1,1) and
+                        type(level) in (int,float) and isfinite(level) and
+                        s*(px-level)<=0):
+                    a['invalidated_conditions']=['structure']
+                    retire(key,'INVALIDATED')
     prev_sample=next((r for r in reversed(state.get('measurements',{}).get(k,[]))
                       if r['at']==bar.t),None)
     trusted=tape.get('valid') and not tape.get('disputed') and tape.get('at')==bar.t+60
@@ -309,6 +327,16 @@ def thesis(p):
 
 
 def manage_thesis(p,d,now):
+    if 'entry_thesis' not in p:p['entry_thesis']=deepcopy(thesis(p))
+    if os.environ.get('MOON_POSITION_REVIEW_V2')=='1':
+        from zenalgo_position_review import update
+        return update(p,d,now,_legacy_manage_thesis)
+    # No stale v2 receipt can be displayed as a fresh assessment after rollback.
+    p.pop('position_review',None)
+    return _legacy_manage_thesis(p,d,now)
+
+
+def _legacy_manage_thesis(p,d,now):
     if 'entry_thesis' not in p:p['entry_thesis']=deepcopy(thesis(p))
     old=p['entry_thesis'];s=p['side'];e=d.get('engine')
     health='UNKNOWN';reasons=[]

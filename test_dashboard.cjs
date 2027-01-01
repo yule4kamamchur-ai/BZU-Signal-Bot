@@ -1,3 +1,4 @@
+require('./test_position_review_ui.cjs');
 const fs=require('node:fs'),vm=require('node:vm'),assert=require('node:assert/strict');
 const data=JSON.parse(fs.readFileSync(process.argv[2]));
 const html=fs.readFileSync('index.html','utf8');
@@ -157,3 +158,28 @@ setImmediate(async()=>{
   assert.equal(JSON.stringify(rows),original,'history filter cannot mutate actual records');
   console.log('CORE9B history epoch and archive OK');
 }
+
+// Documented chart semantics from exported series only; no native votes touched.
+setImmediate(()=>{
+  const arr=x=>JSON.parse(JSON.stringify(x));
+  const p=ctx.pairedOscillator([[300,29],[600,31],[900,32],[1200,1],[1500,80]],[[300,30],[600,30],[900,33],[1200,2],[1500,90]],1200);
+  assert.deepEqual(arr(p.hist),[[300,-1],[600,1],[900,-1],[1200,-1]]);
+  assert.deepEqual(arr(p.crosses).map(x=>[x.stamp,x.side]),[[600,1],[900,-1]]);
+  const gap=ctx.pairedOscillator([[300,29],[900,31]],[[300,30],[900,30]],900);
+  assert.equal(gap.crosses.length,0,'missing M5 must not manufacture cross');
+  const dup=ctx.pairedOscillator([[300,29],[600,31],[600,31]],[[300,30],[600,30]],900);
+  assert.deepEqual(arr(dup.hist),[[300,-1]],'duplicate timestamp is ambiguous');
+  const bars=Array.from({length:9},(_,i)=>[i*900,10,[12,13,14,20,14,13,12,13,14][i],[8,7,6,1,6,7,8,7,6][i],10]);
+  assert.equal(ctx.displayPivots(bars,6*900).length,0);
+  const piv=arr(ctx.displayPivots(bars,7*900));
+  assert.ok(piv.length>=1&&piv.every(x=>x.confirmed<=7*900));
+  const row=data.rows.SOL_USDT;
+  const mismatch={...row,status:'WAIT_CONFIRM',scenario:{strategy_id:'Momentum Scalp',signal_family:'CV',direction:1},suite:{...row.suite,candidates:[{system:'Five Elements',side:1,family:'CV',entry:7,sl:6,tp:9}]}};
+  assert.equal(ctx.chartPlan(mismatch,null),null);
+  vm.runInContext("layers.clear();layers.add('trade')",ctx);
+  assert.ok(!ctx.levelSet(mismatch,null).lines.some(x=>x[1].startsWith('План ')));
+  const matched={...mismatch,suite:{...mismatch.suite,candidates:[...mismatch.suite.candidates,{system:'Momentum Scalp',side:1,family:'CV',entry:10,sl:9,tp:12}]}};
+  assert.equal(ctx.chartPlan(matched,null).entry,10);
+  assert.equal(ctx.levelSet(matched,null).lines.find(x=>x[1].startsWith('План LONG'))[0],10);
+  console.log('MOON chart fidelity: causal oscillator markers, pivots, selected-plan identity PASS');
+});

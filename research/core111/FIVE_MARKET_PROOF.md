@@ -1,0 +1,19 @@
+# CORE11.1 P1 — Five Elements source-clock proof (optional / OFF)
+
+Base PR62 `507ba7cfd9587cb4d175f30fb9e623ce6ae9df4a`. Existing CORE10.1 source diagnostics deliberately label the volume, basis and USDC factors unclocked. Inspection shows the real same-cycle `Market.get` cache already stores the decoded-response `receipts_ms` per canonical URL. The issue is not an exchange-data absence in all cases: those existing receipts are not passed into Five Elements diagnostics. No need for another request.
+
+## New prospective diagnostic
+
+`MOON_FIVE_MARKET_SOURCE_PROOF=1` (default OFF; turn OFF to stop new collection). The two-line cycle hook before `record_events` invokes `zenalgo_five_market_proof.attach`, only the bounded new research receipt is written. No trade consumer, native factor vote, setup/sequence permission, thresholds, or existing z-score is modified.
+
+- Volume requires exact original cached futures Min1 response, no duplicate/off-grid/missing rows, and exact matched scaled OHLCV for the current + prior 20 closed minutes consumed by native volume ratio. Receipt must lie between the latest close and the current real decision. Preloaded candle series without this exact raw-source cache and clock are NOT credited. Record current closed volume and ratio separately.
+- Basis requires the above exact perp prefix plus the matching original spot Min1 response and clock. Recompute the exact current perp/spot close ratio; both receipts must predate decision. Never borrow perp or ticker time for spot.
+- USDC/USDT requires its own cached spot closed row and original clock. This is the existing stablecoin price proxy, **not fiat peg proof**.
+- Original receipt times are used, not wall-clock re-stamping. A same-minute repeat replaces only its own current proof; lost/revised/mismatched input removes proof. Historical rows are not backfilled from later data. Each stored current witness is bound to observed values, source, nominal close, receipt and fingerprints of the selected rows; bounded metadata, no whole raw payload. Historical z-score diagnostic reports a recorded-clocked subset distribution separately, not the native distribution; it is UNKNOWN until ≥24 such samples exist. This is recorded provenance, not independent cryptographic authentication of the exchange.
+- Previous strict Delta and nominal OI pair diagnostics remain separate. The combined count adds only source clocks that meet actual existing checks. It is not independent exact quote-to-quote OI/trade evidence, vendor parity or proof of five simultaneous independent directional votes. Both exact aligned OI and vendor parity remain UNKNOWN when raw proof is unavailable.
+
+## Verification
+
+Six targeted tests PASS. Positive complete synthetic receipt: three new market clocks plus existing strict Delta14 and nominal quote-pair OI = five current clocked factors; **zero historical volume/basis/stable z clocks** in preloaded old rows. Negative tests for missing original receipt, future receipt, candle/economics mismatch, duplicate, wrong array shape, missing current proof, late or wrong historical values, fail-safe failure. Same-minute repeated ON with lost cache removes current source receipt. All OFF inputs are unchanged. Existing Five source tests and Delta calibration tests still pass (19 combined).
+
+One actual native `cycle(fresh(), ReceiptFixture)` on synthetic cached data: 20/21 possible market-factor clocks (7 volume, 6 basis, 7 stable; ORDI spot unavailable), 47/47 identical mock request count, identical rows/measurements after stripping only new receipt fields, identical positions and closed ledger. No actual exchange GET. This fixture is a mechanism regression, not live coverage. The previously reported 327/1680 numeric factors and 0/1680 five independently clocked historic factors are not increased retrospectively. Production HOLD until new real data and owner GO; no changes to main or PAPER.

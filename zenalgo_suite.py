@@ -3,6 +3,8 @@
 Every value is computed from completed MEXC observations. Native proprietary formulas,
 multi-exchange dominance, and unavailable historical positioning are not inferred.
 """
+import os
+from math import isfinite
 from statistics import mean, pstdev
 from datetime import datetime
 from zoneinfo import ZoneInfo
@@ -62,7 +64,13 @@ def impulse_blocks(bars):
         s=sign(b.c-b.o)
         if s and (a.c-a.o)*s<0 and b.v>=C.SUITE_BLOCK_VOLUME*mean(x.v for x in bars[i-C.VECTOR_LOOKBACK:i]) and (b.c-(a.h if s>0 else a.l))*s>0:
             if all((x.c-a.l if s>0 else a.h-x.c)>0 for x in bars[i+1:]):
-                active.append(dict(name="Order Block",lo=a.l,hi=a.h,side=s,start=a.t,end=bars[-1].t+300,fresh=True))
+                block=dict(name="Order Block",lo=a.l,hi=a.h,side=s,start=a.t,end=bars[-1].t+300,fresh=True)
+                if os.environ.get('MOON_CAUSAL_BLOCK_REACTION')=='1':
+                    # The M5 impulse close first establishes this block. The
+                    # display endpoint moves with the scan; reaction() must
+                    # use immutable formation time, not its chart endpoint.
+                    block['known_at']=b.t+300
+                active.append(block)
     return active[-6:]
 def season(h1,now):
     local=datetime.fromtimestamp(now,ZoneInfo("Europe/Kyiv"))
@@ -218,7 +226,14 @@ SOURCE_FAMILY={"Coin X":"relative","Dominator":"relative",
 def route_support(suite,name,s):
     modules=suite["modules"]
     names=ROUTE_MODULES[name]
-    evidence={k:modules[k]["side"]*s for k in names if modules[k]["available"] and k not in ("Grid","ABC","Engine")}
+    strict_waves=os.environ.get('MOON_ROUTE_WAVES_AVAILABILITY')=='1'
+    def available(k):
+        if strict_waves and k=='Waves':
+            m=modules.get(k)
+            return (isinstance(m,dict) and m.get('available') is True and
+                    type(m.get('side')) is int and m['side'] in (-1,0,1))
+        return modules[k]['available']
+    evidence={k:modules[k]["side"]*s for k in names if available(k) and k not in ("Grid","ABC","Engine")}
     # Missing data and neutral indicators are disclosed; never manufacture a vote.
     families={}
     for key,vote in evidence.items():
@@ -229,14 +244,34 @@ def route_support(suite,name,s):
                 family_count=len(grouped))
 
 
+def momentum_waves(module, side):
+    """Missing or malformed Waves evidence must affect Momentum alone."""
+    metrics=module.get('metrics') if isinstance(module,dict) and module.get('available') is True else None
+    if not isinstance(metrics,dict):metrics={}
+    cross=metrics.get('cross')
+    extreme=metrics.get('low' if side>0 else 'high')
+    money=metrics.get('money')
+    def numeric(x):
+        if type(x) not in (int,float):return False
+        try:return isfinite(x)
+        except (OverflowError,TypeError):return False
+    return (numeric(cross) and cross==side,
+            numeric(extreme) and extreme*side<=-C.SUITE_WAVE_EXTREME,
+            numeric(money) and money*side>0)
+
+
 def extra_routes(x,suite,side,regime,trace=None):
     from zenalgo_checks import check
     m=suite["modules"]
     def aligned(name): return m[name]["available"] and m[name]["side"]==side
     def metric(name,key): return m[name]["metrics"].get(key)
     adx=aligned("ADX") and metric("ADX","strong") and metric("ADX","rising")
-    cross=metric("Waves","cross")==side
-    extreme=(metric("Waves","low")<=-C.SUITE_WAVE_EXTREME if side>0 else metric("Waves","high")>=C.SUITE_WAVE_EXTREME)
+    strict_waves=os.environ.get('MOON_ROUTE_WAVES_AVAILABILITY')=='1'
+    if strict_waves:
+        cross,extreme,wave_money=momentum_waves(m.get('Waves'),side)
+    else:
+        cross=metric("Waves","cross")==side
+        extreme=(metric("Waves","low")<=-C.SUITE_WAVE_EXTREME if side>0 else metric("Waves","high")>=C.SUITE_WAVE_EXTREME)
     value=x["value"]; level=x.get("level"); rev=x["reversal"]; pull=x["pullback"]
     trend=x["trend"]; pressure=x["pressure"]; quiet=not x["steep_against"]
     out=[]
@@ -246,7 +281,7 @@ def extra_routes(x,suite,side,regime,trace=None):
           value=value,haze=aligned("Haze"),adx=adx,avenger=aligned("Avenger"))
     check(out,trace,"Momentum Scalp","CV",rev,pressure=pressure,slope=quiet,reverse=rev,
           cross=cross,extreme=extreme,mars=aligned("Mars"),rsi=aligned("Advanced RSI"),
-          qqe=aligned("Q"),money=metric("Waves","money")*side>0)
+          qqe=aligned("Q"),money=wave_money if strict_waves else metric("Waves","money")*side>0)
     check(out,trace,"Swing Map","PBV",x.get("swing"),pressure=pressure,trend=trend,
           pull=pull,swing=x.get("swing"),adx=adx,boxer=aligned("Boxer"),control=aligned("Control"))
     check(out,trace,"Orderflow","PBV" if trend else "CV",x.get("orderflow"),pressure=pressure,

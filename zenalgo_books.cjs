@@ -23,6 +23,7 @@ function stream(symbols,path){
       fs.renameSync(path+'.tmp',path);dirty=false;
     }catch{} // readers reject old records even when publication fails
   },100);
+  const record=require('./zenalgo_capture.cjs').archive('book');
   function connect(){
     const ws=new WebSocket('wss://contract.mexc.com/edge');
     let last=Date.now();
@@ -31,20 +32,28 @@ function stream(symbols,path){
       else if(ws.readyState===1)ws.send(JSON.stringify({method:'ping'}));
     },9000);
     ws.onopen=()=>{
+      record("open",Date.now(),"");
       for(const symbol of symbols){
         ws.send(JSON.stringify({method:'sub.depth.full',param:{symbol,limit:5},gzip:false}));
         ws.send(JSON.stringify({method:'sub.ticker',param:{symbol},gzip:false}));
       }
     };
     ws.onmessage=e=>{
+      const received=Date.now();
+      if(record.session&&typeof e.data!=='string')record('gap',received,'NON_TEXT_FRAME');
       try{
-        const received=Date.now();
-        if(book.ingest(JSON.parse(e.data),received)){last=received;dirty=true;}
-      }catch{}
+        const msg=JSON.parse(e.data);
+        if(book.ingest(msg,received)){last=received;dirty=true;}
+        if(msg.channel==='push.depth.full'||msg.channel==='push.ticker')record('data',received,e.data);
+        else if(record.session)record('control',received,e.data);
+      }catch{
+        if(record.session)record('gap',received,typeof e.data==='string'?e.data:'WIRE_PARSE_OR_INGEST');
+      }
     };
-    ws.onerror=()=>ws.close();
-    ws.onclose=()=>{clearInterval(timer);setTimeout(connect,1000);};
+    ws.onerror=()=>{if(record.session)record('gap',Date.now(),'WS_ERROR');ws.close();};
+    ws.onclose=()=>{record("close",Date.now(),"");clearInterval(timer);setTimeout(connect,1000);};
   }
   connect();
+  return record;
 }
 module.exports={cache,stream};
