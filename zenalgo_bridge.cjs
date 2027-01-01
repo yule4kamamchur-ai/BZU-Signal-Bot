@@ -1,6 +1,17 @@
 // One bounded, read-only BBO subscription across the scan. No ledger writes.
 // An independent feed failure must not interrupt the regular watcher or scan.
 const fs=require('node:fs'),cp=require('node:child_process');
+// Reuse already received WS BBO during the scan, without a new request or
+// fabricated receipt timestamp. Both sockets share the same exchange-time
+// monotonic gate. The normal Python bridge independently verifies each quote.
+function hotBookTick(row,k,now,min,expires){
+  if(!row||row.symbol!==k||!['push.depth.full','push.ticker'].includes(row.via)||
+     ![row.timestamp,row.received].every(Number.isSafeInteger)||
+     ![row.bid1,row.ask1].every(Number.isFinite)||!(0<row.bid1&&row.bid1<=row.ask1)||
+     !(min<=row.timestamp&&row.timestamp<=row.received&&row.received<=now&&now<expires&&
+       now-row.timestamp<=500))return;
+  return [row.timestamp,row.received,row.bid1,row.ask1];
+}
 function run(file,root){
   const state=JSON.parse(fs.readFileSync(file));
   const keys=Object.keys(state.positions);
@@ -55,6 +66,27 @@ function run(file,root){
     ws.onerror=()=>ws.close();
     ws.onclose=()=>{clearInterval(timer);setTimeout(connect,900);};
   }
+  // Independent OFF switch: simply read the existing atomic hot-book file
+  // every 200 ms while the bridge is alive. No subscription/API change.
+  if(process.env.MOON_BRIDGE_HOT_BOOK_ENABLED==='1'){
+    const path=require('node:path').join(require('node:path').dirname(root),'.book');
+    const poll=()=>{
+      const now=Date.now();
+      if(now>=expires||!child.stdin.writable||child.stdin.writableNeedDrain)return;
+      try{
+        if(!fs.existsSync(path)||fs.statSync(path).size>16384)return;
+        const rows=JSON.parse(fs.readFileSync(path));
+        for(const k of keys){
+          const tick=hotBookTick(rows[k],k,now,boundary-1000,expires);
+          if(!tick||tick[0]<=(last[k]||0)||child.stdin.writableNeedDrain)continue;
+          last[k]=tick[0];
+          child.stdin.write(JSON.stringify([k,tick])+'\n');
+        }
+      }catch{} // stale/malformed/failing cache must not break direct WS
+    };
+    poll();setInterval(poll,200);
+  }
   connect();
 }
+module.exports={hotBookTick};
 if(require.main===module)run(process.argv[2],process.argv[3]);

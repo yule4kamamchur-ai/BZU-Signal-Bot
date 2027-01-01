@@ -7,13 +7,14 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
  page.on('pageerror',e=>{errors.push(e.message);console.error(e.stack)});
  const data=JSON.parse(fs.readFileSync('sample/multi_scanner_state.json'));
  data.updated_ts=data.zen.updated*1000;
- let serving=data,advertised=0,fullReads=0,apiReads=0,apiSnapshot=null;
+ let serving=data,advertised=0,indexAnalysisTs=null,fullReads=0,apiReads=0,apiSnapshot=null;
  const k='SOL_USDT',x=data.instruments.find(i=>i.symbol===k),entry=x.price;
  const now=Date.now();
  data.notification_center={schema:1,events:[{when:now,kind:'entry',title:'Відкрито угоду',id:'test',symbol:k,detail:'LONG'}]};
  data.updated_ts=data.last_attempt_ts=now;data.zen.updated=now/1000;
  Object.assign(x,{side:1,status:'IN_TRADE',entry,stop:entry*.97,tp:entry*1.04,phase:'OPEN',pnl_usd:1,current_price:entry,stop_reason:'BE_STOP',sizing:{position_usdt:100,leverage:5,margin_usdt:20,risk_usdt:2,reward_usdt:3}});
  data.cm_slot.active_positions=[x];data.zen.positions[k]={...x,opened:now/1000,sl:x.stop,
+    position_review:{schema:2,price:{exchange_at:now/1000,status:'CRITICAL_STOP',stop_distance_pct:.10,net_r:-.85},missing:['TAPE_LOW_COUNT']},
     signal:{system:'Five Elements',family:'TV',geometry:{points:[[data.zen.rows[k].chart.at(-5)[0],entry*.96,'X'],[data.zen.rows[k].chart.at(-3)[0],entry*1.02,'A'],[data.zen.rows[k].chart.at(-1)[0],entry,'B']],grid:[entry*1.005,entry,entry*.995],targets:[entry*1.04]}}};
  const link=data.zen.rows.LINK_USDT;
  const obs=link.suite.curves.Waves.at(-3)[0];
@@ -35,7 +36,7 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
     return route.fulfill({json:{M1:row.chart,M5:m5,M15:row.chart,H4:row.chart}});
   }
   if(file==='multi_scanner_events.json')return route.fulfill({json:{schema:1,main_profile:'ZENALGO',
-    revision:advertised||serving.updated_ts,updated_ts:advertised||serving.updated_ts,last_attempt_ts:advertised||serving.updated_ts,active:[],closed:[]},
+    revision:advertised||serving.updated_ts,updated_ts:indexAnalysisTs??(advertised||serving.updated_ts),last_attempt_ts:advertised||serving.updated_ts,active:[],closed:[]},
     headers:{'Access-Control-Allow-Origin':'*'}});
   if(file==='multi_scanner_state.json'){
     const api=new URL(route.request().url()).hostname==='api.github.com';
@@ -59,6 +60,9 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
  assert.equal(await page.locator('#freshness').textContent(),'');
  assert.match(await page.locator('#ms-highlight').innerText(),/LONG/);
  assert.match(await page.locator('#ms-highlight').innerText(),/BE/);
+ assert.equal(await page.locator('#moon-position-review').isVisible(),true);
+ assert.match(await page.locator('#moon-position-review').innerText(),/Критично: біля SL/);
+ assert.match(await page.locator('#moon-position-review').innerText(),/До SL 0.10%/);
  assert.match(await page.locator('#ms-trade-events').innerText(),/LONG/);
  for(const key of ['1m','5m','15m','4h'])await page.click('#ms-tf-'+key);
  for(const key of ['base','vein','channel','profile','fvg','trade','structure','sessions','blocks','distribution']){
@@ -118,13 +122,20 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
    zen:{...data.zen,updated:stamp/1000,stats:{...data.zen.stats,balance:104.75}}};
  await page.waitForFunction(()=>document.getElementById('wallet').textContent==='104.75',null,{timeout:10000});
  assert.notEqual((await page.locator('#ms-updated').innerText()).split(' Київ')[0],before.split(' Київ')[0]);
+ // Same scan, newer fast-owner generation: update the published mark
+ // without advancing the analysis clock or accepting an older snapshot.
+ advertised=stamp+2000;indexAnalysisTs=stamp;
+ serving={...serving,revision:advertised,last_attempt_ts:advertised,
+   zen:{...serving.zen,stats:{...serving.zen.stats,balance:104.80}}};
+ await page.waitForFunction(()=>document.getElementById('wallet').textContent==='104.80',null,{timeout:10000});
+ assert.equal(await page.locator('#ms-updated').getAttribute('data-analysis-ts'),String(stamp/1000));
  const reads=fullReads;
- advertised=stamp+120000;serving={...data,last_attempt_ts:advertised};
+ advertised=stamp+120000;indexAnalysisTs=null;serving={...data,last_attempt_ts:advertised};
  // The newer event index must trigger full reads, including a stale standby.
  for(let i=0;i<60&&fullReads<reads+2;i++)await page.waitForTimeout(100);
  assert.ok(fullReads>=reads+2);
  await page.waitForTimeout(300);
- assert.equal(await page.locator('#wallet').innerText(),'104.75');
+ assert.equal(await page.locator('#wallet').innerText(),'104.80');
  assert.equal(await page.locator('#ms-updated').getAttribute('data-analysis-ts'),String(stamp/1000));
  // Simulate a Pages deployment with two cached sources and a more recent
  // failure heartbeat. Both the responses and the websocket are fully mocked.

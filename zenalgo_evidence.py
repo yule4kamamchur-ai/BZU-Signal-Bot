@@ -4,13 +4,16 @@ from collections import Counter
 import zenalgo_config as C
 
 
-def window(history,end,minutes,*,cutoff_ms=None):
+def window(history,end,minutes,*,cutoff_ms=None,economics=False):
     """Contiguous one-minute observations, ending at the specified exchange close."""
     if minutes not in (1,2,3,5,C.DELTA_LENGTH):raise ValueError('window')
+    from zenalgo_flow_clock import positive_clock,economic_proof
     first=end-60*(minutes-1)
     rows={};n=0;buy=sell=unmatched=0.;thin=0
     def missing(reason):
         return dict(minutes=minutes,end=end,reason=reason,delta=None,direction=None)
+    if economics and cutoff_ms is None:return missing('UNKNOWN_AVAILABILITY')
+    if cutoff_ms is not None and not positive_clock(cutoff_ms):return missing('UNKNOWN_AVAILABILITY')
     for r in history:
         t=r.get('at')
         if t is None or not first<=t<=end:continue
@@ -19,11 +22,16 @@ def window(history,end,minutes,*,cutoff_ms=None):
     for t in range(first,end+1,60):
         r=rows.get(t)
         if not r:return missing('GAP')
-        if cutoff_ms is not None:
-            if r.get('known_ms') is None:return missing('UNKNOWN_AVAILABILITY')
-            if max(t*1000,r['known_ms'])>cutoff_ms:return missing('NOT_YET_KNOWN')
         if r.get('disputed'):return missing('SOURCE_DISAGREEMENT')
         if r.get('reason') in ('SOURCE_DISAGREEMENT','CONFLICT_ID','AMBIGUOUS'):return missing(r['reason'])
+        if cutoff_ms is not None:
+            known=r.get('known_ms')
+            if not positive_clock(known):return missing('UNKNOWN_AVAILABILITY')
+            if economics:
+                proof=economic_proof(r)
+                if proof is None:return missing('UNVERIFIED')
+                known=proof['known_ms']
+            if max(t*1000,known)>cutoff_ms:return missing('NOT_YET_KNOWN')
         try:
             b,s,c=r['buy'],r['sell'],r['trades']
             vol=r['ohlcv'][4]
@@ -72,6 +80,14 @@ def evidence(state,k,d):
     suite=d['suite'];tape=suite['tape']
     history=state['measurements'][k]
     suite['windows']={str(n):window(history,t,n) for n in (1,2,3,5,C.DELTA_LENGTH)}
+    # Opt-in decision-cutoff diagnostic. No trading consumer reads it; the
+    # native windows and measured vote remain unchanged.
+    from zenalgo_flow_clock import enabled,positive_clock
+    if enabled():
+        at=d['data_quality'].get('decision_timestamp')
+        cutoff=at*1000 if positive_clock(at) else 0
+        suite['economic_windows']={str(n):window(history,t,n,cutoff_ms=cutoff,economics=True)
+                                   for n in (1,2,3,5,C.DELTA_LENGTH)}
     signals=suite['modules']['Engine']['metrics']['research_v2']
     book=state.get('scenarios',{}).get(k,{})
     for p in suite.get('candidates',[]):
