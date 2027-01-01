@@ -50,6 +50,7 @@ jobs:
       - name: Simulate one cycle
         env:
           CLOSE: ${{ inputs.close }}
+          MOON_CREDIT_20270101: ${{ vars.MOON_CREDIT_20270101 }}
         run: |
           args=()
           if [ -n "$CLOSE" ]; then args+=(--manual "$CLOSE"); fi
