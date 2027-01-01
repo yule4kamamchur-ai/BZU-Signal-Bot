@@ -4,6 +4,38 @@ from zoneinfo import ZoneInfo
 from zenalgo_engine import exit_value
 
 
+def paper_summary(s):
+    """Same-snapshot ledger decomposition. No config reads or state writes."""
+    import math
+    from zenalgo_defensive import FLAG_NAMES
+    closed = s['closed']
+    active = list(s['positions'].values())
+    stats = s['stats']
+
+    def total(values):
+        if all(type(v) in (float, int) and math.isfinite(v) for v in values):
+            return math.fsum(values)
+
+    realized = total([p.get('net') for p in closed])
+    open_net = total([p.get('unrealized') for p in active])
+    if (stats.get('trades') != len(closed) or realized is None or open_net is None
+            or total([stats.get('pnl')]) is None
+            or not math.isclose(realized + open_net, stats['pnl'], abs_tol=1e-8)):
+        realized = open_net = None
+    # Only actual terminal evaluations carry the full flag vector.
+    reviews = [d.get('defensive_admission') for d in s.get('rows', {}).values()]
+    latest = max((v for v in reviews if v and v.get('evaluated_at')),
+                 key=lambda v: v['evaluated_at'], default={})
+    flags = latest.get('flags', {})
+    return dict(realized=realized, open_net=open_net,
+                booked_fees=total([p.get('entry_fee') for p in closed+active] +
+                                  [p.get('exit_fee') for p in closed]),
+                booked_funding=total([p.get('funding') for p in closed+active]),
+                funding_uncertain=any(p.get('funding_recovery') for p in closed+active),
+                last_flags=([flags[k] for k in FLAG_NAMES]
+                            if all(type(flags.get(k)) is bool for k in FLAG_NAMES) else None))
+
+
 def export(s):
     def kyiv(t):
         return datetime.fromtimestamp(t,ZoneInfo("Europe/Kyiv")).strftime("%d.%m.%Y %H:%M:%S")
@@ -39,6 +71,7 @@ def export(s):
     state = dict(index,notification_center=dict(schema=1,events=s.get("notifications",[])),health=dict(s["health"],expected_interval_sec=s["interval"]),instruments=items,main_status="OK",cm_slot=dict(active_positions=active),
                  closed_history=closed,zen={k:s[k] for k in
                  ("ledger","schema","mode","updated","rows","positions","stats","interval","expected","health")})
+    state["zen"]["paper_summary"]=paper_summary(s)
     state["zen"]["system_stats"]=s.get("system_stats",{})
     for key in ("revision_sha","limits","watch","execution_audit","funnel_v3","flow_audit"):
         state["zen"][key]=s.get(key)

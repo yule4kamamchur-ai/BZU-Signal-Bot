@@ -157,3 +157,16 @@ setImmediate(async()=>{
   assert.equal(JSON.stringify(rows),original,'history filter cannot mutate actual records');
   console.log('CORE9B history epoch and archive OK');
 }
+
+{
+  const summary=vm.runInNewContext('('+src.slice(src.indexOf('function paperLines('),src.indexOf('function renderMeta('))+')');
+  const model={stats:{trades:40},paper_summary:{realized:-39.4046,open_net:-1.465917,
+    booked_fees:0,booked_funding:-.00838,funding_uncertain:true,last_flags:[true,false,false]}};
+  const [heading,costs,gates]=summary(model);
+  assert.match(heading,/40.*-39\.4046.*-1\.4659/);
+  assert.match(costs,/0\.0000.*-0\.0084.*незвірені/);
+  assert.match(gates,/ON.*OFF.*OFF/);
+  const fallback=summary({stats:{trades:40}});
+  assert.doesNotMatch(fallback.join(' '),/NaN|undefined|0\.0000|\bON\b|\bOFF\b/);
+  assert.ok(nodes['moon-split']);
+}

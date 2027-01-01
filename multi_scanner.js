@@ -441,6 +441,22 @@
   }
 
 
+  function paperLines(s){
+    const v=s.paper_summary;
+    const value=x=>Number.isFinite(x)?x.toFixed(4):'—';
+    const switches=Array.isArray(v?.last_flags)?v.last_flags:[];
+    const labels=['SHORT проти BTC','SHORT за LONG_CLOSE','Вимога Δ1'];
+    return [
+      'PAPER · Закриті ('+(s.stats.trades??'—')+') '+value(v?.realized)+' · Відкриті '+value(v?.open_net)+' USDT',
+      'Уже враховано у PnL за останнім сканом · комісії '+value(v?.booked_fees)+
+        ' · funding (витрати зі знаком +) '+value(v?.booked_funding)+' USDT'+
+        (v?.funding_uncertain?' · є незвірені нарахування':''),
+      'Гейти на фінальній перевірці цього скану · '+labels.map((label,i)=>
+        label+' '+(switches[i]===true?'ON':switches[i]===false?'OFF':'?')).join(' · ')+
+        ' · ? немає підтвердження'
+    ];
+  }
+
   function renderMeta(data){
     const s=data.zen,age=Math.max(0,Math.floor(Date.now()/1000)-s.updated);
     $('ms-updated').textContent='Аналіз '+date(s.updated)+' Київ · Вік зрізу '+Math.floor(age/60)+' хв '+age%60+' с · цикл 2 хв · '+data.instruments.length+'/'+s.expected+(age>180?' · ⚠ аналіз затримано':age>=120?' · очікуємо зріз':' · через '+(120-age)+' с');
@@ -449,6 +465,11 @@
     $('equity').textContent=amt(s.stats.equity);
     $('moon-net').textContent=(s.stats.pnl>0?'+':'')+amt(s.stats.pnl);
     $('moon-net').className=tone(s.stats.pnl);
+    const lines=paperLines(s);
+    ['moon-split','moon-costs','moon-gates'].forEach((id,i)=>{
+      const node=$(id);
+      if(node)node.textContent=lines[i];
+    });
     const clock=$('ms-updated');
     clock.classList.toggle('delayed',age>180);
     clock.dataset.analysisTs=String(s.updated);
