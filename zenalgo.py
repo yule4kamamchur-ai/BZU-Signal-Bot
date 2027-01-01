@@ -7,6 +7,7 @@ from zenalgo_evidence import evidence, record as record_evidence
 from zenalgo_fast import verified, reconcile
 from zenalgo_v3 import observe, manage_thesis, link, transition, quality
 from math import ceil
+from zenalgo_credit import credited, reconcile as apply_credit
 from zenalgo_timeline import between,account
 from zenalgo_audit import research, mark_excursions, dimensions
 from dataclasses import replace, astuple
@@ -39,10 +40,11 @@ def stats(state):
     state["mdd"] = max(state["mdd"],peak-equity)
     wins = [x for x in closed if x>0]
     loss = -sum(x for x in closed if x<0)
-    return dict(balance=balance,equity=equity,pnl=equity-C.START,mdd=state["mdd"],
+    cash = credited(state)
+    return dict(balance=balance+cash,equity=equity+cash,pnl=equity-C.START,mdd=state["mdd"],
                 wr=100*len(wins)/len(closed) if closed else None,
                 pf=sum(wins)/loss if loss else ("∞" if wins else None),
-                trades=len(closed),free=min(balance,equity)-sum(p["margin"] for p in active))
+                trades=len(closed),free=min(balance,equity)+cash-sum(p["margin"] for p in active))
 
 
 def snapshot(d):
@@ -221,6 +223,13 @@ def cycle(state, feed, manual=None, *, handoff=False):
     state["revision_sha"]=os.environ.get("GITHUB_SHA")
     state["limits"]=dict(rr=C.MIN_NET_RR,cap=C.RISK_CAP,target=C.RISK_TARGET,leverage=C.LEVERAGE,
                          readiness=C.READY_SCORE,gap=C.DIRECTION_GAP)
+    # Apply once after the normal cycle. Only the authorized main PAPER scan
+    # may create a receipt. All subsequent readers honor it unconditionally.
+    if (type(feed) is Market and not handoff and not manual and
+            os.getenv("GITHUB_REF") == "refs/heads/main" and
+            os.getenv("GITHUB_JOB") == "scan" and
+            os.getenv("MOON_CREDIT_20270101") == "1"):
+        apply_credit(state, feed.now, stats(state)["balance"])
     state.update(expected=len(C.SYMBOLS),slots=C.SLOTS,interval=C.CYCLE_SECONDS,updated=feed.now,rows=rows,stats=stats(state),
                  health=dict(requests=feed.calls,http429=feed.limited,fallback=feed.fallback))
     from zenalgo_performance import performance
