@@ -59,13 +59,18 @@
   function decisionView(item,stale){
     const d=latestData.zen.rows[item.symbol], open=item.status==='IN_TRADE', side=item.side;
     const [action,reason]=explain(d);
-    return {direction:side?direction(side):'НЕ ВХОДИМО',directionSide:side,
+    return {direction:side?direction(side):'—',directionSide:side,
       showLevels:open||item.status==='READY', actionable:open,
       label:stale?'Зріз застарів':!side?'НЕ ВХОДИМО':action,
       reason:stale?'Очікуємо свіжий аналіз':reason,
       cls:side>0?'ms-up':side<0?'ms-dn':'ms-flat'};
   }
-  function relativeAlphaCell(item){return regimes[latestData.zen.rows[item.symbol].trend.regime]}
+  function relativeAlphaCell(item){
+    const r=latestData?.zen?.rows?.[item.symbol]?.trend?.regime;
+    const m={FULL_BULL:['LONG ↑↑','ms-up'],BULLISH:['LONG ↑','ms-up'],FULL_BEAR:['SHORT ↓↓','ms-dn'],BEARISH:['SHORT ↓','ms-dn'],NEUTRAL:['ФЛЕТ','ms-flat']};
+    const [txt,cls]=Object.hasOwn(m,r)?m[r]:['—','ms-flat'];
+    return `<span class="${cls}">${txt}</span>`;
+  }
   function openPositionClass(item){
     if(item?.status!=='IN_TRADE'||item.phase==='PENDING_LIMIT')return '';
     return Number(item.side)===1?'long':Number(item.side)===-1?'short':'';
@@ -214,9 +219,9 @@
           <td role="cell" class="ms-num ms-signal-price">
             <div data-live-price="${item.symbol}">${fmtPrice(price, item.tick)}</div>
           </td>
-          <td role="cell" class="ms-direction-cell ${decision.directionSide===1?'ms-up':decision.directionSide===-1?'ms-dn':'ms-flat'}">${openClass?positionDirectionBadge(decision.direction,openClass):escapeHtml(decision.direction)}</td>
+          <td role="cell" class="ms-direction-cell ${decision.directionSide===1?'ms-up':decision.directionSide===-1?'ms-dn':'ms-flat'}">${escapeHtml(decision.direction)}</td>
           <td role="cell" class="ms-alpha-cell">${relativeAlphaCell(item)}</td>
-          <td role="cell" class="ms-decision-cell">${openClass?`${pnlBadge(item,pnl)}${stale||item.quote_valid===false?'<small>Дані несвіжі</small>':''}`:`<span class="ms-pill ${decision.cls}">${decision.label}</span><small>${escapeHtml(decision.reason)}</small>`}</td>
+          <td role="cell" class="ms-decision-cell">${openClass?`${pnlBadge(item,pnl)}${stale||item.quote_valid===false?'<small>Дані несвіжі</small>':''}`:`<span class="ms-pill ${decision.cls}" title="${escapeHtml(decision.label)}">${escapeHtml(decision.label)}</span><small title="${escapeHtml(decision.reason)}">${escapeHtml(decision.reason)}</small>`}</td>
         </tr>
       `;
     }).join('');

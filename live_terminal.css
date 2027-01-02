@@ -2757,3 +2757,70 @@ body.bzu-multi-clean.atlas-studio.moon {
 
 /* Hide verbose thesis, score, systems, and ZenAlgo details blocks from trade card */
 #moon-thesis,.bz-score,#systems,#details{display:none!important}
+
+/* MOON compact ALFA-style "Ринкові сигнали" v2 — all five columns.
+   The existing header/rows are CSS grids, not standard table-layout cells.
+   Use shared tracks rather than conflicting nth-child percentage widths. */
+.moon .ms-grid{
+  grid-template-columns:minmax(0,.98fr) minmax(0,1.02fr)!important;
+  gap:12px!important;
+  align-items:start!important;
+}
+.moon .ms-scanner-heading{margin-bottom:6px!important;align-items:baseline!important}
+.moon .ms-scanner-heading h2{font-size:13.5px!important;margin:0!important}
+.moon #ms-signal-summary{font-size:10.5px!important;opacity:.78!important}
+.moon .ms-right-col{
+  --signal-cols:minmax(34px,13fr) minmax(44px,13fr) minmax(52px,13fr) minmax(54px,15fr) minmax(0,46fr);
+}
+.moon .ms-right-col .ms-table-wrap{overflow-x:auto;min-width:0;max-width:100%}
+.moon .ms-right-col .ms-table{width:100%;min-width:340px;font-size:11.5px}
+.moon .ms-right-col .ms-table thead{
+  display:block;position:static;width:auto;height:auto;padding:0;margin:0;
+  overflow:visible;clip:auto;clip-path:none;white-space:nowrap
+}
+.moon .ms-right-col .ms-table thead tr,
+.moon #ms-rows .ms-row{
+  grid-template-columns:var(--signal-cols);
+  grid-template-areas:'asset price direction alpha decision';
+  gap:4px;align-items:center;padding:4px 5px
+}
+.moon #ms-rows .ms-row{min-height:26px}
+.moon .ms-right-col .ms-table th{
+  padding:0;font-size:10px;font-weight:500;letter-spacing:.02em;opacity:.75;white-space:nowrap
+}
+.moon .ms-right-col .ms-table th:nth-child(2){text-align:right}
+.moon .ms-right-col .ms-table th:nth-child(3),
+.moon .ms-right-col .ms-table th:nth-child(4){text-align:center}
+.moon #ms-rows .ms-row > td{
+  padding:0;line-height:1.15;min-width:0;white-space:nowrap!important
+}
+.moon #ms-rows .ms-sym-cell{flex-direction:row;align-items:baseline;flex-wrap:nowrap;gap:3px}
+.moon #ms-rows .ms-asset-kind{display:none!important}
+.moon #ms-rows .ms-signal-price{flex-wrap:nowrap;justify-content:flex-end}
+.moon #ms-rows .ms-direction-cell,
+.moon #ms-rows .ms-alpha-cell{
+  text-align:center;justify-content:center;font-size:10.5px;font-weight:600;letter-spacing:.02em;
+  overflow-wrap:normal;white-space:nowrap
+}
+.moon #ms-rows .ms-decision-cell{
+  display:flex;align-items:center;flex-wrap:nowrap;gap:4px;min-width:0;overflow:hidden
+}
+.moon #ms-rows .ms-decision-cell small{
+  flex:1 1 auto;min-width:0;overflow:hidden!important;text-overflow:ellipsis!important;
+  white-space:nowrap!important;font-size:10.5px;opacity:.78;margin:0
+}
+.moon #ms-rows .ms-decision-cell .ms-pill{
+  flex:0 1 auto;min-width:0;max-width:100%!important;overflow:hidden!important;
+  text-overflow:ellipsis!important;white-space:nowrap!important;
+  font-size:10px;line-height:1.2;padding:2px 6px;border-radius:999px
+}
+.moon .ms-right-col .ms-status-help{display:none!important}
+@media(max-width:1100px){
+  .moon .ms-grid{grid-template-columns:minmax(0,1fr)!important}
+}
+@media(max-width:420px){
+  .moon .ms-right-col{padding:7px}
+  .moon .ms-right-col .ms-table thead tr,.moon #ms-rows .ms-row{gap:3px;padding:3px 4px}
+  .moon #ms-rows .ms-decision-cell{gap:3px}
+  .moon #ms-rows .ms-decision-cell .ms-pill{font-size:9.5px;padding:2px 4px}
+}

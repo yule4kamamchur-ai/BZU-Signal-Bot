@@ -15,6 +15,14 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
  Object.assign(x,{side:1,status:'IN_TRADE',entry,stop:entry*.97,tp:entry*1.04,phase:'OPEN',pnl_usd:1,current_price:entry,stop_reason:'BE_STOP',sizing:{position_usdt:100,leverage:5,margin_usdt:20,risk_usdt:2,reward_usdt:3}});
  data.cm_slot.active_positions=[x];data.zen.positions[k]={...x,opened:now/1000,sl:x.stop,
     signal:{system:'Five Elements',family:'TV',geometry:{points:[[data.zen.rows[k].chart.at(-5)[0],entry*.96,'X'],[data.zen.rows[k].chart.at(-3)[0],entry*1.02,'A'],[data.zen.rows[k].chart.at(-1)[0],entry,'B']],grid:[entry*1.005,entry,entry*.995],targets:[entry*1.04]}}};
+ // Display-only fixtures exercise all five compact trend states on newly enrolled pairs.
+ const trendCases=[['ETH_USDT','FULL_BULL','LONG ↑↑','ms-up',1],
+   ['XRP_USDT','BULLISH','LONG ↑','ms-up',-1],['DOGE_USDT','FULL_BEAR','SHORT ↓↓','ms-dn',0],
+   ['BNB_USDT','BEARISH','SHORT ↓','ms-dn',0],['AVAX_USDT','NEUTRAL','ФЛЕТ','ms-flat',0]];
+ for(const [symbol,regime,,,side] of trendCases){
+   data.zen.rows[symbol].trend.regime=regime;
+   data.instruments.find(i=>i.symbol===symbol).side=side;
+ }
  const link=data.zen.rows.LINK_USDT;
  const obs=link.suite.curves.Waves.at(-3)[0];
  link.suite.curves['Basis Z']=[[obs,1.5]];
@@ -55,6 +63,37 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
  await page.waitForSelector('.ms-row');
  assert.deepEqual(await page.locator('.ms-row').evaluateAll(rows=>rows.map(r=>r.dataset.symbol)),
    'SOL LINK LTC APT ORDI SUI NEAR ETH XRP DOGE BNB AVAX'.split(' ').map(x=>x+'_USDT'));
+ // All rows retain the same five horizontally aligned cells, including mobile sizes.
+ assert.deepEqual(await page.locator('.ms-table thead th').allTextContents(),
+   ['Актив','Ціна','Напрямок','Тренд','Рішення бота']);
+ for(const [symbol,,label,tone,side] of trendCases){
+   const row=page.locator('.ms-row[data-symbol="'+symbol+'"]');
+   assert.equal(await row.locator('.ms-alpha-cell').textContent(),label);
+   assert.equal(await row.locator('.ms-alpha-cell span').getAttribute('class'),tone);
+   assert.equal(await row.locator('.ms-direction-cell').textContent(),side===1?'LONG':side===-1?'SHORT':'—');
+ }
+ assert.equal(await page.locator('.ms-row[data-symbol="SOL_USDT"] .ms-direction-cell').textContent(),'LONG');
+ for(const width of [1440,1100,390,320]){
+   await page.setViewportSize({width,height:940});
+   const layout=await page.locator('.ms-table').evaluate(table=>{
+      const rows=[table.querySelector('thead tr'),...table.querySelectorAll('.ms-row')];
+      return {fitsPage:document.documentElement.scrollWidth<=innerWidth+1,
+        rows:rows.map(row=>Array.from(row.children).map(c=>{
+          const r=c.getBoundingClientRect();return {left:r.left,right:r.right,cy:r.y+r.height/2,width:r.width};
+        }))};
+   });
+   assert.ok(layout.fitsPage,'no horizontal page overflow at '+width);
+   for(const cells of layout.rows){
+      assert.equal(cells.length,5);
+      for(let i=0;i<cells.length;i++){
+        assert.ok(cells[i].width>0,'visible column at '+width);
+        assert.ok(Math.abs(cells[i].cy-cells[0].cy)<2,'single row at '+width);
+        if(i)assert.ok(cells[i-1].right<=cells[i].left+1,'no column overlap at '+width);
+      }
+   }
+ }
+ console.log('Compact signals: five columns, 12 pairs, four viewport sizes OK');
+ await page.setViewportSize({width:1440,height:940});
  await page.waitForSelector('#ms-chart canvas');
  assert.equal(await page.locator('#freshness').isVisible(),false);
  assert.equal(await page.locator('#freshness').textContent(),'');
