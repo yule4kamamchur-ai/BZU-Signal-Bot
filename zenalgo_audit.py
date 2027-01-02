@@ -121,6 +121,8 @@ def research(state,rows,candles,feed):
                     a["revision"]="REVISED" if a["id"]+"/invalid" in seen else "FIRST"
                     seen[a["id"]]=feed.now
             else:
+                if a["id"]+"/invalid" in seen:
+                    continue
                 seen[a["id"]]=feed.now
             count=audit["counts"].setdefault(name,dict(detected=0,confirmed=0,opened=0,rejected=0,incomplete=0,reasons={}))
             count["detected"]+=1

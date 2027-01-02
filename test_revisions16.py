@@ -34,3 +34,20 @@ class Revisions(TestCase):
             research(st,{'X':dict(quote=Q)},{'X':[Bar(3540,100,100,100,100,1)]},SimpleNamespace(now=3620))
         self.assertFalse(st['research']['open'])
         self.assertEqual(st['research']['counts']['Starter']['incomplete'],1)
+
+    def test_all_switch_sequences_across_restart(self):
+        import json
+        from itertools import product
+        from zenalgo_delta import Bar
+        for bits in product('01',repeat=3):
+            st={}
+            for flag,t in zip(bits,(3380,3500,3620)):
+                failed=t==3380
+                ideas=[dict(id='x',trigger=3300,system='Starter',family='f',side=1,sl=98,tp=108,
+                          reason='NO_TAPE' if failed else None,stage='MARKET_DATA' if failed else 'RISK',
+                          session='x',regime='x')] if t<3620 else []
+                with patch.dict(os.environ,MOON_RESEARCH_REVISIONS_ENABLED=flag),patch('zenalgo_audit.lifecycle',return_value=ideas):
+                    research(st,{'X':dict(quote=Q)},{'X':[Bar(3540,100,100,100,100,1)]},SimpleNamespace(now=t))
+                st=json.loads(json.dumps(st))
+            self.assertFalse(st['research']['open'])
+            self.assertEqual(st['research']['counts']['Starter']['incomplete'],int(bits[:2]==('1','1')))
