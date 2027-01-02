@@ -131,6 +131,9 @@ def cycle(state, feed, manual=None, *, handoff=False):
     stable=spot_bars(feed,"USDC_USDT").get(feed.now//60*60-60)
     quotes = feed.quotes()
     rows = {}
+    if os.getenv("MOON_PROFILE_PREFIX_CHECK_ENABLED")=="1" and not isinstance(state.get("profiles"),dict):
+        # Recover only the derived map. Never reset financial/owner state.
+        state["profiles"]={}
     passive_inputs = [] if os.getenv("MOON_PASSIVE_DATA_PROOF_ENABLED") == "1" else None
     candles = {}
     bounds = {}
