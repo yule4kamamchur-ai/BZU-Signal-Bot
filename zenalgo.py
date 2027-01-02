@@ -85,7 +85,13 @@ def advance(p,k,q,feed,trail,manual,fast=(),prior_trail=None):
             at,rate = pending.pop(0)
             charge = p["side"]*p["qty"]*b.o*rate
             p["funding"] += charge
-            p["funding_events"].append(dict(at=at,rate=rate,cost=charge))
+            event=dict(at=at,rate=rate,cost=charge)
+            if os.getenv("MOON_FUNDING_SOURCE_ENABLED")=="1":
+                exact=b.t!=feed.now and b.t==at//60*60
+                event.update(price=b.o,price_minute=b.t//60*60,
+                             price_source="CURRENT_QUOTE" if b.t==feed.now else "M1_OPEN",
+                             settlement_price_status="MODELLED" if exact else "UNKNOWN")
+            p["funding_events"].append(event)
         current = b.t==feed.now
         minute=b.t//60*60
         actions=[e for e in fast if e['tick'][0]//60000==minute//60]
