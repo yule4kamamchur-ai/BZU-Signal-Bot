@@ -214,3 +214,31 @@ class Cache(TestCase):
             with self.subTest(map=repr(variant)):
                 self.assertEqual(replay(variant,'1'),warm)
         self.assertEqual(replay('WARM','0'),warm)
+
+
+    @patch.dict(os.environ,{FLAG:'1'})
+    def test_historical_aggregate_overflow_preserves_all_current_dwm(self):
+        stable={}
+        controls(DATA,stable)
+        before=json.dumps(stable,sort_keys=True)
+        # Sunday 2023-12-31 is a full historical D; Monday 2024-01-01
+        # starts D, ISO W and M together, so all current histograms are finite.
+        # The old day's overflow must not be silently used for naked levels.
+        start=1703980800
+        raw=[Bar(start+i*3600,10,10,10,10,1e308 if i<2 else 1)
+             for i in range(25)]
+        with self.assertRaisesRegex(ValueError,'nonfinite cached H1 histogram'):
+            controls(raw,stable)
+        self.assertEqual(json.dumps(stable,sort_keys=True),before)
+
+    @patch.dict(os.environ,{FLAG:'1'})
+    def test_finite_raw_price_but_overflowed_projection_is_not_published(self):
+        raw=[Bar(0,1e308,1e308,1e308,1e308,1)]
+        for view in (Profile,controls):
+            stable={}
+            view(DATA,stable)
+            before=json.dumps(stable,sort_keys=True)
+            with self.subTest(view=view.__name__):
+                with self.assertRaisesRegex(ValueError,'nonfinite cached H1 projection'):
+                    view(raw,stable)
+                self.assertEqual(json.dumps(stable,sort_keys=True),before)
