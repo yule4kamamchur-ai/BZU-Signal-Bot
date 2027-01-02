@@ -1,4 +1,5 @@
 """Independent candidate records. No access to the execution ledger for writes."""
+import os
 from collections import Counter
 from statistics import mean
 import zenalgo_config as C
@@ -101,7 +102,21 @@ def research(state,rows,candles,feed):
         for a in ideas:
             name=a["system"];key=k+"/"+name
             if a["id"] in seen:continue
-            seen[a["id"]]=feed.now
+            if os.getenv("MOON_RESEARCH_REVISIONS_ENABLED")=="1":
+                trigger=a["trigger"]
+                if type(trigger) is not int or not trigger+60<=feed.now<=trigger+60+C.SIGNAL_AGE:
+                    continue
+                if a.get("reason"):
+                    attempt=a["id"]+"/invalid"
+                    if attempt in seen:
+                        continue
+                    seen[attempt]=feed.now
+                    a["revision"]="INVALID"
+                else:
+                    a["revision"]="REVISED" if a["id"]+"/invalid" in seen else "FIRST"
+                    seen[a["id"]]=feed.now
+            else:
+                seen[a["id"]]=feed.now
             count=audit["counts"].setdefault(name,dict(detected=0,confirmed=0,opened=0,rejected=0,incomplete=0,reasons={}))
             count["detected"]+=1
             if a["stage"] not in ("MARKET_DATA","CONFIRMATION"):count["confirmed"]+=1

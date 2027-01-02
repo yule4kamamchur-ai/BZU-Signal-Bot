@@ -54,7 +54,7 @@
     const a=item.sizing;
     if(!a)return null;
     return {allocation:a.margin_usdt,notional:a.position_usdt.toFixed(2),effLev:a.leverage,
-      riskUsd:a.risk_usdt.toFixed(2),profitUsd:a.reward_usdt.toFixed(2),netTarget:true};
+      riskUsd:a.risk_usdt.toFixed(2),profitUsd:Number.isFinite(a.reward_usdt)?a.reward_usdt.toFixed(2):null,netTarget:true};
   }
   function decisionView(item,stale){
     const d=latestData.zen.rows[item.symbol], open=item.status==='IN_TRADE', side=item.side;
@@ -166,7 +166,7 @@
         <div${sz.marginUsd!=null?` title="Маржа ${escapeHtml(sz.marginUsd)} USDT"`:''}><small>ПОЗИЦІЯ</small><strong>${sz.notional} USDT</strong></div>
         <div${sz.contractLev?` title="Контрактне плече: ${escapeHtml(String(sz.contractLev))}×"`: ''}><small>ПЛЕЧЕ${sz.allocation>0?' / '+Number(sz.allocation).toFixed(0)+' USDT':''}</small><strong>${sz.effLev!=null?sz.effLev+'×':'—'}</strong>${sz.marginUsd!=null?`<small>Маржа: ${sz.marginUsd} USDT · ${sz.contractLev?'контракт '+sz.contractLev+'×':''}</small>`:''}</div>
         <div><small>${sz.netTarget?'ПОЧ. РИЗИК З ВИТРАТАМИ':'ПОЧАТКОВИЙ РИЗИК'}</small><strong class="ms-dn">−${sz.riskUsd} USDT</strong></div>
-        <div><small>${sz.netTarget?'ЧИСТИЙ ПОТЕНЦІАЛ TP':'ВАЛОВИЙ TP'}</small><strong class="ms-up">+${sz.profitUsd} USDT</strong></div>
+        <div><small>${sz.netTarget?'ЧИСТИЙ ПОТЕНЦІАЛ TP':'ВАЛОВИЙ TP'}</small><strong class="ms-up">${sz.profitUsd==null?'—':'+'+sz.profitUsd+' USDT'}</strong></div>
       </div>` : ''}
     `;
   }

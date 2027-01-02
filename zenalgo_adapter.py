@@ -1,4 +1,6 @@
 """Read-only BZU dashboard projection. Never used as input to the ledger."""
+import math
+import os
 from datetime import datetime
 from zoneinfo import ZoneInfo
 from zenalgo_engine import exit_value
@@ -36,6 +38,12 @@ def paper_summary(s):
                             if all(type(flags.get(k)) is bool for k in FLAG_NAMES) else None))
 
 
+def entry_reward(p):
+    risk,rr=p.get("risk"),p.get("net_rr")
+    if all(type(x) in (float,int) and 0<x<=1e150 for x in (risk,rr)):
+        return risk*rr
+
+
 def export(s):
     def kyiv(t):
         return datetime.fromtimestamp(t,ZoneInfo("Europe/Kyiv")).strftime("%d.%m.%Y %H:%M:%S")
@@ -45,7 +53,8 @@ def export(s):
         q = s["rows"][p["symbol"]]["quote"]
         sizing = dict(position_usdt=p["entry"]*p["qty"], leverage=p["leverage"],
                       margin_usdt=p["margin"], risk_usdt=p["risk"],
-                      reward_usdt=exit_value(p,p["tp"],q)[2])
+                      reward_usdt=entry_reward(p) if "closed" in p and os.getenv("MOON_ENTRY_REWARD_ENABLED")=="1"
+                      else exit_value(p,p["tp"],q)[2])
         return dict(symbol=p["symbol"],short=p["symbol"].split("_")[0],side=p["side"],
                     entry=p["entry"],stop=p["sl"],tp=p["tp"],target=p["tp"],
                     tick=q["tick"],opened_ts=p["opened"]*1000,phase="OPEN",sizing=sizing,

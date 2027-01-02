@@ -86,7 +86,13 @@ def advance(p,k,q,feed,trail,manual,fast=(),prior_trail=None):
             at,rate = pending.pop(0)
             charge = p["side"]*p["qty"]*b.o*rate
             p["funding"] += charge
-            p["funding_events"].append(dict(at=at,rate=rate,cost=charge))
+            event=dict(at=at,rate=rate,cost=charge)
+            if os.getenv("MOON_FUNDING_SOURCE_ENABLED")=="1":
+                exact=b.t!=feed.now and b.t==at//60*60
+                event.update(price=b.o,price_minute=b.t//60*60,
+                             price_source="CURRENT_QUOTE" if b.t==feed.now else "M1_OPEN",
+                             settlement_price_status="MODELLED" if exact else "UNKNOWN")
+            p["funding_events"].append(event)
         current = b.t==feed.now
         minute=b.t//60*60
         actions=[e for e in fast if e['tick'][0]//60000==minute//60]
@@ -98,6 +104,7 @@ def advance(p,k,q,feed,trail,manual,fast=(),prior_trail=None):
             if (b.l<=old if p['side']>0 else b.h>=old):
                 p.update(sl=old,stop_reason=saved[2])
                 actions=[]
+        original_bar=b
         previous_reason=p['stop_reason']
         if actions and reconcile(p,q,actions,prior_trail,None if current else b):return finish(True)
         if old!=p['sl']:
@@ -110,7 +117,11 @@ def advance(p,k,q,feed,trail,manual,fast=(),prior_trail=None):
         if manage(p,q,b,trail if last_close else None,manual and current,
                   protect=not current):
             return finish(True)
-        mark_excursions(p,b)
+        if b is not original_bar and os.getenv("MOON_EXCURSION_BOUND_ENABLED")=="1":
+            p["excursion_bound"]=dict(minute=b.t,path="UNKNOWN")
+            mark_excursions(p,original_bar)
+        else:
+            mark_excursions(p,b)
     p["checked"] = feed.now
     return finish()
 
