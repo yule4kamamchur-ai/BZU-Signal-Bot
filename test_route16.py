@@ -56,3 +56,9 @@ class Routes(TestCase):
         st,rows=sample('SHORT_BTC_UP')
         account(st,rows,120)
         self.assertEqual(st['execution_audit']['recent'][0]['reason'],'SHORT_BTC_UP')
+
+    def test_terminal_overrides_preview(self):
+        st,rows=sample('SHORT_BTC_UP')
+        rows['APT']['suite']['candidates'][1]['reject']='NET_RR'
+        account(st,rows,120)
+        self.assertEqual(st['execution_audit']['recent'][1]['reason'],'SHORT_BTC_UP')

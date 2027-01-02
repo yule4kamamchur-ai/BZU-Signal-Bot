@@ -94,7 +94,7 @@ def account(state,rows,now):
                     else:stage='CONFIRMATION'
                 elif tracking and not selected and not review and not idea.get('reject'):
                     stage,reason='NOT_EVALUATED','RANK' if filled or d.get('execution_review') else 'NOT_EVALUATED'
-                elif idea.get('reject'):stage,reason='ECONOMICS',idea['reject']
+                elif idea.get('reject') and not (tracking and selected and (d.get('execution_review') or d.get('defensive_admission'))):stage,reason='ECONOMICS',idea['reject']
                 elif tracking and not selected:
                     stage,reason='NOT_EVALUATED','RANK'
                 elif d.get('reason'):
