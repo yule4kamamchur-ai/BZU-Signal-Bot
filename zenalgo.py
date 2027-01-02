@@ -97,6 +97,7 @@ def advance(p,k,q,feed,trail,manual,fast=(),prior_trail=None):
             if (b.l<=old if p['side']>0 else b.h>=old):
                 p.update(sl=old,stop_reason=saved[2])
                 actions=[]
+        original_bar=b
         previous_reason=p['stop_reason']
         if actions and reconcile(p,q,actions,prior_trail,None if current else b):return finish(True)
         if old!=p['sl']:
@@ -109,7 +110,11 @@ def advance(p,k,q,feed,trail,manual,fast=(),prior_trail=None):
         if manage(p,q,b,trail if last_close else None,manual and current,
                   protect=not current):
             return finish(True)
-        mark_excursions(p,b)
+        if b is not original_bar and os.getenv("MOON_EXCURSION_BOUND_ENABLED")=="1":
+            p["excursion_bound"]=dict(minute=b.t,path="UNKNOWN")
+            mark_excursions(p,original_bar)
+        else:
+            mark_excursions(p,b)
     p["checked"] = feed.now
     return finish()
 
