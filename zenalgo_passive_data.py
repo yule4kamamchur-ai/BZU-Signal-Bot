@@ -19,7 +19,7 @@ from zenalgo_passive_market_proof import market_receipts
 FLAG = "MOON_PASSIVE_DATA_PROOF_ENABLED"
 KEY = "moon_passive_data_proof_v1"
 MAX_SYMBOL_BYTES = 36 * 1024
-MAX_TOTAL_BYTES = 256 * 1024
+MAX_TOTAL_BYTES = 448 * 1024
 FIELDS = ("volume", "delta", "oi", "basis", "stable")
 MARKET = ("volume", "basis", "stable")
 FIELD_CODE = dict(volume="v",delta="d",oi="o",basis="b",stable="s")

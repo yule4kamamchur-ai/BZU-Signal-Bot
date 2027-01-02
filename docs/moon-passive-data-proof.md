@@ -17,7 +17,7 @@ The existing ordinary PAPER scan remains the only owner. It records the original
 | Raw ticker points | 3 adjacent ordinary scan observations; gap >150 s resets quote continuity |
 | Five provenance | Latest current + 30 finite native samples per factor, union only; bounded 20 KiB maximum, reduced dynamically |
 | Full diagnostic symbol entry | 36 KiB |
-| Complete canonical namespace, including root key | 256 KiB |
+| Complete canonical namespace, including root key | 448 KiB |
 
 Bounds use the existing state writer's compact UTF-8 JSON settings. The Five record stores exact millisecond offsets from the nominal close/decision (not rounded timestamps), field codes `v/d/o/b/s` and two full SHA-256 digests in a compact base64url string: original source commitment and native binding. It does not duplicate native OHLCV, trade history or measurement windows.
 
