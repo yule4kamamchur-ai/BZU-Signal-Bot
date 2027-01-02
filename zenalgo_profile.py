@@ -1,5 +1,9 @@
 from datetime import datetime, timezone
 from itertools import groupby
+from hashlib import sha256
+import json
+import os
+import math
 import zenalgo_config as C
 from zenalgo_delta import split
 
@@ -63,15 +67,43 @@ def ditch(vol, low, step):
         return [low+a*step, low+b*step]
 
 
+def _prefix_digest(bars, vol, delta):
+    # Bind both the exact OHLCV prefix and its two derived histograms.
+    payload = [[[b.t,b.o,b.h,b.l,b.c,b.v] for b in bars],vol,delta]
+    return sha256(json.dumps(payload,separators=(',',':')).encode()).hexdigest()
+
+
+def _valid(cache, key, bars):
+    n=cache.get("n")
+    if (type(n) is not int or not 0<n<=len(bars) or cache.get("key")!=key
+            or type(cache.get("end")) is not int or cache["end"]!=bars[n-1].t):
+        return False
+    for field in ("vol","delta"):
+        values=cache.get(field)
+        if (not isinstance(values,list) or len(values)!=C.BINS or
+                any(type(v) not in (int,float) or abs(v)>1e308 or not math.isfinite(v)
+                    or (field=="vol" and v<0) for v in values)):
+            return False
+    return cache.get("prefix_v1")==_prefix_digest(bars[:n],cache["vol"],cache["delta"])
+
+
 class Profile:
     """Append only with stable bounds. Rebin the bounded window otherwise."""
     def __init__(self, bars, cache=None):
         bars = bars[-C.MAX_REBUILD_BARS:]
         low, high = min(b.l for b in bars), max(b.h for b in bars)
         key = [bars[0].t,low,high,C.BINS]
-        n = cache["n"] if cache and cache["key"] == key else 0
-        if n and (len(bars)<n or bars[n-1].t != cache["end"]):
-            n = 0
+        verify = cache is not None and os.getenv('MOON_PROFILE_PREFIX_CHECK_ENABLED') == '1'
+        if verify:
+            if not isinstance(cache,dict):
+                cache={}
+            if not _valid(cache,key,bars):
+                cache.clear()
+            n=cache.get("n",0)
+        else:
+            n = cache["n"] if cache and cache["key"] == key else 0
+            if n and (len(bars)<n or bars[n-1].t != cache["end"]):
+                n = 0
         self.incremental = bool(n)
         self.low, self.high = low,high
         self.step = (high-low)/C.BINS
@@ -81,6 +113,10 @@ class Profile:
             self.add(b)
         if cache is not None:
             cache.update(key=key,n=len(bars),end=bars[-1].t,vol=self.vol,delta=self.delta)
+            if verify:
+                cache['prefix_v1'] = _prefix_digest(bars,self.vol,self.delta)
+            else:
+                cache.pop('prefix_v1',None)
 
     def add(self,b):
         a,z,_ = split(b)
@@ -122,9 +158,13 @@ def ladder(levels):
 
 
 def controls(bars, cache):
+    if os.getenv("MOON_PROFILE_PREFIX_CHECK_ENABLED")=="1" and not isinstance(cache,dict):
+        cache={}
     out, naked = {}, []
     for unit in "DWM":
         groups = periods(bars,unit)
+        if os.getenv("MOON_PROFILE_PREFIX_CHECK_ENABLED")=="1" and not isinstance(cache.get(unit),dict):
+            cache[unit]={}
         current = Profile(groups[-1],cache.setdefault(unit,{})).levels()
         prev = None
         first = utc(groups[0][0])
