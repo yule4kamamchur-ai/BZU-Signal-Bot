@@ -158,6 +158,8 @@ def ladder(levels):
 
 
 def controls(bars, cache):
+    if os.getenv("MOON_PROFILE_PREFIX_CHECK_ENABLED")=="1" and not isinstance(cache,dict):
+        cache={}
     out, naked = {}, []
     for unit in "DWM":
         groups = periods(bars,unit)

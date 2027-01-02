@@ -114,3 +114,8 @@ class Cache(TestCase):
         c={'D':False,'W':None,'M':'bad'}
         self.assertEqual(controls(DATA,c),controls(DATA,{}))
         self.assertTrue(all(isinstance(v,dict) for v in c.values()))
+
+    @patch.dict(os.environ,{FLAG:'1'})
+    def test_wrong_symbol_container(self):
+        for broken in (None,[],3):
+            self.assertEqual(controls(DATA,broken),controls(DATA,{}))
