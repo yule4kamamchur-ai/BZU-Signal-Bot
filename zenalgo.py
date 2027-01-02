@@ -132,6 +132,13 @@ def cycle(state, feed, manual=None, *, handoff=False):
     quotes = feed.quotes()
     rows = {}
     passive_inputs = [] if os.getenv("MOON_PASSIVE_DATA_PROOF_ENABLED") == "1" else None
+    ticker_pin = None
+    if passive_inputs is not None and os.getenv("MOON_PASSIVE_TICKER_SOURCE_PRESERVE_ENABLED") == "1":
+        try:
+            from zenalgo_passive_ticker import capture as pin_ticker
+            ticker_pin = pin_ticker(feed)
+        except Exception:
+            ticker_pin = ((), None)
     candles = {}
     bounds = {}
     returns={k:100*(v[-1].c/v[-C.MACRO_LOOKBACK-1].c-1) for k,v in data.items()}
@@ -269,8 +276,12 @@ def cycle(state, feed, manual=None, *, handoff=False):
         # Never delay a remaining native owner decision with proof processing.
         try:
             from zenalgo_passive_data import attach as collect_passive_data
+            passive_feed = feed
+            if ticker_pin is not None:
+                from zenalgo_passive_ticker import view as ticker_view
+                passive_feed = ticker_view(feed,ticker_pin)
             for k,d,frame,decision in passive_inputs:
-                collect_passive_data(state,k,d,frame,feed,decision)
+                collect_passive_data(state,k,d,frame,passive_feed,decision)
         except Exception:
             # Diagnostic failure cannot stop or invalidate the native cycle.
             # Do not present prior proof as current if the module failed.
