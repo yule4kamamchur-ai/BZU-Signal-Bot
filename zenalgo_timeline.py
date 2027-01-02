@@ -2,6 +2,9 @@
 from zenalgo_frames import roll
 from zenalgo_systems import evaluate,missing_plan
 import zenalgo_config as C
+import os
+import json
+from hashlib import sha256
 
 def between(h1,d,frame,last):
     # Rebuild missed confirmations from the prefix only. No prior snapshot is
@@ -31,9 +34,14 @@ def between(h1,d,frame,last):
     return seen
 
 def account(state,rows,now):
+    tracking=os.getenv("MOON_ROUTE_RECEIPTS_ENABLED")=="1"
     book=state.setdefault('execution_audit',dict(since=now,counts={},latest={},recent=[],missed=0))
     for k,d in rows.items():
         events=d.get("suite",{}).get("intermediate",[])
+        if tracking and book.get('route_cycles',{}).get(k)==now:
+            continue
+        if tracking:
+            book.setdefault('route_cycles',{})[k]=now
         book['missed']+=sum(len(x.get('signals',[])) for x in events)
         current=d.get('trigger_bar',d['bar'])
         p=state['positions'].get(k)
@@ -45,8 +53,16 @@ def account(state,rows,now):
         e=d.get('engine')
         if not e:continue
         attributed=False
+        seen=set()
         for side,x in e['sides'].items():
             for name,family,z in x['choices']:
+                if tracking:
+                    payload=[k,current,name,family,int(side),z]
+                    cid=sha256(json.dumps(payload,sort_keys=True).encode()).hexdigest()[:24]
+                    if cid in seen:
+                        continue
+                    seen.add(cid)
+                    selected=(name,family,int(side),z)==tuple(d.get(key) for key in ('system','family','side','zone'))
                 idea=next((i for i in d['suite']['candidates'] if i['system']==name and
                            i['family']==family and i['side']==int(side) and i['zone']==z),None)
                 owned=not attributed and p and p.get("entry_cycle",p["opened"])==now and p['signal']['system']==name and p['side']==int(side) and p['signal']['family']==family and p['signal'].get('zone',z)==z
@@ -76,7 +92,11 @@ def account(state,rows,now):
                     elif reason in ('USED','MARGIN','RISK_CAP'):stage='RISK'
                     elif reason in ('SIZE','SL','COST_R','NET_TP','NET_RR','SYMBOL'):stage='ECONOMICS'
                     else:stage='CONFIRMATION'
-                elif idea.get('reject'):stage,reason='ECONOMICS',idea['reject']
+                elif tracking and not selected and not review and not idea.get('reject'):
+                    stage,reason='NOT_EVALUATED','RANK' if filled or d.get('execution_review') else 'NOT_EVALUATED'
+                elif idea.get('reject') and not (tracking and selected and (d.get('execution_review') or d.get('defensive_admission'))):stage,reason='ECONOMICS',idea['reject']
+                elif tracking and not selected:
+                    stage,reason='NOT_EVALUATED','RANK'
                 elif d.get('reason'):
                     reason=d['reason']
                     if reason in ('SLOTS','RISK_CAP','MARGIN','USED'):stage='RISK'
@@ -85,6 +105,15 @@ def account(state,rows,now):
                     else:stage='CONFIRMATION'
                 elif p:stage,reason='RISK','OCCUPIED' if p.get('entry_cycle',p['opened'])!=now else 'RANK'
                 else:stage,reason='CONFIRMATION','SIDE'
+                if tracking:
+                    receipt=d.get('execution_review') or {}
+                    evaluated=bool(owned or review or (selected and d.get('defensive_admission')))
+                    did=f'{now}/{cid}'
+                    detail.update(candidate_id=cid,decision_id=did,cycle_id=now,
+                        owner_evaluation_id=did if evaluated else None,
+                        setup_id=receipt.get('sequence') if selected else detail.get('setup_id'),
+                        detected=True,confirmed=bool(idea),evaluated=evaluated,
+                        outcome='EXECUTED' if owned else 'NOT_EVALUATED' if stage=='NOT_EVALUATED' else 'REJECTED')
                 count=book['counts'].setdefault(name,dict(detected=0,confirmed=0,executed=0,rejected=0,reasons={}))
                 count['detected']+=1;count['confirmed']+=int(bool(idea))
                 if owned:count['executed']+=1
