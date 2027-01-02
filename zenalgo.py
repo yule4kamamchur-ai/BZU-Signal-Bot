@@ -126,6 +126,8 @@ def cycle(state, feed, manual=None, *, handoff=False):
         data[k] = feed.bars(k,count=C.MACRO_LOOKBACK+1)
     market = macro({k:[x.c for x in bars[-C.MACRO_LOOKBACK-1:]] for k,bars in data.items()})
     defensive_flags=defensive.flags()
+    import zenalgo_config_receipt as receipts
+    receipts.begin(state,defensive_flags,feed.now,handoff)
     btc_receipt=(defensive.build_btc_receipt(data['BTC_USDT'],feed.now)
                  if defensive_flags['BLOCK_SHORT_BTC_UP'] else None)
     stable=spot_bars(feed,"USDC_USDT").get(feed.now//60*60-60)
@@ -260,6 +262,8 @@ def cycle(state, feed, manual=None, *, handoff=False):
         apply_credit(state, feed.now, stats(state)["balance"])
     state.update(expected=len(C.SYMBOLS),slots=C.SLOTS,interval=C.CYCLE_SECONDS,updated=feed.now,rows=rows,stats=stats(state),
                  health=dict(requests=feed.calls,http429=feed.limited,fallback=feed.fallback))
+    if receipts.KEY in state:
+        state["health"][receipts.KEY]=state[receipts.KEY]
     from zenalgo_performance import performance
     state["system_stats"]=performance(state)
     state["system_stats"]["groups"]=dimensions(state["closed"])
@@ -278,11 +282,13 @@ def cycle(state, feed, manual=None, *, handoff=False):
     return state
 
 
-def _defensive_review(state,d,p,at,cycle_now,enabled):
+def _defensive_review(state,d,p,at,cycle_now,enabled,symbol=None):
     """One terminal owner candidate, after all native checks; no duplicate route counts."""
     proof=defensive.evaluate(d,p['side'],at,enabled=enabled)
     proof['evaluated_at']=at
     proof['side']=p['side']
+    from zenalgo_config_receipt import record as record_config
+    record_config(state,d,proof,symbol,cycle_now)
     d['defensive_admission']=proof
     log=state.setdefault('defensive_admissions_v1',dict(since=cycle_now,
         evaluated=0,passed=0,rejected=0,primary={},matched_nonadditive={},missing_diagnostics={}))
@@ -368,7 +374,7 @@ def _admit(state,feed,rows,quotes,bounds,closed,handoff,*,defensive_flags=None):
                     continue
                 if p:
                     if any(defensive_flags.values()):
-                        why=_defensive_review(state,d,p,at,feed.now,defensive_flags)
+                        why=_defensive_review(state,d,p,at,feed.now,defensive_flags,k)
                         if why:
                             d.update(status='WAIT_CONFIRM',reason=why)
                             continue

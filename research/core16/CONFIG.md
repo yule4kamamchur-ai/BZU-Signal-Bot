@@ -1,0 +1,5 @@
+# PAPER configuration evidence
+
+Default off. MOON_CONFIG_RECEIPT_ENABLED=1 records effective gate bits (BTC, OI, Delta), observation time, job and code identity in canonical and health plus last 32 terminal gate decisions. Effective since is the first observed cycle in that attempt. A handoff requires an actual handoff marker. No scheduler changes. OFF stops collection, preserving immutable prior history. Native counts remain authoritative.
+
+Independent desired input is optional. Run research/core16/read_desired.py outside the owner with separate repository variables read access in the same working directory before a scan. This Draft does not grant credentials or schedule the producer. Missing, unavailable, contradictory or expired (>one cycle) observations are UNKNOWN. API reads are sequential, so a vector during a concurrent edit needs reconfirmation. No exchange calls. Revision is the three-bit vector, updated_at the latest variable edit. PR79 consumes the same effective vector. No restart or automatic reconciliation.
