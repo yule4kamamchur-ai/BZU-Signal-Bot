@@ -97,10 +97,10 @@ class Prefetch(TestCase):
             t=1798462800+240
             early=Fixture(t-11)
             prepare(root,t-120,early,lambda:t-5)
-            self.assertEqual(early.calls,9)
+            self.assertEqual(early.calls,13)
             scan=Fixture(t)
             restore(root,t-120,scan)
-            self.assertEqual(len(scan.closed_hours),9)
+            self.assertEqual(len(scan.closed_hours),13)
             control=cycle(fresh(),Fixture(t))
             candidate=cycle(fresh(),scan)
             candidate['health']['requests']+=early.calls

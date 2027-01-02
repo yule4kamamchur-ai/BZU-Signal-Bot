@@ -9,7 +9,7 @@
   let fetchDetails = '';
   const snapshotClock = d => Math.max(Number(d?.updated_ts || 0), Number(d?.last_attempt_ts || 0));
   const MEXC_WS_URL = 'wss://contract.mexc.com/edge';
-  const SYMBOLS = ['SOL_USDT', 'LINK_USDT', 'LTC_USDT', 'APT_USDT', 'ORDI_USDT', 'SUI_USDT', 'NEAR_USDT', 'BTC_USDT'];
+  const SYMBOLS = ['SOL_USDT', 'LINK_USDT', 'LTC_USDT', 'APT_USDT', 'ORDI_USDT', 'SUI_USDT', 'NEAR_USDT', 'ETH_USDT', 'XRP_USDT', 'DOGE_USDT', 'BNB_USDT', 'AVAX_USDT'];
   let latestData = null;
   let scannerFetchError = false;
   let scanLoading = false;
@@ -173,7 +173,7 @@
   function renderTable(data, updateChart) {
     const tbody = $('ms-rows');
     if (!tbody) return;
-    const list = data.instruments || [];
+    const list = [...(data.instruments || [])].sort((a,b)=>SYMBOLS.indexOf(a.symbol)-SYMBOLS.indexOf(b.symbol));
     if (!list.length) {
       tbody.innerHTML = '<tr><td colspan="5" class="ms-empty">Дані MOON ще не згенеровані.</td></tr>';
       renderPositionTabs(data);

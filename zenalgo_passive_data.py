@@ -239,6 +239,9 @@ def attach(state,symbol,d,frame,feed,decision):
         root={k:v for k,v in stored.items() if k in C.SYMBOLS and
               isinstance(v,dict) and size(v)<=MAX_SYMBOL_BYTES} if isinstance(stored,dict) else {}
         old=root.get(symbol,{})
+        # Keep the raw OI/Delta window first. Reserve JSON overhead per key.
+        # When the universe expands, budget the rolling Five records fairly.
+        limit=min(MAX_SYMBOL_BYTES,(MAX_TOTAL_BYTES-128)//len(C.SYMBOLS)-32) if max(len(state.get("rows",{})),len(root.keys()|{symbol}))*MAX_SYMBOL_BYTES>MAX_TOTAL_BYTES else MAX_SYMBOL_BYTES
         cut=int(decision*1000)
         if not clock(cut):
             raise ValueError("decision clock")
@@ -253,17 +256,19 @@ def attach(state,symbol,d,frame,feed,decision):
             collect_oi(holder,symbol,output,frame["m1"],history,d["quote"],feed,cut)
             oi=holder[OI_KEY].get(symbol,{})
             raw=output.get(OI_OUTPUT,unknown("OI_UNKNOWN"))
-            budget=max(0,min(20*1024,MAX_SYMBOL_BYTES-size(oi)-size(raw)-2048))
+            budget=max(0,min(20*1024,limit-size(oi)-size(raw)-2048))
             records,five=_five(symbol,d,frame,feed,history,cut,oi.get("quotes",[]),old.get("five",{}),budget)
             root[symbol]=dict(oi=oi,five=records,latest=dict(oi=raw,five=five))
-            if size(root[symbol])>MAX_SYMBOL_BYTES:
+            if size(root[symbol])>limit:
                 # Discard the complete new diagnostic snapshot, including any
                 # summary depending on its dropped receipts. Native state is
                 # untouched. Next ordinary scan starts fresh evidence.
                 root[symbol]={"latest":unknown("DIAGNOSTIC_BYTE_CAP")}
         # A second independent global cap covers symbol-key/namespace overhead.
         if size({KEY:root})>MAX_TOTAL_BYTES:
-            root={symbol:{"latest":unknown("DIAGNOSTIC_TOTAL_BYTE_CAP")}}
+            root[symbol]={"latest":unknown("DIAGNOSTIC_TOTAL_BYTE_CAP")}
+            if size({KEY:root})>MAX_TOTAL_BYTES:
+                root.pop(symbol,None)
         state[KEY]=root
     except Exception:
         # No failed proof can stop the native cycle or present stale proof as
@@ -272,5 +277,7 @@ def attach(state,symbol,d,frame,feed,decision):
         root={k:v for k,v in root.items() if k in C.SYMBOLS and isinstance(v,dict)
               and size(v)<=MAX_SYMBOL_BYTES} if isinstance(root,dict) else {}
         root[symbol]={"latest":unknown("DIAGNOSTIC_ERROR")}
-        state[KEY]=root if size({KEY:root})<=MAX_TOTAL_BYTES else {symbol:{"latest":unknown("DIAGNOSTIC_TOTAL_BYTE_CAP")}}
+        if size({KEY:root})>MAX_TOTAL_BYTES:
+            root.pop(symbol,None)
+        state[KEY]=root if size({KEY:root})<=MAX_TOTAL_BYTES else {}
     return True

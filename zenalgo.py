@@ -123,7 +123,8 @@ def cycle(state, feed, manual=None, *, handoff=False):
         raise ValueError("no active position")
     data = {k:feed.bars(k) for k in C.SYMBOLS}
     for k in ("BTC_USDT","ETH_USDT"):
-        data[k] = feed.bars(k,count=C.MACRO_LOOKBACK+1)
+        if k not in data:
+            data[k] = feed.bars(k,count=C.MACRO_LOOKBACK+1)
     market = macro({k:[x.c for x in bars[-C.MACRO_LOOKBACK-1:]] for k,bars in data.items()})
     defensive_flags=defensive.flags()
     btc_receipt=(defensive.build_btc_receipt(data['BTC_USDT'],feed.now)

@@ -11,7 +11,7 @@ class DashboardTest(unittest.TestCase):
         s = cycle(fresh(),Fixture())
         display, index = export(dict(s,mode="FIXTURE"))
         self.assertEqual(index["revision"],s["updated"]*1000)
-        self.assertEqual(len(display["instruments"]),7)
+        self.assertEqual(len(display["instruments"]),12)
         self.assertEqual(display["zen"]["stats"]["balance"],100)
         self.assertEqual(index["active"],[])
 

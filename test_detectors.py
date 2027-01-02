@@ -24,7 +24,7 @@ class DetectorTests(unittest.TestCase):
                 for branches in side['checks'].values():
                     for b in branches:self.assertTrue(set(b['missing'])<=set(LABELS))
         for counts in trace['counts'].values():
-            for name in SYSTEMS:self.assertEqual(counts[name]['checked'],7)
+            for name in SYSTEMS:self.assertEqual(counts[name]['checked'],12)
         s['detectors']=json.loads(json.dumps(trace))
         record(s,s['rows'],s['updated']+1)
         self.assertEqual(s['detectors'],trace)

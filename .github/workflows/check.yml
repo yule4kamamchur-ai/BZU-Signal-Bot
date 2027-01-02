@@ -60,7 +60,7 @@ jobs:
           python3 - <<'PY'
           import json
           s = json.load(open('probe/zenalgo_state.json'))
-          assert s["stats"]["equity"] == 100 and len(s["rows"]) == 7
+          assert s["stats"]["equity"] == 100 and len(s["rows"]) == 12
           assert not s["health"]["http429"]
           for k,d in s["rows"].items():
               assert "engine" in d
@@ -75,3 +75,15 @@ jobs:
           name: ZenAlgo-PAPER-preview
           path: ZenAlgo.html
           retention-days: 14
+  pairs12-public-check:
+    if: github.event_name == 'pull_request' && github.head_ref == 'moon/pairs12'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Isolated public MEXC scans
+        run: python3 -u pairs12_probe.py

@@ -2,7 +2,7 @@
 
 Симулятор на звичайних свічках із публічними WebSocket та GET-запитами MEXC. Стартовий баланс **100,00 USDT**. Немає ключів, приватних API, реальних ордерів чи платних залежностей. Це реалізація правил з ТЗ. Тотожність закритим індикаторам і прибутковість не перевірені.
 
-**Кошик** — SOL, LINK, LTC, APT, ORDI, SUI, NEAR у парах з USDT. BTC і ETH дають макроконтекст. ETHBTC обчислюється як відношення синхронних закриттів ETH/USDT до BTC/USDT. Архів досліджень і testdata залишені для збереження даних. Рушій їх не читає.
+**Кошик** — SOL, LINK, LTC, APT, ORDI, SUI, NEAR, ETH, XRP, DOGE, BNB, AVAX у парах з USDT. BTC і ETH дають макроконтекст. ETHBTC обчислюється як відношення синхронних закриттів ETH/USDT до BTC/USDT. Архів досліджень і testdata залишені для збереження даних. Рушій їх не читає.
 
 [Дашборд](https://yule4kamamchur-ai.github.io/BZU-Signal-Bot/) · [Статус модернізації](docs/modernization/CHECKPOINT.md) · [Матриця](docs/modernization/FIDELITY_MATRIX.json)
 
