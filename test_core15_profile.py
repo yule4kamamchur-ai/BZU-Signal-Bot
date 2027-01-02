@@ -88,3 +88,29 @@ class Cache(TestCase):
                         cache.pop('prefix_v1',None)
                 return s,projection,calls.call_args_list
         self.assertEqual(sample('0'),sample('1'))
+
+    @patch.dict(os.environ,{FLAG:'1'})
+    def test_damaged_restart(self):
+        original={}
+        expected=Profile(DATA,original).levels()
+        for k in original:
+            for bad in (None,True,-1,10**1000,{},[],float('nan'),float('inf')):
+                with self.subTest(k=k,bad=bad):
+                    c=json.loads(json.dumps(original))
+                    if bad is None:
+                        del c[k]
+                    elif k in ('vol','delta'):
+                        c[k][0]=bad
+                    else:
+                        c[k]=bad
+                    rebuilt=Profile(DATA,c)
+                    self.assertFalse(rebuilt.incremental)
+                    self.assertEqual(rebuilt.levels(),expected)
+                    self.assertEqual(c,original)
+                    self.assertTrue(Profile(DATA,c).incremental)
+
+    @patch.dict(os.environ,{FLAG:'1'})
+    def test_wrong_container(self):
+        c={'D':False,'W':None,'M':'bad'}
+        self.assertEqual(controls(DATA,c),controls(DATA,{}))
+        self.assertTrue(all(isinstance(v,dict) for v in c.values()))

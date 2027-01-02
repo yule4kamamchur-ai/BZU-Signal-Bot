@@ -15,3 +15,5 @@
 Для відкату встановити `MOON_PROFILE_PREFIX_CHECK_ENABLED=0` перед наступним workflow. Поле prefix_v1 забирається на наступному оновленні профілю. Вже перераховані коректні гістограми та історія PAPER зберігаються. До інтеграції достатньо закрити Draft.
 
 Перевірки — `python3 -m unittest test_core15_profile test_zenalgo.Structure`. Охоплено зміну історичного бару разом із додаванням нової свічки, відновлення JSON, повторне використання кешу, пошкодження гістограми, міграцію, відкат, D/W/M і порівняння викликів, фінансового стану та публічної проєкції на однаковому Fixture.
+
+CORE16 R16-04 checks key, count and end timestamp before indexing. Wrong period containers and invalid histogram types, lengths, non-finite values, negative volume or changed digest cause local rebuild only. Same OFF switch. Restart fixtures include all missing fields.
