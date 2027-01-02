@@ -55,3 +55,11 @@ class Truth(TestCase):
         with patch.dict(os.environ,{c.FLAG:'0'}):
             c.begin(st,F,2,False)
             self.assertFalse(st)
+
+    def test_rollback_cannot_reenter_through_unknown(self):
+        s={}
+        for ts,ok in ((100,True),(90,False),(90,False),(101,True)):
+            with patch.object(c,'desired',return_value=(F,ts,110)):
+                c.begin(s,F,111,False)
+                self.assertEqual(s[c.KEY]['desired_flags'] is not None,ok)
+                s=json.loads(json.dumps(s))

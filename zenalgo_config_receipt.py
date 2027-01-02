@@ -46,15 +46,21 @@ def begin(state,flags,now,handoff):
     if (not current['run_id'] or type(since) is not int or not 0<since<=now or
             any(prev.get(k)!=v for k,v in current.items())):
         since=now
-    if updated and prev.get('config_updated_at') and (
-            updated<prev['config_updated_at'] or
-            (updated==prev['config_updated_at'] and prev.get('desired_flags')!=wanted)):
+    watermark=prev.get('watermark')
+    if not (isinstance(watermark,list) and len(watermark)==2 and
+            type(watermark[0]) is int and 0<watermark[0]<=now and
+            isinstance(watermark[1],str) and re.fullmatch('[01]{3}',watermark[1])):
+        watermark=None
+    if updated and watermark and (updated<watermark[0] or
+            (updated==watermark[0] and watermark[1]!=revision(wanted))):
         wanted=updated=sample=None
+    if updated:
+        watermark=[updated,revision(wanted)]
     mismatch=None if wanted is None else flags!=wanted
     status={k:('UNKNOWN' if wanted is None else
                ('PENDING_HANDOFF' if handoff else 'CONFIG_MISMATCH') if wanted[k]!=flags[k]
                else 'ACTIVE' if flags[k] else 'OFF') for k in FLAG_NAMES}
-    state[KEY]=dict(current,effective_since=since,evaluated_at=now,effective_flags=flags.copy(),
+    state[KEY]=dict(current,watermark=watermark,effective_since=since,evaluated_at=now,effective_flags=flags.copy(),
                     desired_flags=wanted,config_revision=revision(wanted) if wanted else None,
                     config_source='repo_variables' if wanted else 'UNKNOWN',
                     config_updated_at=updated,observed_at=sample,config_mismatch=mismatch,
