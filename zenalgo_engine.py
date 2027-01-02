@@ -115,13 +115,21 @@ def analyze(bars, quote, prior, macro, cache, spot=None, tape=(), frames=None):
     flow = delta(bars,tape,spot)
     oi = classify(quote["price"],quote["oi"],prior,flow) if frames is None else None
     data = dict(trend=trend(bars),macro=macro,flow=flow,oi=oi,atr=atr(bars),
-                channel=channel(bars),fvg=gaps(bars),vwap=vwap(bars),
+                channel=channel(bars),fvg=gaps(bars),vwap=vwap(bars, frames),
                 profile=controls(bars,cache),price=quote["price"],bar=bars[-1].t)
     if frames is not None:
         from zenalgo_systems import aligned_oi
         data["oi"]=aligned_oi(quote,prior,frames)
         data["quote_tick"]=quote["tick"]
-    data.update(decision(bars,data,None if frames else vwap(bars[:-1]),quote["price"],frames))
+    previous = None if frames else vwap(bars[:-1])
+    if data["vwap"].get("status") == "UNKNOWN" or (previous or {}).get("status") == "UNKNOWN":
+        # No executable geometry, synthetic profile levels or readiness votes.
+        for unit, value in data["vwap"]["anchors"].items():
+            if value is None:
+                data["profile"][unit]["developing"] = {}
+        data["profile"].update(naked=[], daily_pct=None, daily_range={})
+        return dict(data, status="WAIT_CONFIRM", reason="VWAP_UNKNOWN", events={})
+    data.update(decision(bars,data,previous,quote["price"],frames))
     data["events"] = {u:{k:interaction(x,bars[-2].c,bars[-1]) for k,x in
                          data["profile"][u]["prev"].items() if isinstance(x,(float,int))}
                       for u in "WM" if data["profile"][u]["prev"]}

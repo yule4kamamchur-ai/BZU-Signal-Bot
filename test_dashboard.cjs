@@ -29,6 +29,26 @@ setImmediate(()=>{
   assert.ok(options.handleScale.axisPressedMouseMove.price);
   assert.match(vm.runInContext("verdict({status:'WAIT_CONFIRM',side:1,zone:{name:'D VWAP',lo:2.135,hi:2.135}})[0]",ctx),/VWAP 2.135/);
   assert.deepEqual(Array.from(ctx.levels(data.rows.SOL_USDT,{entry:10,sl:11,tp:12,stop_reason:'BE_STOP'}),x=>x[1]).slice(-3),['ВХІД','SL · BE','TP']);
+  // Day02 VWAP fail-safe: no invented zero-price level, no missing-engine crash.
+  const baseRow=data.rows.SOL_USDT;
+  const bad={...baseRow,status:'WAIT_CONFIRM',reason:'VWAP_UNKNOWN', side:null,
+    vwap:{status:'UNKNOWN',anchors:{D:null,W:null,M:null},vein:null,history:[],bands:[]},
+    daily:{open:null,monday:[],pct:null},near:{vein:null,vwap:null,npoc:null},
+    profile:{D:{developing:{},prev:{}},W:{developing:{},prev:{}},M:{developing:{},prev:{}},naked:[]},
+    engine:undefined,suite:undefined,zone:undefined};
+  const detail=ctx.indicators(bad);
+  assert.equal(detail.find(x=>x[0]==='VWAP')[1],'—');
+  assert.equal(detail.find(x=>x[0]==='Golden Vein')[1],'—');
+  assert.match(ctx.verdict(bad)[1], /VWAP/);
+  const oldLayers=Array.from(vm.runInContext('layers',ctx));
+  vm.runInContext("layers.clear();layers.add('base');layers.add('vein');layers.add('profile');layers.add('trade')",ctx);
+  const levels=ctx.levelSet(bad,{side:-1,entry:10,sl:9,tp:8,stop_reason:'PROFIT_LOCK_STOP'}).lines;
+  assert.ok(levels.some(l=>l[1].includes('SL')));
+  assert.ok(levels.some(l=>l[1].includes('TP')));
+  assert.ok(levels.every(l=>Number.isFinite(l[0])&&l[0]>0));
+  assert.ok(!levels.some(l=>/VWAP|Golden Vein/.test(l[1])));
+  vm.runInContext("layers.clear()",ctx);
+  for(const layer of oldLayers)vm.runInContext("layers.add("+JSON.stringify(layer)+")",ctx);
   console.log('Dashboard snapshot OK');
 });
 setImmediate(()=>{
