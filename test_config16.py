@@ -63,3 +63,20 @@ class Truth(TestCase):
                 c.begin(s,F,111,False)
                 self.assertEqual(s[c.KEY]['desired_flags'] is not None,ok)
                 s=json.loads(json.dumps(s))
+
+    def test_separate_producer_and_failed_refresh(self):
+        import tempfile
+        from pathlib import Path
+        from research.core16 import read_desired as observer
+        def response(args,**kwargs):
+            name=args[2].split('/')[-1]
+            return json.dumps(dict(name=name,value='1',updated_at='2027-01-01T00:00:00Z',junk='private'))
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/'moon-desired.json'
+            with patch.object(observer,'Path',side_effect=lambda x:Path(tmp)/x),patch.object(observer.subprocess,'check_output',side_effect=response):
+                self.assertTrue(observer.observe())
+                self.assertNotIn('private',path.read_text())
+                self.assertEqual(json.loads(path.read_text())['flags'],F)
+                with patch.object(observer.subprocess,'check_output',side_effect=OSError):
+                    self.assertFalse(observer.observe())
+                    self.assertFalse(path.exists())

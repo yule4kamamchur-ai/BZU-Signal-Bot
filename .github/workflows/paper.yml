@@ -65,6 +65,14 @@ jobs:
           if [ -z "$(git ls-remote origin refs/tags/$tag-state)" ]; then
             git push origin "$(cat runtime/parent):refs/tags/$tag-state"
           fi
+      - name: Observe desired gates outside PAPER owner
+        if: vars.MOON_CONFIG_RECEIPT_ENABLED == '1'
+        env:
+          GH_TOKEN: ${{ secrets.MOON_CONFIG_READ_TOKEN }}
+        run: |
+          if [ -n "$GH_TOKEN" ]; then
+            nohup python3 research/core16/read_desired.py --watch </dev/null >/dev/null 2>&1 &
+          fi
       - name: Simulate one cycle
         env:
           CLOSE: ${{ inputs.close }}
@@ -171,6 +179,14 @@ jobs:
             git fetch --depth=1 origin "$ref"
             git show FETCH_HEAD:zenalgo_state.json > runtime/zenalgo_state.json
             git rev-parse FETCH_HEAD > runtime/parent
+          fi
+      - name: Observe desired gates outside PAPER owner
+        if: vars.MOON_CONFIG_RECEIPT_ENABLED == '1'
+        env:
+          GH_TOKEN: ${{ secrets.MOON_CONFIG_READ_TOKEN }}
+        run: |
+          if [ -n "$GH_TOKEN" ]; then
+            nohup python3 research/core16/read_desired.py --watch </dev/null >/dev/null 2>&1 &
           fi
       - name: Continue two-minute analyses
         run: |

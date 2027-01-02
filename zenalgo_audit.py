@@ -77,6 +77,11 @@ def research(state,rows,candles,feed):
             continue
         # Funding must be known before carrying a research trade across settlement.
         if p["checked"]//3600!=feed.now//3600:
+            # A revised idea must never add a funding request, even after rollback.
+            if p.get("revision_only"):
+                audit["counts"][p["signal"]["system"]]["incomplete"]+=1
+                del book[key]
+                continue
             try:charges=feed.settlements(k,p["checked"])
             except (ValueError,OSError,KeyError,TypeError):
                 audit["counts"][p["signal"]["system"]]["incomplete"]+=1
@@ -126,6 +131,8 @@ def research(state,rows,candles,feed):
                 if p:
                     p.update(symbol=k,opened=feed.now,checked=feed.now,
                              signal={i:a[i] for i in ("system","family","id","session","regime")})
+                    if a.get("revision")=="REVISED":
+                        p["revision_only"]=True
                     book[key]=p;count["opened"]+=1
                 else:a.update(reason="SIZE",stage="RISK",status="BLOCKED")
             if a["reason"]:
