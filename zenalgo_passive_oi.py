@@ -363,6 +363,20 @@ def observed_delta14(symbol,mins,bars,history,contract,cut):
                 trades=len(ids),native_strict_minutes=strict,buy=buy,sell=sell,delta=buy-sell)
 
 
+CONFLICT_RETENTION_FLAG = "MOON_PASSIVE_STICKY_CONFLICT_RESET_ENABLED"
+
+
+def _reset_minutes(old, bars):
+    """Quarantine only canonical, in-horizon conflict tombstones after reset."""
+    if os.getenv(CONFLICT_RETENTION_FLAG) != "1" or not isinstance(old, dict) or not bars:
+        return {}
+    end = bars[-1].t + 60
+    wanted = {str(b.t) for b in bars if type(b.t) is int and b.t > 0 and
+              b.t % 60 == 0 and end - MAX_MINUTES * 60 <= b.t < end}
+    return {key: {'status': 'CONFLICT'} for key in wanted
+            if old.get(key) == {'status': 'CONFLICT'}}
+
+
 def attach(state,symbol,suite,bars,history,q,feed,cut):
     if not enabled():
         return False
@@ -389,7 +403,7 @@ def attach(state,symbol,suite,bars,history,q,feed,cut):
         if (not isinstance(old,dict) or not isinstance(quotes,list) or len(quotes)>MAX_QUOTES or
                 any(not isinstance(x,dict) or type(x.get('scan')) is not int for x in quotes) or
                 any(b['scan']<=a['scan'] for a,b in zip(quotes,quotes[1:]))):
-            state.setdefault(KEY,{})[symbol]=dict(quotes=[],minutes={})
+            state.setdefault(KEY,{})[symbol]=dict(quotes=[],minutes=_reset_minutes(old,bars))
             suite[OUTPUT]=missing('CORRUPT_HISTORY_RESET')
             return True
         if quotes and scan<=quotes[-1]['scan']:
