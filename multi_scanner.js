@@ -1373,7 +1373,7 @@ function levelSet(d,p){
       line(p.entry,'ВХІД'+(p.side?' '+direction(p.side):''),'#f0b429');
       line(p.sl,lock?'SL · '+lock:'SL','#e11d48');line(p.tp,'TP','#10b981');
     }else{
-      const plan=d.suite?.candidates?.[0];
+      const plan=chartPlan(d,null);
       if(plan){
         line(plan.entry,'План '+direction(plan.side),'#d4a72c');line(plan.sl,'План SL','#be123c');line(plan.tp,'План TP','#059669');
       }
@@ -1384,6 +1384,10 @@ function levelSet(d,p){
   const module=d.suite?.modules?.[indicatorChoice];
   if(module?.available){
     const m=module.metrics;
+    if(indicatorChoice==='Avenger'){
+      if(!layers.has('base'))line(d.vwap.anchors.D,'D VWAP','#ca9dff');
+      if(!layers.has('avg'))line(d.trend.avg,'AVG 100','#b5d5a2');
+    }
     if(indicatorChoice==='Golden Vein'){line(m.value,'Vein','#d9bc70');for(const [i,v] of m.bands.entries())line(v,(i%2?'+':'−')+(1+Math.floor(i/2))+'σ VWAP','#b9a46c');}
     if(indicatorChoice==='Multiverse')for(const [k,v] of Object.entries(m.anchors))line(v,k+' VWAP','#9b9ad0');
     if(indicatorChoice==='Levels'){
@@ -1401,11 +1405,12 @@ function levels(d,p){return levelSet(d,p).lines;}
 function chartPlan(d,p){
   if(p)return {...p,geometry:p.geometry||p.signal?.geometry,zone:p.zone||p.signal?.zone,system:p.system||p.signal?.system,family:p.family||p.signal?.family};
   if(d.scenario)return d.suite?.candidates?.find(c=>c.system===d.scenario.strategy_id&&c.family===d.scenario.signal_family&&c.side===d.scenario.direction)||null;
+  if(d.status==='READY'&&Number.isFinite(d.price)&&Number.isFinite(d.sl)&&Number.isFinite(d.tp))return {...d,entry:d.price};
   return d.suite?.candidates?.[0]||null;
 }
 const paneMap={
-  'Advanced RSI':['Advanced RSI','RSI MA','MFI'],Q:['Q RSI','Q','Q EMA100'],Waves:['Waves','Wave signal'],
-  Mars:['Mars','Mars signal'],ADX:['ADX','+DI','-DI'],Squeeze:['Basis Z','Delta Z'],
+  'Advanced RSI':['RSI hist','Advanced RSI','RSI MA'],Q:['Q centered hist','Q RSI','Q','Q EMA100'],Waves:['Wave MoneyFlow','Waves','Wave signal','MFI'],
+  Mars:['Mars hist','Mars','Mars signal'],ADX:['ADX','+DI','-DI'],Squeeze:['Basis Z','Delta Z'],
   'Advanced Open Interest':['OI'],Bender:['Bender'],Ultimate:['Ultimate'],
   'Heavy Delta':['M5 proxy'],Delta:['M1 proxy14'],Detector:['Perp','Spot'],
   'Five Elements':['Volume Z','Delta Z','Open interest Z','Basis Z','USDC Z'],Engine:['LONG','SHORT'],'Coin X':['vs BTC'],Dominator:['Ранг'],
@@ -1441,8 +1446,107 @@ function bucketData(rows,close=true){
   }
   return [...out].sort((a,b)=>a[0]-b[0]).map(([time,value])=>({time,value}));
 }
+// Display-only reconstruction from the exported closed M5 curves. Never use
+// these values to make a trade or manufacture missing vendor indicator series.
+function pairedOscillator(a,b,cutoff,step=300){
+  const unique=seq=>{const out=new Map(),duplicates=new Set();for(const row of seq||[]){
+    if(!Array.isArray(row)||!Number.isFinite(row[0])||row[0]>cutoff||!Number.isFinite(row[1]))continue;
+    if(out.has(row[0]))duplicates.add(row[0]);else out.set(row[0],row[1]);
+  }for(const t of duplicates)out.delete(t);return out;};
+  const A=unique(a),B=unique(b),hist=[],crosses=[];
+  let prev=null;
+  for(const t of [...A.keys()].sort((x,y)=>x-y)){
+    if(!B.has(t)){prev=null;continue;}
+    const value=A.get(t),diff=value-B.get(t);
+    hist.push([t,diff]);
+    if(prev&&t-prev.t===step&&((prev.diff<=0&&diff>0)||(prev.diff>=0&&diff<0))){
+      crosses.push({stamp:t,value,side:diff>0?1:-1});
+    }
+    prev={t,diff};
+  }
+  return {hist,crosses};
+}
+function displayPivots(rows,cutoff,step=900,n=3){
+  const bars=(rows||[]).filter(b=>Array.isArray(b)&&b.slice(0,5).every(Number.isFinite)&&b[0]+step<=cutoff);
+  const out=[];
+  for(const high of [true,false]){
+    let prior=null;
+    for(let i=n;i<bars.length-n;i++){
+      const chunk=bars.slice(i-n,i+n+1);
+      if(chunk.some((b,j)=>j&&b[0]-chunk[j-1][0]!==step))continue;
+      const v=bars[i][high?2:3],others=chunk.filter((_,j)=>j!==n).map(b=>b[high?2:3]);
+      if(high?v>Math.max(...others):v<Math.min(...others)){
+        // Same labeling convention as local closed-bar WICKS pivots; do
+        // not claim the first truncated-tail comparison is a historical one.
+        const tag=prior==null?(high?'H':'L'):((v>prior?'H':'L')+(high?'H':'L'));
+        out.push({time:bars[i][0],price:v,tag,high,confirmed:bars[i+n][0]+step});
+        prior=v;
+      }
+    }
+  }
+  return out.sort((a,b)=>a.time-b.time);
+}
+function oscPrimitive(item,band,marks,divs){
+  const x=t=>chart.timeScale().timeToCoordinate(t),y=v=>item.priceToCoordinate(v);
+  const bandView={zOrder:()=>'bottom',renderer:()=>({draw(target){
+    if(!band)return;
+    target.useMediaCoordinateSpace(({context:c,mediaSize:size})=>{
+      const a=y(band[0]),b=y(band[1]);if(!Number.isFinite(a)||!Number.isFinite(b))return;
+      c.save();c.fillStyle='#392c7b40';c.fillRect(0,Math.min(a,b),size.width,Math.abs(a-b));c.restore();
+    });
+  }})};
+  const markView={zOrder:()=>'top',renderer:()=>({draw(target){
+    target.useMediaCoordinateSpace(({context:c,mediaSize:size})=>{
+      c.save();c.font='10px sans-serif';c.textAlign='center';
+      for(const z of divs){
+        const a=x(z.a),b=y(z.av),e=x(z.b),f=y(z.bv);
+        if(![a,b,e,f].every(Number.isFinite)||e<0||a>size.width)continue;
+        c.strokeStyle=z.side>0?'#51c8df':'#9b65f3';c.fillStyle=c.strokeStyle;
+        c.lineWidth=1;c.setLineDash(z.hidden?[3,3]:[]);c.beginPath();c.moveTo(a,b);c.lineTo(e,f);c.stroke();c.setLineDash([]);
+        if(e>=0&&e<=size.width)c.fillText(z.hidden?'H':'R',e,f+(z.side>0?12:-8));
+      }
+      for(const z of marks){
+        const a=x(z.time),b=y(z.value);
+        if(![a,b].every(Number.isFinite)||a<0||a>size.width)continue;
+        const p=Math.max(6,Math.min(size.height-6,b+(z.side>0?8:-8)));
+        c.fillStyle=z.color;c.beginPath();
+        if(z.shape==='diamond'){c.moveTo(a,p-4);c.lineTo(a+4,p);c.lineTo(a,p+4);c.lineTo(a-4,p);c.closePath();}
+        else if(z.shape==='triangle'){c.moveTo(a,p-4*z.side);c.lineTo(a+4,p+4*z.side);c.lineTo(a-4,p+4*z.side);c.closePath();}
+        else c.arc(a,p,3,0,Math.PI*2);
+        c.fill();
+      }c.restore();
+    });
+  }})};
+  return {paneViews:()=>[bandView,markView]};
+}
+function visualOscillators(curves,name,cutoff,divergences){
+  const a=name==='Advanced RSI'?'Advanced RSI':name,b=name==='Advanced RSI'?'RSI MA':name==='Waves'?'Wave signal':'Mars signal';
+  const info=pairedOscillator(curves[a],curves[b],cutoff);
+  const marks=[];
+  for(const z of info.crosses){
+    // Local model thresholds only: docs illustrate names/symbols, not vendor
+    // values. This is a plot annotation, not an executed signal.
+    if(name==='Advanced RSI'&&(z.side>0?z.value>30:z.value<70))continue;
+    if(name==='Waves'&&(z.side>0?z.value>-53:z.value<53))continue;
+    const time=bucketData([[z.stamp,z.value]])[0]?.time;if(time==null)continue;
+    const color=name==='Waves'?(z.side>0?'#f5d84d':'#e95ab7'):(z.side>0?'#4cc9e8':'#905bfa');
+    if(marks.at(-1)?.time===time)marks.pop();
+    marks.push({time,value:z.value,side:z.side,color,shape:name==='Advanced RSI'?'diamond':name==='Mars'?'triangle':'circle'});
+  }
+  const src=new Map((curves[a]||[]).filter(x=>x[0]<=cutoff&&Number.isFinite(x[1])));
+  const divs=[];
+  for(const x of divergences||[]){
+    const [openA,,openB,,known,side,hidden]=x;
+    if(!Number.isFinite(known)||known>cutoff||!src.has(openA+300)||!src.has(openB+300))continue;
+    const rows=bucketData([[openA+300,src.get(openA+300)],[openB+300,src.get(openB+300)]]);
+    if(rows.length===2)divs.push({a:rows[0].time,av:rows[0].value,b:rows[1].time,bv:rows[1].value,side,hidden});
+  }
+  return {...info,marks,divs};
+}
 const markerPanes=new Map();
+let paneLayoutVersion=0;
 function clearPanes(){
+  paneLayoutVersion++;
   for(const plugin of markerPanes.values())plugin?.detach?.();
   markerPanes.clear();
   if(chart?.removeSeries)for(const x of oscillators.splice(0).reverse())chart.removeSeries(x);
@@ -1451,6 +1555,15 @@ function refreshOscillators(d){
   clearPanes();
   if(!chart?.removeSeries)return;
   const s=d.suite,curves={...s?.curves},samples=s?.visual?.samples||[];
+  const cutoff=Math.min(state?.updated??Infinity,s?.chart_asof??Infinity);
+  const visualModels=Object.fromEntries(['Advanced RSI','Mars','Waves'].map(name=>[name,visualOscillators(curves,name,cutoff,s?.visual?.divergences?.[name])]));
+  curves['RSI hist']=visualModels['Advanced RSI'].hist;curves['Mars hist']=visualModels.Mars.hist;
+  curves['Wave MoneyFlow']=(curves.Delta||[]).filter(x=>x[0]<=cutoff);
+  // Q has only one local RSI model; center the existing series around 50
+  // for display, never fabricate the original product's second RSI.
+  for(const key of ['Q RSI','Q','Q EMA100'])curves[key]=(curves[key]||[])
+    .filter(x=>x[0]<=cutoff&&Number.isFinite(x[1])).map(([t,v])=>[t,v-50]);
+  curves['Q centered hist']=(curves['Q RSI']||[]).slice();
   const names=['LONG','SHORT','vs BTC','Ранг','Ширина','Згода','Відхилення ATR','OI Z','Сезонність','Perp','Spot'];
   names.forEach((key,i)=>{curves[key]=samples.map(x=>[x[0],x[i+1]])});
   const L=LightweightCharts;
@@ -1458,25 +1571,29 @@ function refreshOscillators(d){
   if(layers.has('volume'))active.add('Обсяг');
   if(layers.has('money'))active.add('Потік');
   if(layers.has('actual'))active.add('Фактична Δ');
-  const labels=[];let pane=0;
+  const labels=[],heights=[];let pane=0;
   for(const name of active){
     const keys=name==='Five Elements'&&!curves['Volume Z']?['Basis']:paneMap[name]||({'Обсяг':['M5 volume'],'Потік':['Delta'],'Фактична Δ':['Perp','CVD']})[name];
-    let added=0;const values=[];
+    let added=0,visibleBar=null;const values=[];
     for(const [i,key] of keys.entries()){
       const isSample=names.includes(key)||key==='OI'||key.endsWith(' Z');
       const series=curves[key]||[];
       const tail=['Five Elements','Squeeze'].includes(name)&&key.endsWith(' Z')?series.slice(1+series.findLastIndex(x=>x[1]==null)):series;
       const data=bucketData(tail,!isSample);
       if(!data.length)continue;
-      if(!added++)pane++;
-      const color=['#76ccdb','#e0b77a','#ee859b','#ab95ed','#77d8a2'][i];
-      const hist=['M5 proxy','M5 volume','Delta','Perp','Spot','M1 proxy14','Згода'].includes(key);
-      const label=({'Volume Z':'Обсяг Z','Delta Z':'Δ угод Z','Open interest Z':'OI Z','Basis Z':'Базис Z','USDC Z':'USDC Z','M5 proxy':'Δ оц. M5','M1 proxy14':'Δ14 оц. M1','M5 volume':'Обсяг M5','Delta':'Потік оц. M5','Wave signal':'Сигнал','Ultimate':'Потік M5','Bender':'EMA потоку','Basis':'Базис %','Perp':'Δ Perp','Spot':'Δ Spot'})[key]||key;
+      if(!added++){pane++;heights.push(name===indicatorChoice?166:108);}
+      visibleBar=Math.max(visibleBar??0,data.at(-1).time);
+      const palette={'Advanced RSI':'#4cc9e8','RSI MA':'#9257fa','Mars':'#4cc9e8','Mars signal':'#9257fa','Waves':'#4cc9e8','Wave signal':'#9b65f3','RSI hist':'#4cc9e8','Mars hist':'#4cc9e8','Wave MoneyFlow':'#5bb6aa','Q centered hist':'#51c8df','MFI':'#d9b479','LONG':'#58d6ae','SHORT':'#ff839a'};
+      const color=palette[key]||['#76ccdb','#e0b77a','#ee859b','#ab95ed','#77d8a2'][i];
+      const hist=['M5 proxy','M5 volume','Delta','Perp','Spot','M1 proxy14','Згода','RSI hist','Mars hist','Wave MoneyFlow','Q centered hist'].includes(key);
+      const label=({'Volume Z':'Обсяг Z','Delta Z':'Δ угод Z','Open interest Z':'OI Z','Basis Z':'Базис Z','USDC Z':'USDC Z','M5 proxy':'Δ оц. M5','M1 proxy14':'Δ14 оц. M1','M5 volume':'Обсяг M5','Delta':'Потік оц. M5','Wave signal':'Сигнал','Wave MoneyFlow':'MoneyFlow · оц. M5','RSI hist':'RSI − MA','Mars hist':'MA − сигнал','Q centered hist':'RSI − 50 · лок.','Ultimate':'Потік M5','Bender':'EMA потоку','Basis':'Базис %','Perp':'Δ Perp','Spot':'Δ Spot'})[key]||key;
       const opts={color,lineWidth:1,priceLineVisible:false,lastValueVisible:true,title:label,
         priceFormat:{type:'price',precision:Math.abs(data.at(-1).value)<1?4:2,minMove:Math.abs(data.at(-1).value)<1?.0001:.01},
         pointMarkersVisible:data.length<=3||key==='Spot',pointMarkersRadius:2};
       const item=chart.addSeries(hist&&key!=='Spot'?L.HistogramSeries:L.LineSeries,opts,pane);
-      const points=hist?data.map(x=>({...x,color:key==='M5 volume'?'#718ca7aa':x.value>=0?'#52ba9bba':'#da7889ba'})):data;
+      const points=hist?data.map((x,j)=>({...x,color:key==='M5 volume'?'#718ca7aa':
+        ['RSI hist','Mars hist','Q centered hist'].includes(key)?(x.value>=0?'#4cc9e8':'#9257fa')+(j&&Math.abs(x.value)<Math.abs(data[j-1].value)?'60':'d0'):
+        x.value>=0?'#52ba9bba':'#da7889ba'})):data;
       if(name==='Q'&&(key==='Q EMA100'||key==='Q RSI')){
         for(let j=1;j<points.length;j++){
           const falling=points[j].value<points[j-1].value;
@@ -1495,29 +1612,102 @@ function refreshOscillators(d){
       if(!i&&name==='Squeeze'){
         for(const price of [-4,-3,-2,0,2,3,4])item.createPriceLine({price,color:'#8398ac66',lineWidth:1,lineStyle:L.LineStyle.Dotted,axisLabelVisible:false});
       }
-      if(i===0&&['Advanced RSI','Q','Mars'].includes(name)){
-        for(const price of [30,70])item.createPriceLine({price,color:'#8398ac88',lineWidth:1,lineStyle:L.LineStyle.Dotted,axisLabelVisible:false});
+      if(name==='Q'&&key==='Q RSI'){
+        for(const price of [-20,0,20])item.createPriceLine({price,color:'#8398ac88',lineWidth:1,lineStyle:L.LineStyle.Dotted,axisLabelVisible:false});
       }
-      if(i===0&&['Waves','Mars','Advanced RSI'].includes(name)&&L.createSeriesMarkers){
-        const a=curves[key]||[],b=curves[keys[1]]||[],signals=[];
-        for(let j=1;j<a.length;j++){
-          if(!b[j]||a[j][0]!==b[j][0]||a[j-1][0]!==b[j-1][0])continue;
-          const now=a[j][1]-b[j][1],old=a[j-1][1]-b[j-1][1];
-          if(!now||old*now>0)continue;
-          if(name==='Advanced RSI'&&(now>0?a[j][1]>30:a[j][1]<70))continue;
-          const time=bucketData([a[j]])[0]?.time;
-          if(time!=null&&signals.at(-1)?.time!==time)signals.push({time,shape:'circle',size:.45,
-            position:now>0?'belowBar':'aboveBar',color:now>0?'#65d8ae':'#fa8192'});
-        }
-        markerPanes.set(item,L.createSeriesMarkers(item,signals));
+      if((name==='Advanced RSI'&&key==='Advanced RSI')||(name==='Mars'&&key==='Mars')||(name==='Waves'&&key==='Waves')){
+        const band=name==='Waves'?[-53,53]:[30,70];
+        for(const price of [band[0],name==='Waves'?0:50,band[1]])item.createPriceLine({price,color:'#8398ac88',lineWidth:1,lineStyle:L.LineStyle.Dotted,axisLabelVisible:false});
+        item.attachPrimitive?.(oscPrimitive(item,band,visualModels[name].marks,visualModels[name].divs));
       }
+      if(name==='Engine'&&key==='LONG'){
+        const threshold=state?.limits?.readiness;
+        if(Number.isFinite(threshold))item.createPriceLine({price:threshold,color:'#b7c7df88',lineWidth:1,lineStyle:L.LineStyle.Dotted,axisLabelVisible:true,title:'READY'});
+      }
+      if(name==='Five Elements'&&i===0&&key.endsWith(' Z'))item.createPriceLine({price:0,color:'#a3b8da88',lineWidth:1,lineStyle:L.LineStyle.Dotted,axisLabelVisible:false});
+
     }
-    labels.push(name+' · '+(values.join(' / ')||'бракує даних'));
+    labels.push(name+(visibleBar!=null?' · видимий бар '+date(visibleBar):'')+' · '+(values.join(' / ')||'бракує даних'));
   }
   const paneEl=$('pane-values');
   if(paneEl)paneEl.textContent=labels.join('   ·   ');
   $('ms-chart').style.setProperty('--panes',String(pane));
-  for(let i=1;i<=pane;i++)chart.panes?.()[i]?.setHeight?.(100);
+  $('ms-chart').style.setProperty('--pane-total',heights.reduce((a,b)=>a+b,0)+'px');
+  // ResizeObserver may still be applying the new CSS height; assigning
+  // pane proportions against the OLD height can shrink candles to a strip.
+  // Wait two frames, and discard stale layout callbacks after rapid changes.
+  const version=++paneLayoutVersion;
+  const place=()=>{
+    if(version!==paneLayoutVersion)return;
+    const all=chart.panes?.()||[],total=$('ms-chart').clientHeight||0;
+    if(all.length!==pane+1||!total)return;
+    const sum=heights.reduce((a,b)=>a+b,0),factor=sum?Math.min(1,Math.max(60,total-320)/sum):1;
+    for(let i=1;i<=pane;i++)all[i]?.setHeight?.(Math.max(50,Math.round(heights[i-1]*factor)));
+  };
+  if(typeof requestAnimationFrame==='function')requestAnimationFrame(()=>requestAnimationFrame(place));else place();
+}
+function refreshIndicatorContext(d){
+  const target=$('indicator-context');
+  if(!target||typeof document.createElement!=='function')return;
+  target.replaceChildren();
+  const name=indicatorChoice,module=d.suite?.modules?.[name],m=module?.metrics;
+  if(!m)return;
+  function table(title,headers,rows){
+    if(!rows.length)return;
+    const wrap=document.createElement('section');wrap.className='moon-chart-context-card';
+    const label=document.createElement('strong');
+    const stamp=['Engine','Five Elements'].includes(name)?d.suite?.visual?.samples?.at(-1)?.[0]:module?.asof;
+    label.textContent=title+(Number.isFinite(stamp)?' · '+date(stamp):'');wrap.append(label);
+    const t=document.createElement('table'),head=document.createElement('thead'),hr=document.createElement('tr');
+    for(const x of headers){const th=document.createElement('th');th.textContent=x;hr.append(th);}head.append(hr);t.append(head);
+    const body=document.createElement('tbody');
+    for(const row of rows){const tr=document.createElement('tr');for(const cell of row){
+      const td=document.createElement('td'),obj=cell&&typeof cell==='object'?cell:{text:cell};
+      td.textContent=obj.text??'—';if(['up','down','unknown'].includes(obj.tone))td.className='moon-context-'+obj.tone;tr.append(td);
+    }body.append(tr);}t.append(body);wrap.append(t);target.append(wrap);
+  }
+  const val=(v,places=2)=>({text:fmt(v,places),tone:Number.isFinite(v)?(v>0?'up':v<0?'down':''):'unknown'});
+  const absolute=(v,places=2)=>({text:fmt(v,places),tone:Number.isFinite(v)?'':'unknown'});
+  const status=v=>({text:v===true?'✓':v===false?'×':'—',tone:v===true?'up':v===false?'down':'unknown'});
+  if(name==='Engine'){
+    const e=d.engine||{},sc=d.scenario,threshold=state?.limits?.readiness;
+    table('Engine · поточний зріз',['LONG','SHORT','READY · модель','PAPER'],[[
+      {text:Number.isFinite(e.long)?fmt(e.long)+'%':'—',tone:'up'},
+      {text:Number.isFinite(e.short)?fmt(e.short)+'%':'—',tone:'down'},
+      {text:e.ready===true?'так':e.ready===false?'ні':'—',tone:e.ready===true?'up':'unknown'},d.status||'—']]);
+    const l=e.sides?.['1']?.votes||{},r=e.sides?.['-1']?.votes||{};
+    const votes=[...new Set([...Object.keys(l),...Object.keys(r)])],half=Math.ceil(votes.length/2);
+    const vr=k=>k==null?['','','']:[k,status(l[k]),status(r[k])];
+    table('Умови голосування'+(Number.isFinite(threshold)?' · поріг '+threshold+'%':''),['Модуль','L','S','Модуль','L','S'],
+      votes.slice(0,half).map((k,i)=>[...vr(k),...vr(votes[i+half])]));
+    if(sc)table('Фактичний стан сетапу',['Система','Сімейство','Етап','Готовність'],
+      [[sc.strategy_id,sc.signal_family,sc.current_state,status(sc.watch_ready)]]);
+  }else if(name==='Five Elements'){
+    const keys=[['delta','Δ',m.delta],['volume','Обсяг',m.vol],['oi','OI',m.oi],['basis','Базис',m.basis],['stable','USDC',m.stable]];
+    table('Five Elements · локальні дані',['Фактор','Значення','Z'],keys.map(([key,title,raw])=>[title,['volume','stable'].includes(key)?absolute(raw,4):val(raw,4),val(m.z?.[key],2)]));
+    table('Покриття · не сигнал входу',['Числові фактори','Потік','PAPER'],[[
+      Number.isFinite(m.research_v2?.coverage)?m.research_v2.coverage+'/5':'—',d.entry_flow?.source||'—',d.status||'—']]);
+  }else if(name==='Waves'||name==='Mars'){
+    const frames=m.research_v2?.frames||{};
+    table(name+' · закриті таймфрейми',['TF',name==='Waves'?'Хвиля':'MA','Сигнал','Різниця'],
+      ['M1','M5','M15','H1','H4','D1'].map(k=>{const f=frames[k]||{},a=name==='Waves'?f.wave:f.ma;
+        return [k,val(a),val(f.signal),val(Number.isFinite(a)&&Number.isFinite(f.signal)?a-f.signal:null)];}));
+  }else if(name==='Advanced RSI'){
+    table('Advanced RSI · локальна M5',['RSI','MA','RSI − MA'],[[absolute(m.rsi),absolute(m.ma),val(m.hist)]]);
+  }else if(name==='Avenger'){
+    const price=d.price,avg=d.trend?.avg,vwap=d.vwap?.anchors?.D;
+    const dist=v=>Number.isFinite(v)&&v>0&&Number.isFinite(price)?100*(price-v)/v:null;
+    table('Avenger · дистанція від рівнів',['Рівень','Ціна','Відстань %'],
+      [['AVG 100',absolute(avg,5),val(dist(avg))],['D VWAP',absolute(vwap,5),val(dist(vwap))]]);
+  }else if(name==='Advanced Open Interest'){
+    const tag={LONG_ENTER:'Long Enter',SHORT_ENTER:'Short Enter',LONG_CLOSE:'Long Close',SHORT_CLOSE:'Short Close',NEUTRAL:'Нейтрально'}[m.tag]||'—';
+    table('OI · зміна між фактичними зрізами',['Ціна %','OI %','Стан'],
+      [[val(m.price_pct),val(m.oi_pct),m.valid?tag:'—']]);
+    table('Обсяг · свічкова оцінка',['Купівля','Продаж','Δ'],[[absolute(m.up,3),absolute(m.down,3),val(m.delta,3)]]);
+  }else if(name==='Channel'){
+    const ch=d.suite?.channel;
+    if(ch)table('Channel · закриті M15',['LOC','VAH','VAL','Пробій'],[[absolute(ch.LOC,5),absolute(ch.VAH,5),absolute(ch.VAL,5),({POTENTIAL:'можливий',CONFIRMED:'підтверджено',INSIDE:'всередині',CANCEL:'скасовано'})[ch.breakout]||'—']]);
+  }
 }
 function drawSuite(ctx,size){
   const d=visualRow,s=d?.suite;if(!s||!bars.length)return;
@@ -1571,14 +1761,42 @@ function drawSuite(ctx,size){
   if((layers.has('structure')||['Grid','ABC','Engine','Zen'].includes(indicatorChoice)||layers.has('trade'))&&chosen?.geometry){
     const g=chosen.geometry,pts=g.points||[];
     const shade='#80acd6';
-    if(pts.length&&indicatorChoice==='ABC')for(const price of g.targets||[])segment(pts.at(-1)[0],price,future,price,'#75c6b7',true);
-    if(pts.length&&indicatorChoice==='Grid')for(const price of g.grid||[])segment(pts[1][0],price,future,price,shade,true);
+    const marker=(price,start,text,color,dash=true)=>{
+      if(!Number.isFinite(price)||!Number.isFinite(start))return;
+      segment(start,price,future,price,color,dash);
+      const yy=y(price),xx=x(future);
+      if(valid(yy,xx)&&yy>=0&&yy<=size.height){ctx.fillStyle=color;ctx.font='10px sans-serif';ctx.fillText(text,Math.max(4,Math.min(size.width-92,xx-62)),yy-3);}
+    };
+    if(pts.length>=3&&indicatorChoice==='ABC'){
+      const b=pts[2],ratios=[1,1.272,1.618],targets=g.targets||[];
+      marker(b[1],b[0],'BASE 0.0',shade);
+      // Extra Fibonacci ratios are visual reference only, projected from
+      // already-selected X/A/B. They never enter the PAPER order plan.
+      const delta=pts[1][1]-pts[0][1];
+      if(Number.isFinite(delta)&&delta!==0){
+        for(const ratio of [.146,.236,.382,.5,.618,.65,.786])marker(b[1]+delta*ratio,b[0],'ABC '+ratio,'#86a9c8');
+        box(b[0],future,Math.min(b[1]+delta*.618,b[1]+delta*.65),Math.max(b[1]+delta*.618,b[1]+delta*.65),'#e8be60','Golden Pocket · довідк.','36');
+      }
+      targets.forEach((price,i)=>marker(price,b[0],'ABC '+(ratios[i]??'ціль'),'#75c6b7'));
+      if(targets.length>=2&&targets.slice(0,2).every(Number.isFinite))box(b[0],future,Math.min(...targets.slice(0,2)),Math.max(...targets.slice(0,2)),'#58bca3','Цільова проєкція','24');
+    }
+    if(pts.length>=2&&indicatorChoice==='Grid'){
+      const grid=g.grid||[],ratios=[.382,.5,.618],A=pts[1],X=pts[0];
+      grid.forEach((price,i)=>marker(price,A[0],'Grid '+(ratios[i]??'рівень'),shade));
+      const delta=A[1]-X[1];
+      if(Number.isFinite(delta)&&delta!==0&&grid.length>=3&&Number.isFinite(grid[2])){
+        const ref65=A[1]-delta*.65;
+        marker(ref65,A[0],'Grid .65 · довідк.','#e8be60');
+        box(A[0],future,Math.min(grid[2],ref65),Math.max(grid[2],ref65),'#e8be60','Golden Pocket · довідк.','36');
+      }
+    }
     for(let i=1;i<pts.length;i++)segment(pts[i-1][0],pts[i-1][1],pts[i][0],pts[i][1],shade);
     for(const [t,v,k] of pts){const a=x(t),b=y(v);if(valid(a,b)){ctx.fillStyle=shade;ctx.font='11px sans-serif';ctx.fillText(k,a+4,b-5);}}
-    if(g.grid?.length&&pts.length>=2){
-      const pocket=g.grid.slice(1),pivotTime=pts[1][0],targetTime=(pts[2]||pts[1])[0];
+    if(!['Grid','ABC'].includes(indicatorChoice)&&g.grid?.length>=2&&pts.length>=2){
+      const pocket=g.grid.slice(1),pivotTime=pts[1][0];
       box(pivotTime,future,Math.min(...pocket),Math.max(...pocket),'#3b82f6','Зона відкату','2e');
     }
+
   }
   function ribbon(t0,t1,lo,hi,shade){
     const a=x(t0),b=x(t1),c=y(lo[0]),e=y(hi[0]),f=y(lo[1]),g=y(hi[1]);
@@ -1606,13 +1824,38 @@ function drawSuite(ctx,size){
       ctx.fillStyle='#c4dbf1';ctx.beginPath();ctx.arc(a,b,2.4,0,2*Math.PI);ctx.fill();ctx.fillText(anchor[2],a+4,b-6);
     }
   }
+  if(layers.has('channel')||['Channel','Grid'].includes(indicatorChoice)){
+    const cutoff=Math.min(state.updated,s.chart_asof??state.updated);
+    const pivots=displayPivots(visual.tail?.M15,cutoff).slice(-14);
+    const anchors=new Set(envelope&&s.channel?[envelope.start,envelope.second]:[]);
+    for(const p of pivots){
+      if(anchors.has(p.time)&&indicatorChoice==='Channel')continue;
+      const a=x(p.time),b=y(p.price);
+      if(!valid(a,b)||a<0||a>size.width||b<0||b>size.height)continue;
+      ctx.fillStyle=p.tag.startsWith('H')?'#72d5bb':'#ef94a7';
+      ctx.font='10px sans-serif';ctx.fillText(p.tag,a+3,b+(p.high?-8:12));
+    }
+    if(envelope&&s.channel&&['POTENTIAL','CONFIRMED'].includes(s.channel.breakout)&&[1,-1].includes(s.channel.side)){
+      const t=envelope.end,candle=(visual.tail?.M15||[]).find(b=>b[0]===t&&b[0]+900<=cutoff);
+      if(candle){
+        const side=s.channel.side,a=x(t),v=y(side>0?candle[2]:candle[3]);
+        const b=v+(side>0?-10:10),confirmed=s.channel.breakout==='CONFIRMED';
+        if(valid(a,b)&&a>=0&&a<=size.width&&b>=5&&b<=size.height-5){
+          ctx.strokeStyle=ctx.fillStyle=side>0?'#51dbaf':'#f06b86';ctx.lineWidth=1.3;
+          ctx.beginPath();ctx.moveTo(a,b-5*side);ctx.lineTo(a-5,b+5*side);ctx.lineTo(a+5,b+5*side);ctx.closePath();
+          if(confirmed)ctx.fill();else{ctx.setLineDash([2,2]);ctx.stroke();ctx.setLineDash([]);}
+          ctx.font='10px sans-serif';ctx.fillText(confirmed?'Пробій':'Можливий',a+7,b+(side>0?-3:9));
+        }
+      }
+    }
+  }
   for(const [a,va,b,vb,confirmed,side,hidden] of visual.divergences?.[indicatorChoice]||[]){
     if(confirmed>state.updated)continue;
     const color=side>0?'#64ceab':'#f38aa1';
     segment(a,va,b,vb,color,hidden);
     const q=x(b),r=y(vb);if(!valid(q,r))continue;
     ctx.beginPath();ctx.arc(q,r,2.3,0,2*Math.PI);ctx.fillStyle=color;ctx.fill();
-    ctx.fillText(hidden?'Прихована':'Дивергенція',q+5,r-6);
+    ctx.fillText(hidden?'H':'R',q+5,r-6);
   }
   // H1 values are known only at the hourly close. Never place one at
   // the opening minute of that hour on an intraday chart.
@@ -1740,7 +1983,7 @@ function redrawLayers(){
 }
 const kyiv=new Intl.DateTimeFormat('uk-UA',{timeZone:'Europe/Kyiv',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
 const kyivDay=new Intl.DateTimeFormat('uk-UA',{timeZone:'Europe/Kyiv',day:'2-digit',month:'2-digit'});
-let paintedMarkerState,paintedTrade,paintedBar,markers,chart,series,drawnKey,drawnState,priceLines=[],rangeLevels=[],lastBar,hover,hasHistory=false;
+let paintedMarkerState,paintedTrade,paintedBar,paintedIndicator,markers,chart,series,drawnKey,drawnState,priceLines=[],rangeLevels=[],lastBar,hover,hasHistory=false;
 const candle=([time,open,high,low,close])=>({time,open,high,low,close});
 function info(b){
   const display=x=>fmt(x,Math.min(10,(useHA?2:0)+Math.ceil(-Math.log10(state?.rows?.[selected]?.quote?.tick||.0001))));
@@ -1756,7 +1999,7 @@ function mount(){
   const L=LightweightCharts;
   $('ms-chart').textContent='';
   chart=L.createChart($('ms-chart'),{
-    autoSize:true,layout:{background:{type:L.ColorType.Solid,color:'#101622'},textColor:'#abb5ce',fontSize:12},
+    autoSize:true,layout:{background:{type:L.ColorType.Solid,color:'#090b10'},textColor:'#abb5ce',fontSize:12},
     grid:{vertLines:{color:'#171f2d'},horzLines:{color:'#202938'}},
     rightPriceScale:{minimumWidth:85,alignLabels:true,scaleMargins:{top:.15,bottom:.14},borderColor:'#343b52'},
     timeScale:{timeVisible:true,secondsVisible:false,rightOffset:12,barSpacing:11,borderColor:'#343b52',
@@ -1796,13 +2039,14 @@ function paint(history=false,overlayOnly=false){
   if(refresh){
     const tick=d.quote?.tick||.0001;
     series.applyOptions({priceFormat:{type:'price',minMove:tick,precision:Math.max(0,Math.ceil(-Math.log10(tick)))}});
-    const p=state.positions[selected]||(d.status==='READY'?{...d,entry:d.price}:null);
+    const p=state.positions[selected]||null;
     const {lines:list,areas}=levelSet(d,p);
     visualRow=d;visualPosition=p;
     // Only scale to actual visible candles and active trade geometry. Distant
     // reference levels should not flatten all candles.
     zones=areas.filter(a=>!a.title.startsWith('FVG '));
-    rangeLevels=p&&layers.has('trade')?[p.entry,p.sl,p.tp].filter(Number.isFinite):[];
+    const rangePlan=p||(d.status==='READY'?chartPlan(d,null):null);
+    rangeLevels=rangePlan&&layers.has('trade')?[rangePlan.entry,rangePlan.sl,rangePlan.tp].filter(Number.isFinite):[];
     const note=$('setup-caption');
     const candidate=chartPlan(d,p);
     if(note)note.textContent=layers.has('trade')&&candidate?[
@@ -1819,15 +2063,16 @@ function paint(history=false,overlayOnly=false){
       if(showChannel)caption.push(ch&&d.suite?.visual?.channel?
         'M15 · межі за тінями · VA 70% · LOC '+fmt(ch.LOC)+' · пунктир від кінця вибірки · '+({INSIDE:'у зоні',CONFIRMED:'пробій підтверджено',CANCEL:'пробій скасовано',POTENTIAL:'можливий пробій'}[ch.breakout]||''):
         'M15 · немає підтвердженої пари опор');
-      if(['Grid','ABC'].includes(indicatorChoice)&&!candidate?.geometry)caption.push('немає підтвердженої геометрії');
+      if(['Grid','ABC'].includes(indicatorChoice))caption.push(candidate?.geometry?'Fibonacci · довідкова розмітка, не SL/TP':'немає підтвердженої геометрії');
       if(indicatorChoice==='Channel'&&d.suite?.channel?.Ditch)caption.push('Ditch '+d.suite.channel.Ditch.map(x=>fmt(x)).join('–'));
+      if(indicatorChoice==='Channel')caption.push('△ можливий / ▲ підтверджений · HH/HL/LH/LL · біни обсягу каналу недоступні');
       if(indicatorChoice==='Haze')caption.push('хмара +30 M5');
       if(indicatorChoice==='Golden Vein')caption.push('композит за H1 · ±1σ');
       if(indicatorChoice==='Doji'){
         const ok=m?.metrics?.research_v2?.confirmed;
         caption.push(!m?.metrics?.active?'немає активного Doji M5':ok?'Doji M5 · розворот Δ підтверджено':ok===false?'Doji M5 · без розвороту Δ':'Doji M5 · бракує угод');
       }
-      if(indicatorChoice==='Q')caption.push('одна модель RSI · стрілки перетину RSI та EMA 100');
+      if(indicatorChoice==='Q')caption.push('одна локальна модель RSI − 50 · EMA 100 · друга модель оригіналу недоступна');
       if(indicatorChoice==='Heavy Delta'){
         const names=['MA13','MA21','EMA50','EMA200'].filter(key=>d.suite.curves?.['Heavy '+key]?.length);
         if(names.length)caption.push('M5 · '+names.join(' / '));
@@ -1839,7 +2084,9 @@ function paint(history=false,overlayOnly=false){
         }
         if(!v?.total)caption.push('немає повної пари');
       }
-      if(indicatorChoice==='Advanced RSI')caption.push('мітки перетину в зонах 30/70');
+      if(indicatorChoice==='Advanced RSI')caption.push('ромби перетину в зонах 30/70 · R/H · гістограма RSI−MA');
+      if(indicatorChoice==='Mars')caption.push('MA−сигнал · трикутники перетину · R/H');
+      if(indicatorChoice==='Waves')caption.push('крайні зони ±53 · MoneyFlow оцінка M5');
       if(indicatorChoice==='Waves'&&m?.metrics?.mfi_change!=null)caption.push('Зміна MFI '+fmt(m.metrics.mfi_change,2));
       if(indicatorChoice==='Squeeze'&&m)caption.push('Базис Z і Δ угод Z · на час рішення',
         m.metrics.z_pair?.cross===1?'Базис перетнув Δ вгору':m.metrics.z_pair?.cross===-1?'Базис перетнув Δ вниз':
@@ -1865,6 +2112,7 @@ function paint(history=false,overlayOnly=false){
       if(useHA)caption.push('HA лише для свічок');
       cap.textContent=caption.join(' · ');
     }
+    refreshIndicatorContext(d);
     priceLines.forEach(l=>series.removePriceLine(l));
     priceLines=list.map(([price,title,color])=>{
       const isTrade=/^(ВХІД|SL|TP|План )/.test(title||'');
@@ -1900,15 +2148,15 @@ function paint(history=false,overlayOnly=false){
   }else if(!overlayOnly)series.update(lastBar);
   if(refresh||history===true||paintedBar!==lastBar.time)refreshOscillators(d);
   if(changed||(!hasHistory&&bars.length>1))home();
-  if(LightweightCharts.createSeriesMarkers&&(changed||history||paintedMarkerState!==state||paintedTrade!==layers.has('trade')||paintedBar!==lastBar.time)){
-    paintedMarkerState=state;paintedTrade=layers.has('trade');paintedBar=lastBar.time;
+  if(LightweightCharts.createSeriesMarkers&&(changed||history||paintedMarkerState!==state||paintedTrade!==layers.has('trade')||paintedBar!==lastBar.time||paintedIndicator!==indicatorChoice)){
+    paintedMarkerState=state;paintedTrade=layers.has('trade');paintedBar=lastBar.time;paintedIndicator=indicatorChoice;
     const p=state.positions[selected];
     const setup=!p?chartPlan(d,null):null;
     if(!markers)markers=LightweightCharts.createSeriesMarkers(series,[]);
     const marker=p||setup,at=p?.opened||(setup?.trigger_bar+60);
     const t=marker&&bars.findLast(b=>b[0]<=at&&at<b[0]+times[tf][1]);
     const marks=t&&layers.has('trade')?[{time:t[0],position:marker.side>0?'belowBar':'aboveBar',
-      shape:marker.side>0?'arrowUp':'arrowDown',color:marker.side>0?'#4dcba5':'#eb788a',
+      shape:p&&indicatorChoice==='Engine'?'square':marker.side>0?'arrowUp':'arrowDown',color:marker.side>0?'#4dcba5':'#eb788a',
       text:direction(marker.side)+' '+(p?.signal?.family||setup?.family||'')+(p?'':' · план')}]:[];
     if(layers.has('trade'))for(const item of state.exits||[]){
       if(item.symbol!==selected)continue;
@@ -1971,7 +2219,7 @@ function connect(force=false){
     chart?.clearCrosshairPosition?.();clearPanes();visualRow=visualPosition=drawnKey=drawnState=null;zones=[];rangeLevels=[];
     markers?.setMarkers([]);priceLines.forEach(l=>series.removePriceLine(l));priceLines=[];
     if(realPriceLine){series.removePriceLine(realPriceLine);realPriceLine=null;}
-    for(const id of ['pane-values','indicator-caption','setup-caption'])if($(id))$(id).textContent='';
+    for(const id of ['pane-values','indicator-caption','setup-caption','indicator-context'])if($(id))$(id).textContent='';
     if(series)series.setData([]);$('ohlc').textContent='Завантажуємо свічки…';
   }
   liveKey=key;
