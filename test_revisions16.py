@@ -1,0 +1,23 @@
+import os
+from types import SimpleNamespace
+from unittest import TestCase
+from unittest.mock import patch
+from zenalgo_audit import research
+from test_core9b_funding_chronology import Q
+
+
+class Revisions(TestCase):
+    def test_invalid_then_valid(self):
+        for flag in ('1','0'):
+            st={}
+            for t,reason in [(150,'NO_TAPE'),(151,'NO_TAPE'),(160,None),(161,None)]:
+                a=dict(id='x',trigger=60,system='Starter',family='f',side=1,sl=98,tp=108,
+                       reason=reason,stage='MARKET_DATA' if reason else 'RISK',session='x',regime='x')
+                with patch.dict(os.environ,MOON_RESEARCH_REVISIONS_ENABLED=flag),patch('zenalgo_audit.lifecycle',return_value=[a]):
+                    research(st,{'X':dict(quote=Q)},{'X':[]},SimpleNamespace(now=t))
+            audit=st['research']
+            self.assertEqual(len(audit['open']),int(flag))
+            self.assertEqual(len(audit['recent']),1+int(flag))
+            if flag=='1':
+                self.assertEqual(audit['recent'][-1]['revision'],'REVISED')
+                self.assertEqual(audit['open']['X/Starter']['opened'],160)
