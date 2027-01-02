@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 import subprocess
 import time
+import sys
 
 NAMES=('BLOCK_SHORT_BTC_UP','BLOCK_SHORT_LONG_CLOSE','REQUIRE_CONFIRMED_M1_DELTA')
 
@@ -23,12 +24,23 @@ def refresh():
         stamps.append(int(datetime.datetime.fromisoformat(row['updated_at'].replace('Z','+00:00')).timestamp()))
     tmp=Path('moon-desired.tmp')
     tmp.write_text(json.dumps(dict(flags=flags,updated_at=max(stamps),observed_at=start)))
-    os.replace(tmp,'moon-desired.json')
+    os.replace(tmp,Path('moon-desired.json'))
+
+
+def observe():
+    try:
+        refresh()
+        return True
+    except (OSError,subprocess.SubprocessError,ValueError,KeyError,TypeError,AttributeError):
+        Path('moon-desired.json').unlink(missing_ok=True)
+        return False
 
 
 if __name__=='__main__':
-    try:
-        refresh()
-    except (OSError,subprocess.SubprocessError,ValueError,KeyError,TypeError,AttributeError):
-        Path('moon-desired.json').unlink(missing_ok=True)
+    if sys.argv[1:]==['--watch']:
+        # Background process is job-scoped and has no access to the ledger writer.
+        for _ in range(350):
+            observe()
+            time.sleep(60)
+    elif not observe():
         raise SystemExit('desired configuration unavailable')
