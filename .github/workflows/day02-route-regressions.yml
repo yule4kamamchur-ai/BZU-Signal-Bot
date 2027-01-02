@@ -1,0 +1,30 @@
+name: MOON exact route receipts
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'research/core17/regression_day02_route.py'
+      - 'zenalgo_timeline.py'
+      - '.github/workflows/day02-route-regressions.yml'
+permissions:
+  contents: read
+jobs:
+  exact-case-check:
+    if: github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Fetch only pinned commits from this repository
+        run: |
+          set -euo pipefail
+          # The script prints only hard-coded full commit SHAs.
+          mapfile -t refs < <(python3 -B research/core17/regression_day02_route.py --refs)
+          for ref in "${refs[@]}"; do
+            [[ "$ref" =~ ^[0-9a-f]{40}$ ]]
+          done
+          git fetch --quiet --no-tags --depth=1 origin "${refs[@]}"
+      - name: Exact route IDs and original causal receipts (offline)
+        run: python3 -B research/core17/regression_day02_route.py
