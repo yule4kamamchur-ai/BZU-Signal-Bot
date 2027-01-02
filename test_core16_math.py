@@ -126,3 +126,67 @@ class Bounds(unittest.TestCase):
                 self.assertEqual(ref.price_side(px+s*tick,mid,tick),s)
         self.assertIsNone(ref.price_side(1,1,0))
         self.assertIsNone(ref.price_side(1,1,1e-16))
+
+
+    def test_finite_and_chronological_input_is_unknown(self):
+        bars=fixture()
+        for bad in (float('nan'),float('inf'),-float('inf'),10**1000,True):
+            for field in ("o","h","l","c","v"):
+                with self.subTest(bad=str(bad)[:30],field=field):
+                    row=[*bars[:50],replace(bars[50],**{field:bad}),*bars[51:]]
+                    self.assertIsNone(ref.indicators(row))
+                    self.assertEqual(ref.divergences(row,[0.]*len(row)),
+                                     {"regular":None,"hidden":None})
+                    self.assertIsNone(ref.slope(row))
+            self.assertIsNone(ref.price_side(bad,1,.1))
+            self.assertIsNone(ref.price_side(1,bad,.1))
+            self.assertIsNone(ref.price_side(1,1,bad))
+            self.assertIsNone(ref.zscore(bad,list(range(30))))
+            prior=list(range(30));prior[12]=bad
+            self.assertIsNone(ref.zscore(32,prior))
+            values=[0.]*len(bars);values[50]=bad
+            self.assertEqual(ref.divergences(bars,values),{"regular":None,"hidden":None})
+        for row in (bars[:50]+bars[51:],bars[:50]+[bars[49]]+bars[50:],
+                    bars[:50]+[bars[51],bars[50]]+bars[52:]):
+            self.assertEqual(ref.divergences(row,[0.]*len(row),seconds=300),
+                             {"regular":None,"hidden":None})
+            self.assertIsNone(ref.slope(row,seconds=300))
+        self.assertIsNone(ref.zscore(1e308,[1e308]*30))
+        self.assertIsNone(ref.zscore(2,[-1e308,1e308]*15))
+        huge=[Bar(x.t,1e308,1e308,1e308,1e308,1e308) for x in bars]
+        self.assertIsNone(ref.indicators(huge))
+
+    def test_explicit_cutoff_and_prefix_length_not_convergence(self):
+        bars=fixture()
+        cutoff=bars[-1].t+300
+        original=ref.indicators(bars,cutoff=cutoff)
+        self.assertIsNotNone(original)
+        self.assertIsNone(ref.indicators(bars,cutoff=cutoff-1))
+        after=bars+[replace(bars[-1],t=bars[-1].t+300)]
+        self.assertIsNone(ref.indicators(after,cutoff=cutoff))
+        self.assertEqual(ref.indicators([b for b in after if b.t+300<=cutoff],
+                                        cutoff=cutoff),original)
+        self.assertIsNone(ref.indicators(bars[-41:],cutoff=cutoff))
+        self.assertLess(ref.indicators(bars[-42:],cutoff=cutoff)["ema"],0)
+        self.assertGreater(original["ema"],0)
+        self.assertEqual(ref.divergences(after,[0.]*len(after),seconds=300,cutoff=cutoff),
+                         {"regular":None,"hidden":None})
+        self.assertIsNone(ref.slope(after,seconds=300,cutoff=cutoff))
+
+    def test_subnormal_product_cannot_erase_an_actual_conflict(self):
+        # Both signs present. Multiplying dx and dy at this scale underflows
+        # to signed zero, despite individually representable differences.
+        for name,direction in (("regular",1),("hidden",-1)):
+            bars=flat()
+            bars[4]=replace(bars[4],h=104)
+            bars[5]=replace(bars[5],l=96)
+            bars[12]=replace(bars[12],h=104+direction)
+            bars[13]=replace(bars[13],l=96-direction)
+            values=[0]*17
+            values[12]=-direction;values[13]=direction
+            def scale(row):
+                return [Bar(b.t,b.o*1e-200,b.h*1e-200,b.l*1e-200,b.c*1e-200,b.v) for b in row]
+            for row,v in ((bars,values),(mirror(bars),[-x for x in values])):
+                scaled=scale(row);vv=[x*1e-200 for x in v]
+                self.assertEqual(suite.divergence(scaled,vv)[name],-1)
+                self.assertEqual(ref.divergences(scaled,vv)[name],"CONFLICT")
