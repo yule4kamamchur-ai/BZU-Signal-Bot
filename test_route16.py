@@ -140,3 +140,25 @@ class Routes(TestCase):
             account(st,rows,120)
             self.assertFalse(any(r['owner_evaluation_id'] for r in st['execution_audit']['recent']))
             self.assertEqual(st['execution_audit']['recent'][1]['reason'],'OWNER_RECEIPT_UNCONFIRMED')
+
+    def test_cycle_on_off_economics_and_requests(self):
+        from copy import deepcopy
+        from zenalgo import cycle,fresh
+        from zenalgo_fixture import Fixture
+        from zenalgo_defensive import FLAG_NAMES
+        def run(flag):
+            st=fresh()
+            evidence=[]
+            with patch.dict(os.environ,dict.fromkeys(FLAG_NAMES,'0')|{'MOON_ROUTE_RECEIPTS_ENABLED':flag}):
+                for index in range(2):
+                    feed=Fixture(st['updated']+120) if index else Fixture()
+                    with patch.object(feed,'request',wraps=feed.request) as calls:
+                        st=cycle(st,feed)
+                        evidence.append((deepcopy(calls.call_args_list),
+                                         st['health']['requests'],st['health']['http429']))
+            return st,evidence
+        off,a=run('0')
+        on,b=run('1')
+        self.assertEqual(a,b)
+        for field in ('closed','positions','used','stats','scenarios','measurements','prior'):
+            self.assertEqual(off.get(field),on.get(field),field)
