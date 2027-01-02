@@ -233,6 +233,34 @@
     if(tradeNotices.length)paintTradePulses();
   }
 
+  // Advisory quote receipt, never a fill or a trade decision.
+  function positionReviewFields(pos,now=Date.now()/1000){
+    const r=pos?.position_review,p=r?.price;
+    if(r?.schema!==2||!p)return [];
+    const status={NORMAL_PRICE:'Звичайний рух / відкат',WEAKENING_PRICE:'Ослаблення за ціною',
+      HIGH_STOP_RISK:'Високий ризик SL',CRITICAL_STOP:'Критично: біля SL',STOP_TOUCHED:'Котирування торкнулося SL',
+      PROTECTED:'Захисний SL активний',PROTECTED_STOP_NEAR:'Біля захисного SL',
+      PROTECTED_STOP_TOUCHED:'Котирування торкнулося захисного SL',UNKNOWN:'Немає підтвердженої ціни'};
+    const missing={QUOTE_MISSING:'немає BBO',QUOTE_INVALID:'некоректний BBO',QUOTE_PRE_ENTRY:'котирування до входу',
+      QUOTE_STALE:'застарілий BBO',POSITION_GEOMETRY_UNKNOWN:'немає геометрії',
+      STRUCTURE_DATA:'неповні дані структури',THESIS_GEOMETRY_CONFLICT:'суперечність межі інвалідації',TAPE_LOW_COUNT:'мало угод у M1',
+      TAPE_COVERAGE:'неповне покриття угод',TAPE_SOURCE_DISAGREEMENT:'розбіжність стрічки',
+      TAPE_CONFLICT_ID:'конфлікт ID угод',TAPE_AMBIGUOUS:'невизначений Δ',
+      TAPE_UNVERIFIED:'непідтверджена стрічка',TAPE_TIME:'стрічка не відповідає часу',
+      OI_MISSING:'немає OI',OI_SNAPSHOT_MISMATCH:'OI не відповідає знімку ціни',OI_VOTE_MISSING:'немає підтвердження Δ/OI'};
+    const validTime=Number.isFinite(p.exchange_at)&&Number.isFinite(now)&&now>=p.exchange_at;
+    const age=validTime?now-p.exchange_at:null;
+    const out=[['Оцінка ціни · останній знімок',age===null||age>90?'Дані несвіжі':(status[p.status]||status.UNKNOWN)]];
+    if(age!==null)out.push(['Вік котирування',Math.floor(age)+' с']);
+    if(age!==null&&age<=90&&p.status!=='UNKNOWN'){
+      if(Number.isFinite(p.stop_distance_pct))out.push(['Відстань до чинного SL',fmt(p.stop_distance_pct,2)+'%']);
+      if(Number.isFinite(p.net_r))out.push(['Оцінка чистого R',fmt(p.net_r,2)+' R']);
+      if(p.zone_breached===true)out.push(['Зона входу','Ціна поза зоною · не доказ розвороту']);
+    }
+    if(r.missing?.length)out.push(['Бракує підтвердження',r.missing.map(x=>missing[x]||'невідоме джерело').join(' · ')]);
+    return out;
+  }
+
   function renderSelectedPanel(chosen, decision, updateChart=true){
     const keep=$('details')?.open,keepSystems=$('systems')?.open;
     renderHighlight(chosen,decision);
@@ -342,6 +370,7 @@
         view.push(['Стан гіпотези',healthUA[pos.health]||'Бракує даних'],['Підстава входу',[pos.signal?.system,pos.signal?.family,pos.entry_thesis?.entry_zone?.name].filter(Boolean).join(' · ')],
           ['Результат',fmt(pos.unrealized,3)+' USDT · '+fmt(pos.unrealized/pos.risk,2)+' R']);
         if(pos.health_reasons?.length)view.push(['Причини',pos.health_reasons.map(k=>why[k]||k).join(' · ')]);
+        view.push(...positionReviewFields(pos));
       }else view.push(['Виконання',explain(row).filter(Boolean).join(' · ')]);
       $('ms-highlight').insertAdjacentHTML('beforeend','<section id="moon-thesis">'+fields(view)+'</section>');
     }
