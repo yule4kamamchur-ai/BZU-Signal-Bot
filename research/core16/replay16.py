@@ -37,12 +37,14 @@ def replay(p, event, quotes, funding, *, max_age_ms, trail=None):
     if not (0 < l <= min(o,c) <= max(o,c) <= h) or (out["mode"] == "FAST" and l != h):
         return fail("PRICE")
     if (not all(numeric(p.get(k)) and p[k]>0 for k in ("qty","entry","risk","sl","tp"))
-            or p.get("side") not in (-1,1) or not numeric(p.get("entry_fee"))
+            or type(p.get("side")) is not int or p.get("side") not in (-1,1) or not numeric(p.get("entry_fee"))
             or p["entry_fee"]<0 or p.get("stop_reason") not in ("STOP","BE_STOP","PROFIT_LOCK_STOP")
             or p["side"]*(p["tp"]-p["sl"])<=0):
         return fail("POSITION")
     def bound(x):
-        return (x and x.get("symbol")==p["symbol"] and x.get("source")
+        return (isinstance(x,dict) and x.get("symbol")==p["symbol"]
+                and isinstance(x.get("source"),str)
+                and x["source"].strip().upper() not in ("","UNKNOWN","NONE","NULL","N/A","PROXY")
                 and clock(x.get("exchange_ms")) and clock(x.get("received_ms"))
                 and x["exchange_ms"] <= x["received_ms"] <= at)
     valid = [q for q in quotes if bound(q) and at-q["exchange_ms"] <= max_age_ms]

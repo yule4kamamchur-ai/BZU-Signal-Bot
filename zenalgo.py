@@ -173,6 +173,8 @@ def cycle(state, feed, manual=None, *, handoff=False, report_flags=None):
         frame["market_breadth"]=dict(returns=returns,moni=moni)
 
         prior=state['prior'].get(k)
+        if os.getenv("MOON_PROFILE_PREFIX_CHECK_ENABLED")=="1" and not isinstance(state["profiles"].get(k),dict):
+            state["profiles"][k]={}
         d = analyze(bars,q,prior,market,state["profiles"].setdefault(k,{}),spot,tape,frame)
         state["prior"][k] = dict(price=q["price"],oi=q["oi"],ts=feed.now)
         d["quote"] = q

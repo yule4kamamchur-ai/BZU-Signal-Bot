@@ -21,6 +21,14 @@ class Replay(unittest.TestCase):
     def simulate(self, *extra, **event):
         return replay(self.p,dict(self.e,**event),[self.q,*extra],self.f,max_age_ms=20)
 
+    def test_unknown_source_and_boolean_side(self):
+        self.p["side"]=True
+        self.assertEqual(self.simulate()["status"],"UNKNOWN")
+        self.p["side"]=1
+        for source in ("UNKNOWN"," ",False):
+            self.q["source"]=source
+            self.assertEqual(self.simulate()["status"],"UNKNOWN")
+
     def test_future_spread(self):
         for side in (1,-1):
             self.p.update(side=side,sl=100-5*side,tp=100+5*side)
