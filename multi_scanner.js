@@ -54,7 +54,7 @@
     const a=item.sizing;
     if(!a)return null;
     return {allocation:a.margin_usdt,notional:a.position_usdt.toFixed(2),effLev:a.leverage,
-      riskUsd:a.risk_usdt.toFixed(2),profitUsd:a.reward_usdt.toFixed(2),netTarget:true};
+      riskUsd:a.risk_usdt.toFixed(2),profitUsd:Number.isFinite(a.reward_usdt)?a.reward_usdt.toFixed(2):null,netTarget:true};
   }
   function decisionView(item,stale){
     const d=latestData.zen.rows[item.symbol], open=item.status==='IN_TRADE', side=item.side;
@@ -166,7 +166,7 @@
         <div${sz.marginUsd!=null?` title="Маржа ${escapeHtml(sz.marginUsd)} USDT"`:''}><small>ПОЗИЦІЯ</small><strong>${sz.notional} USDT</strong></div>
         <div${sz.contractLev?` title="Контрактне плече: ${escapeHtml(String(sz.contractLev))}×"`: ''}><small>ПЛЕЧЕ${sz.allocation>0?' / '+Number(sz.allocation).toFixed(0)+' USDT':''}</small><strong>${sz.effLev!=null?sz.effLev+'×':'—'}</strong>${sz.marginUsd!=null?`<small>Маржа: ${sz.marginUsd} USDT · ${sz.contractLev?'контракт '+sz.contractLev+'×':''}</small>`:''}</div>
         <div><small>${sz.netTarget?'ПОЧ. РИЗИК З ВИТРАТАМИ':'ПОЧАТКОВИЙ РИЗИК'}</small><strong class="ms-dn">−${sz.riskUsd} USDT</strong></div>
-        <div><small>${sz.netTarget?'ЧИСТИЙ ПОТЕНЦІАЛ TP':'ВАЛОВИЙ TP'}</small><strong class="ms-up">+${sz.profitUsd} USDT</strong></div>
+        <div><small>${sz.netTarget?'ЧИСТИЙ ПОТЕНЦІАЛ TP':'ВАЛОВИЙ TP'}</small><strong class="ms-up">${sz.profitUsd==null?'—':'+'+sz.profitUsd+' USDT'}</strong></div>
       </div>` : ''}
     `;
   }
@@ -903,6 +903,14 @@
     }
   }
 
+  function plannedRewardLabel(row){
+    const sizing=row?.sizing;
+    if(sizing?.reward_basis==='ENTRY_PLAN'&&Number.isFinite(sizing.reward_usdt))
+      return 'План TP на вході: +'+sizing.reward_usdt.toFixed(2)+' USDT';
+    if(sizing?.reward_basis==='UNKNOWN_ENTRY_PLAN')return 'План TP на вході: —';
+    return null;
+  }
+
   function renderHistoryModal(now=Date.now()) {
     const tbody = $('ms-history-rows');
     const kpis = $('ms-history-kpis');
@@ -959,6 +967,7 @@
 
     tbody.innerHTML = rows.map((r) => {
       const tick = r.tick;
+      const plannedReward=plannedRewardLabel(r);
       const usd = Number(r.net_usd || 0);
       const nr = Number(r.net_r || 0);
       const resCls = usd > 0 ? 'ms-up' : usd < 0 ? 'ms-dn' : '';
@@ -981,7 +990,7 @@
           <td><strong>${r.closed_kyiv || '—'}</strong>${r.opened_kyiv ? `<small>відкр. ${r.opened_kyiv}</small>` : ''}</td>
           <td><strong>${r.label || r.symbol}</strong> · <span class="${sideCls}">${r.side_ua || (r.side === 1 ? 'LONG ↑' : 'SHORT ↓')}</span><small>${setupTxt}${r.tp1_hit ? ` · ⚡ TP1 ${Math.round(100*Number(r.partial_pct ?? .5))}%` : ''}</small></td>
           <td class="ms-num">${fmtPrice(r.entry, tick)} → ${fmtPrice(r.exit, tick)}</td>
-          <td class="ms-num ${resCls}"><strong>${fmtSigned(usd)} USDT</strong><small>${fmtSigned(nr)} R</small></td>
+          <td class="ms-num ${resCls}"><strong>${fmtSigned(usd)} USDT</strong><small>${fmtSigned(nr)} R</small>${plannedReward==null?'':'<small>'+escapeHtml(plannedReward)+'</small>'}</td>
           <td><span class="ms-reason-pill ${pillCls}">${escapeHtml(reasonTxt)}</span><small class="ms-close-origin">${isManualOrigin ? 'Закрито вручну людиною' + (r.manual_actor ? ' (' + escapeHtml(r.manual_actor) + ')' : '') : 'Закрито ботом'}</small>${stopAudit}${touchAudit}${processedAudit}</td>
         </tr>
       `;

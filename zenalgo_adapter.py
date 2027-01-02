@@ -1,7 +1,14 @@
 """Read-only BZU dashboard projection. Never used as input to the ledger."""
+import os
 from datetime import datetime
 from zoneinfo import ZoneInfo
 from zenalgo_engine import exit_value
+
+
+def entry_reward(p):
+    risk,rr=p.get("risk"),p.get("net_rr")
+    if all(type(x) in (float,int) and 0<x<=1e150 for x in (risk,rr)):
+        return risk*rr
 
 
 def export(s):
@@ -13,7 +20,10 @@ def export(s):
         q = s["rows"][p["symbol"]]["quote"]
         sizing = dict(position_usdt=p["entry"]*p["qty"], leverage=p["leverage"],
                       margin_usdt=p["margin"], risk_usdt=p["risk"],
-                      reward_usdt=exit_value(p,p["tp"],q)[2])
+                      reward_usdt=entry_reward(p) if "closed" in p and os.getenv("MOON_ENTRY_REWARD_ENABLED")=="1"
+                      else exit_value(p,p["tp"],q)[2])
+        if "closed" in p and os.getenv("MOON_ENTRY_REWARD_ENABLED")=="1":
+            sizing["reward_basis"]="ENTRY_PLAN" if sizing["reward_usdt"] is not None else "UNKNOWN_ENTRY_PLAN"
         return dict(symbol=p["symbol"],short=p["symbol"].split("_")[0],side=p["side"],
                     entry=p["entry"],stop=p["sl"],tp=p["tp"],target=p["tp"],
                     tick=q["tick"],opened_ts=p["opened"]*1000,phase="OPEN",sizing=sizing,

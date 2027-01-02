@@ -157,3 +157,12 @@ setImmediate(async()=>{
   assert.equal(JSON.stringify(rows),original,'history filter cannot mutate actual records');
   console.log('CORE9B history epoch and archive OK');
 }
+
+{
+  const plan=vm.runInNewContext('('+src.slice(src.indexOf('function plannedRewardLabel('),src.indexOf('function renderHistoryModal('))+')');
+  assert.equal(plan({sizing:{reward_basis:'ENTRY_PLAN',reward_usdt:5.18}}),'План TP на вході: +5.18 USDT');
+  assert.equal(plan({sizing:{reward_basis:'UNKNOWN_ENTRY_PLAN',reward_usdt:null}}),'План TP на вході: —');
+  assert.equal(plan({sizing:{reward_usdt:5.18}}),null);
+  assert.equal(plan({sizing:{reward_basis:'ENTRY_PLAN',reward_usdt:null}}),null);
+  console.log('Historical planned TP labeled separately from actual result; legacy unproven hidden');
+}
