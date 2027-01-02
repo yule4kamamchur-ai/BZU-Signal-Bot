@@ -154,7 +154,7 @@ class Routes(TestCase):
                     feed=Fixture(st['updated']+120) if index else Fixture()
                     with patch.object(feed,'request',wraps=feed.request) as calls:
                         st=cycle(st,feed)
-                        evidence.append((deepcopy(calls.call_args_list),
+                        evidence.append(([(deepcopy(call.args),deepcopy(call.kwargs)) for call in calls.call_args_list],
                                          st['health']['requests'],st['health']['http429']))
             return st,evidence
         off,a=run('0')
