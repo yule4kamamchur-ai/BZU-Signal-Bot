@@ -21,3 +21,16 @@ class Revisions(TestCase):
             if flag=='1':
                 self.assertEqual(audit['recent'][-1]['revision'],'REVISED')
                 self.assertEqual(audit['open']['X/Starter']['opened'],160)
+
+    def test_rollback_cannot_fetch_for_revision(self):
+        from zenalgo_delta import Bar
+        st={}
+        for t,reason in [(3380,'NO_TAPE'),(3500,None)]:
+            a=dict(id='x',trigger=3300,system='Starter',family='f',side=1,sl=98,tp=108,
+                   reason=reason,stage='MARKET_DATA' if reason else 'RISK',session='x',regime='x')
+            with patch.dict(os.environ,MOON_RESEARCH_REVISIONS_ENABLED='1'),patch('zenalgo_audit.lifecycle',return_value=[a]):
+                research(st,{'X':dict(quote=Q)},{'X':[]},SimpleNamespace(now=t))
+        with patch.dict(os.environ,MOON_RESEARCH_REVISIONS_ENABLED='0'):
+            research(st,{'X':dict(quote=Q)},{'X':[Bar(3540,100,100,100,100,1)]},SimpleNamespace(now=3620))
+        self.assertFalse(st['research']['open'])
+        self.assertEqual(st['research']['counts']['Starter']['incomplete'],1)
