@@ -22,6 +22,7 @@ env:
   REQUIRE_CONFIRMED_M1_DELTA: ${{ (vars.REQUIRE_CONFIRMED_M1_DELTA == '1' || vars.REQUIRE_CONFIRMED_M1_DELTA == 'true') && '1' || '0' }}
   BLOCK_SHORT_LONG_CLOSE: ${{ (vars.BLOCK_SHORT_LONG_CLOSE == '1' || vars.BLOCK_SHORT_LONG_CLOSE == 'true') && '1' || '0' }}
   BLOCK_SHORT_BTC_UP: ${{ (vars.BLOCK_SHORT_BTC_UP == '1' || vars.BLOCK_SHORT_BTC_UP == 'true') && '1' || '0' }}
+  MOON_PROFILE_PREFIX_CHECK_ENABLED: ${{ vars.MOON_PROFILE_PREFIX_CHECK_ENABLED }}
 jobs:
   scan:
     if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || vars.ZENALGO_PAPER != 'OFF')
