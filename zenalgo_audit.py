@@ -2,6 +2,7 @@
 from collections import Counter
 from statistics import mean
 import zenalgo_config as C
+from zenalgo_vwap import daily_trail
 from zenalgo_engine import manage, size, exit_value
 from zenalgo_suite import SYSTEMS
 from zenalgo_systems import missing_plan
@@ -83,7 +84,7 @@ def research(state,rows,candles,feed):
         for b in history:
             while charges and charges[0][0]<=b.t:
                 p["funding"]+=charges.pop(0)[1]*b.o*p["side"]*p["qty"]
-            trail=d['vwap']['anchors']['D']-p['side']*C.ATR_BUFFER*d['atr'] if b is history[-1] else None
+            trail=daily_trail(d,p['side']) if b is history[-1] else None
             if manage(p,q,b,trail):
                 p["closed"]=b.t+60
                 audit["closed"].append(book.pop(key))

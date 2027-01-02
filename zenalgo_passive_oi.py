@@ -1,8 +1,8 @@
 """Passive bounded raw-ID receipt retention on the existing ordinary scan.
 
 The existing strict Delta/OI votes and the old exact_oi_interval diagnostic
-are unchanged. No Get, WS connection, scheduler or external file is used.
-Each retained exact minute comes from one REST page corroborated by one
+are unchanged. No additional GET or WS subscription. Optional local WS cache only.
+Each retained exact minute comes from one REST page or one continuous WS bucket with one
 closed M1 raw response and the native volume/split witness. Never union
 partial pages or use the absence of a trade as a zero observation.
 """
@@ -13,11 +13,14 @@ import math
 import os
 
 import zenalgo_config as C
+import zenalgo_passive_codec as codec
 from zenalgo_passive_clocks import clock, wire_integer, TICKER_URL, finite_numeric, wire_ms, received_ms
 from zenalgo_passive_market_proof import _cached_rows, futures_url
 from zenalgo_receipts import oi_state
+import zenalgo_passive_ws as passive_ws
 
 FLAG = 'MOON_PASSIVE_DATA_PROOF_ENABLED'
+COMPRESSION_FLAG = 'MOON_PASSIVE_COMPRESSION_ENABLED'
 KEY = 'oi_raw_receipt_history_v1'
 OUTPUT = 'oi_interval_raw_receipt_v1'
 MAX_QUOTES = 3
@@ -191,6 +194,8 @@ def _validate_receipt(old,symbol,bar,native,contract,cut):
                 not clock(old.get('observed_ms')) or old['observed_ms']>cut or type(old.get('native_strict')) is not bool or
                 old.get('sha256')!=digest({k:v for k,v in old.items() if k!='sha256'})):
             return False
+        if not passive_ws.retained_ok(old):
+            return False
         prints=old['prints']
         if not isinstance(prints,list) or len({x[0] for x in prints})!=len(prints):
             return False
@@ -210,7 +215,7 @@ def _validate_receipt(old,symbol,bar,native,contract,cut):
         return False
 
 
-def retained_minutes(old,symbol,bars,history,feed,contract,cut):
+def retained_minutes(old,symbol,bars,history,feed,contract,cut,*,compress=False):
     end=bars[-1].t+60
     wanted={b.t for b in bars if end-MAX_MINUTES*60<=b.t<end}
     if len(wanted)!=min(MAX_MINUTES,len(bars)) or not wanted:
@@ -252,6 +257,8 @@ def retained_minutes(old,symbol,bars,history,feed,contract,cut):
             obj=_witness(symbol,lookup[minute],native,list(page[minute].values()),contract,clocks.get(url),m1['received_ms'],cut)
             if obj:
                 result[key]=obj
+    passive_ws.supplement(feed,symbol,cut,contract,wanted,matching,lookup,by,m1,page,
+                          observed_ids,result,conflicts,_witness,digest)
     # Compare every ID in the new page, including rows outside the rolling
     # M1 window, against retained exact raw IDs from prior cycles.
     for ident,item in observed_ids.items():
@@ -261,6 +268,8 @@ def retained_minutes(old,symbol,bars,history,feed,contract,cut):
     for minute in conflicts:
         if minute in wanted:
             result[str(minute)]=dict(status='CONFLICT')
+    if compress:
+        return codec.encode(result, MAX_SYMBOL_BYTES)
     # Bounded metadata only. Never truncate an individual exact minute.
     # Retention prioritizes newest minutes. Cap drops whole receipts, not
     # prints; downstream coverage reports missing, never partial totals.
@@ -327,12 +336,13 @@ def interval(symbol,quotes,mins,bars,history,contract,cut):
         move=100*(b['price']/a['price']-1);change=100*(b['oi']/a['oi']-1)
         if not all(finite_numeric(x) for x in (buy,sell,buy-sell,move,change)):
             return missing('NONFINITE_TOTAL')
+        ws_count=sum(mins[str(t)].get('source')=='WS_CONTINUOUS' for t in expected)
         return dict(status='EXACT_OBSERVED_INTERVAL',reason=None,authority='RESEARCH_ONLY_NO_TRADING_VOTE',
                     count_class='ALL_STRICT' if strict and len(selected)>=C.TAPE_MIN_TRADES else 'THIN_OR_BALANCED_RESEARCH_ONLY',
                     start=a,end=b,known_ms=cut,source_known_ms=max(source_known),delay_ms=cut-stop,
                     matched_m1=len(expected),minute_receipt_sha256=proofs,trades=len(selected),buy=buy,sell=sell,
                     delta=buy-sell,price_pct=move,oi_pct=change,tag=oi_state(move,change),
-                    oi_clock='TICKER_PAYLOAD_TIMESTAMP_ONLY')
+                    oi_clock='TICKER_PAYLOAD_TIMESTAMP_ONLY',**({'ws_minutes':ws_count} if ws_count else {}))
     except (KeyError,TypeError,ValueError,OverflowError,IndexError):
         return missing('MALFORMED_RECEIPT')
 
@@ -358,9 +368,11 @@ def observed_delta14(symbol,mins,bars,history,contract,cut):
         known.extend((rec['observed_ms'],native['known_ms']))
     buy=math.fsum(buys);sell=math.fsum(sells)
     if not all(finite_numeric(x) for x in (buy,sell,buy-sell)):return missing('NONFINITE_TOTAL')
+    ws_count=sum(mins[str(b.t)].get('source')=='WS_CONTINUOUS' for b in window)
     return dict(status='EXACT_OBSERVED_DELTA14',reason=None,authority='RESEARCH_ONLY_NO_TRADING_VOTE',
                 start=window[0].t,end=window[-1].t+60,known_ms=cut,source_known_ms=max(known),
-                trades=len(ids),native_strict_minutes=strict,buy=buy,sell=sell,delta=buy-sell)
+                trades=len(ids),native_strict_minutes=strict,buy=buy,sell=sell,delta=buy-sell,
+                **({'ws_minutes':ws_count} if ws_count else {}))
 
 
 def attach(state,symbol,suite,bars,history,q,feed,cut):
@@ -385,6 +397,15 @@ def attach(state,symbol,suite,bars,history,q,feed,cut):
             suite[OUTPUT]=missing('CORRUPT_HISTORY_RESET')
             return True
         old=previous.get('minutes',{})
+        try:
+            old=codec.decode(old,MAX_SYMBOL_BYTES,MAX_MINUTES)
+        except (TypeError, ValueError, OverflowError):
+            # Do not rebuild the same scan from another source after corruption.
+            # Keep explicit conflict history even when packed data cannot be read.
+            conflicts={k:v for k,v in old.items() if v=={'status':'CONFLICT'}}
+            store[symbol]=dict(quotes=[],minutes=conflicts)
+            suite[OUTPUT]=missing('CORRUPT_PACKED_MINUTES')
+            return True
         quotes=deepcopy(previous.get('quotes',[]))
         if (not isinstance(old,dict) or not isinstance(quotes,list) or len(quotes)>MAX_QUOTES or
                 any(not isinstance(x,dict) or type(x.get('scan')) is not int for x in quotes) or
@@ -397,10 +418,12 @@ def attach(state,symbol,suite,bars,history,q,feed,cut):
             return True
         gap=bool(quotes and scan-quotes[-1]['scan']>MAX_SCAN_GAP)
         quotes=(([] if gap else quotes)+[dict(scan=scan,proof=quote_proof(feed,symbol,q,cut))])[-MAX_QUOTES:]
-        mins=retained_minutes(old,symbol,bars,history,feed,q['contract'],cut)
+        stored=retained_minutes(old,symbol,bars,history,feed,q['contract'],cut,
+                                compress=os.getenv(COMPRESSION_FLAG)=='1')
+        mins=codec.decode(stored,MAX_SYMBOL_BYTES,MAX_MINUTES)
         result=missing('SCAN_GAP') if gap else interval(symbol,quotes,mins,bars,history,q['contract'],cut)
         result['observed_delta14']=observed_delta14(symbol,mins,bars,history,q['contract'],cut)
-        state.setdefault(KEY,{})[symbol]=dict(quotes=quotes,minutes=mins)
+        state.setdefault(KEY,{})[symbol]=dict(quotes=quotes,minutes=stored)
         suite[OUTPUT]=result
         return True
     except (KeyError,TypeError,ValueError,OverflowError,IndexError,AttributeError,ArithmeticError):

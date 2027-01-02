@@ -5,6 +5,7 @@ import time
 from copy import deepcopy
 from pathlib import Path
 import zenalgo_config as C
+from zenalgo_vwap import daily_trail
 from zenalgo_fast import apply, quote
 
 
@@ -23,7 +24,7 @@ def capture(state, lines, clock):
             p=book[k]
             if p['checked']!=state['updated'] or p['opened']*1000>=t:continue
             d=state['rows'][k]
-            trail=d['vwap']['anchors']['D']-p['side']*C.ATR_BUFFER*d['atr']
+            trail=daily_trail(d,p['side'])
             # A provisional exit can precede the new snapshot's quote cutoff.
             # Keep subsequent raw books for independent replay on the surviving
             # position, but never apply a second exit to this provisional copy.

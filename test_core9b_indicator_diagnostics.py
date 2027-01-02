@@ -36,6 +36,18 @@ class TestIndicatorDiagnostics(unittest.TestCase):
         old=q_ema100(b,cut)["points"]
         nxt=q_ema100(b,115*300)["points"]
         self.assertEqual(nxt[:len(old)],old)
+    def test_cutoff_order_is_local_to_closed_bars(self):
+        prefix=bars(120)
+        now=120*300
+        tail=bars(5,start=120)
+        future=[tail[4],tail[2],tail[2]]
+        expected=q_ema100(prefix,now)
+        self.assertEqual(expected['status'],'AVAILABLE')
+        for seq in (prefix+future, future+prefix, prefix[:2]+future+prefix[2:]):
+            self.assertEqual(q_ema100(seq,now),expected)
+        self.assertEqual(q_ema100(prefix+future,125*300)['status'],'INVALID_ORDER')
+        self.assertEqual(q_ema100(future,now)['status'],'NO_CLOSED_BARS')
+
     def test_local_arithmetic_no_vendor_claim(self):
         b=bars(120)
         r=q_ema100(b,120*300)
