@@ -100,6 +100,27 @@ def _finite_histograms(vol, delta):
             math.isfinite(sum(abs(float(v)) for v in delta)))
 
 
+
+def _finite_projection(value):
+    """Check derived numeric leaves; None/text/Boolean are valid metadata."""
+    if isinstance(value,dict):
+        return all(_finite_projection(v) for v in value.values())
+    if isinstance(value,(list,tuple)):
+        return all(_finite_projection(v) for v in value)
+    if type(value) in (int,float):
+        return _finite_number(value)
+    return value is None or isinstance(value,(str,bool))
+
+
+def _checked_levels(profile, verify):
+    if verify and not _finite_histograms(profile.vol,profile.delta):
+        raise ValueError("nonfinite cached H1 histogram")
+    levels=profile.levels()
+    if verify and not _finite_projection(levels):
+        raise ValueError("nonfinite cached H1 projection")
+    return levels
+
+
 def _prefix_digest(bars, vol, delta):
     # Bind both the exact OHLCV prefix and its two derived histograms.
     payload = [[[b.t,b.o,b.h,b.l,b.c,b.v] for b in bars],vol,delta]
@@ -147,8 +168,9 @@ class Profile:
             self.add(b)
         if cache is not None:
             if verify:
-                if not _finite_histograms(self.vol,self.delta):
-                    raise ValueError("nonfinite cached H1 histogram")
+                # Validate the computed levels as well as the histograms
+                # before publishing even a direct cached Profile rebuild.
+                _checked_levels(self,True)
                 replacement=dict(key=key,n=len(bars),end=bars[-1].t,
                                  vol=self.vol,delta=self.delta,
                                  prefix_v1=_prefix_digest(bars,self.vol,self.delta))
@@ -215,15 +237,19 @@ def controls(bars, cache):
     out, naked = {}, []
     for unit in "DWM":
         groups = periods(bars,unit)
-        current = Profile(groups[-1],target.setdefault(unit,{})).levels()
+        current = _checked_levels(Profile(groups[-1],target.setdefault(unit,{})),verify)
         prev = None
         first = utc(groups[0][0])
         full = (first.hour,first.minute)==(0,0) and (
             unit=="D" or (unit=="W" and first.weekday()==0) or (unit=="M" and first.day==1))
         for group in groups[0 if full else 1:-1][-C.NAKED_DAYS:]:
-            levels = Profile(group).levels()
+            # Historical naked levels have no persistent period cache but
+            # still enter the derived geometry; do not publish invalid sums.
+            levels = _checked_levels(Profile(group),verify)
             later = [b for b in bars if b.t > group[-1].t]
             distances=list(touch_distances(later))
+            if verify and not _finite_projection(distances):
+                raise ValueError("nonfinite cached H1 touch distances")
             for k in ("POC","VAH","VAL"):
                 item = historical("n"+k,levels[k],later,distances)
                 item.update(unit=unit, start=group[0].t)
@@ -235,5 +261,7 @@ def controls(bars, cache):
     out.update(naked=naked, daily_range=ladder(day),
                daily_pct=100*(bars[-1].c-day["VAL"])/width if width else None)
     if verify:
+        if not _finite_projection(out):
+            raise ValueError("nonfinite cached H1 projection")
         cache.update(target)
     return out
