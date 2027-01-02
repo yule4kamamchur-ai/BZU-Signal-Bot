@@ -48,8 +48,12 @@ class Universe(TestCase):
         self.assertEqual(set(s[KEY]),set(ORDER))
         print('PR65 bytes peak/pair/end',peak,pair,size({KEY:s[KEY]}),[len(x.get('five',{})) for x in s[KEY].values()])
         self.assertTrue(all('oi' in x for x in s[KEY].values()))
+        for x in s[KEY].values():
+            self.assertEqual(len(x["five"]),31)
+            self.assertEqual(x["latest"]["five"]["full_native_z_count"],5)
 
     @patch.dict(os.environ,{FLAG:'1'})
+    @patch("zenalgo_passive_data.MAX_TOTAL_BYTES",256*1024)
     def test_oversized_import_preserves_other_pairs(self):
         for cut in (1798782000,None):
             s={KEY:{k:{'dummy':'x'*26000} for k in ORDER},'closed':[{'id':1}]}

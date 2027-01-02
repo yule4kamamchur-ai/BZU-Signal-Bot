@@ -96,6 +96,6 @@ python3 preview.py "$sample/zenalgo_state.json"
 
 ETH uses a single 1600-bar H1 history. BTC is macro only. Market breadth now requires 8 of 12 at the existing 60% threshold. This can change selection even on the first seven instruments. Never remove a symbol with a position still open.
 
-PR65 keeps the 256 KiB global and 36 KiB individual ceilings. At twelve symbols it budgets 21802 bytes per pair for complete snapshots, prioritising recent OI and tape records over older Five bindings. Truncated windows remain UNKNOWN. In dense stress only 10 of 31 Five records survived. Before activation compare compression and retention on the same stream, or separately approve more space. No limit increase in this branch.
+PR65 uses 448 KiB in total and 36 KiB per symbol. A full twelve-symbol envelope fits without increasing individual retention. In the dense test 10 of 31 Five records survived at 256 KiB. The combined build requires all 31. Missing evidence remains UNKNOWN.
 
 The isolated PR probe uses public endpoints and a disposable job directory. It starts with no history. The second cycle is the first eligible OI interval. LOW_COUNT can mean an unavailable minute on a truncated REST page. It is not proof of thin liquidity. Verify sustained WS coverage and scan budgets before owner approval.
