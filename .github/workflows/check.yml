@@ -37,7 +37,7 @@ jobs:
           if git fetch -q --depth=1 https://github.com/yule4kamamchur-ai/BZU-Signal-Bot.git refs/heads/zenalgo-state; then
             git show FETCH_HEAD:multi_scanner_state.json > candidate.json
             git show FETCH_HEAD:zenalgo_state.json | python3 -m research.verify_moon
-            node -e "const s=require('./candidate.json').zen; if(Object.values(s.rows).every(r=>r.suite?.visual?.tail))require('fs').renameSync('candidate.json','audit-state.json')"
+            node -e "const s=require('./candidate.json').zen; if(Object.keys(s.rows).length===12&&Object.values(s.rows).every(r=>r.suite?.visual?.tail))require('fs').renameSync('candidate.json','audit-state.json')"
           fi
           CHROME=$(which google-chrome) node moon_audit.cjs
       - uses: actions/upload-artifact@v4
@@ -60,7 +60,7 @@ jobs:
           python3 - <<'PY'
           import json
           s = json.load(open('probe/zenalgo_state.json'))
-          assert s["stats"]["equity"] == 100 and len(s["rows"]) == 7
+          assert s["stats"]["equity"] == 100 and len(s["rows"]) == 12
           assert not s["health"]["http429"]
           for k,d in s["rows"].items():
               assert "engine" in d
@@ -75,3 +75,21 @@ jobs:
           name: ZenAlgo-PAPER-preview
           path: ZenAlgo.html
           retention-days: 14
+  pairs12-public-check:
+    if: github.event_name == 'pull_request' && github.head_ref == 'moon/pairs12'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Isolated public MEXC scans
+        run: |
+          mkdir runtime
+          python3 -c "import json,zenalgo_config as c; print(json.dumps(dict(mode='PAPER',rows=dict.fromkeys(c.SYMBOLS))))" > runtime/zenalgo_state.json
+          GITHUB_JOB=continue-paper node zenalgo_tape.cjs &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          python3 -u pairs12_probe.py

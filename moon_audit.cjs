@@ -138,7 +138,7 @@ const fs=require('node:fs'),assert=require('node:assert/strict'),{chromium}=requ
  await page.setViewportSize({width:390,height:844});await page.evaluate(()=>window.scrollTo(0,0));await shot('02-mobile');
  report.mobileWidth=await page.evaluate(()=>document.documentElement.scrollWidth);
  assert.deepEqual(errors,[]);
- console.log('MOON chart audit 7 × 4 × 35 OK');
+ console.log('MOON chart audit',symbols.length,'× 4 × 35 OK');
  }finally{
    fs.writeFileSync('screens/audit.json',JSON.stringify(report,null,2));await browser.close();
  }

@@ -129,9 +129,9 @@ jobs:
                           return r.read().decode()
                   assert 'ZenAlgo' in read('index.html')
                   s = json.loads(read('zenalgo_state.json'))
-                  assert s['mode']=='PAPER' and s['start']==100 and len(s['rows'])==7
+                  assert s['mode']=='PAPER' and s['start']==100 and list(s['rows'])==[x+'_USDT' for x in 'SOL LINK LTC APT ORDI SUI NEAR ETH XRP DOGE BNB AVAX'.split()]
                   assert abs(time.time()-s['updated']) < 900
-                  print(url, s['updated'], sorted(s['rows']), s['stats'], s['health'])
+                  print(url, s['updated'], list(s['rows']), s['stats'], s['health'])
                   break
               except Exception as exc:
                   if attempt==9:

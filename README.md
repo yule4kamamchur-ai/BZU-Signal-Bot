@@ -2,7 +2,7 @@
 
 Симулятор на звичайних свічках із публічними WebSocket та GET-запитами MEXC. Стартовий баланс **100,00 USDT**. Немає ключів, приватних API, реальних ордерів чи платних залежностей. Це реалізація правил з ТЗ. Тотожність закритим індикаторам і прибутковість не перевірені.
 
-**Кошик** — SOL, LINK, LTC, APT, ORDI, SUI, NEAR у парах з USDT. BTC і ETH дають макроконтекст. ETHBTC обчислюється як відношення синхронних закриттів ETH/USDT до BTC/USDT. Архів досліджень і testdata залишені для збереження даних. Рушій їх не читає.
+**Кошик** — SOL, LINK, LTC, APT, ORDI, SUI, NEAR, ETH, XRP, DOGE, BNB, AVAX у парах з USDT. BTC і ETH дають макроконтекст. ETHBTC обчислюється як відношення синхронних закриттів ETH/USDT до BTC/USDT. Архів досліджень і testdata залишені для збереження даних. Рушій їх не читає.
 
 [Дашборд](https://yule4kamamchur-ai.github.io/BZU-Signal-Bot/) · [Статус модернізації](docs/modernization/CHECKPOINT.md) · [Матриця](docs/modernization/FIDELITY_MATRIX.json)
 
@@ -91,3 +91,11 @@ python3 preview.py "$sample/zenalgo_state.json"
 35 модулів та десять маршрутів доступні в JSON `rows.<pair>.suite`. На графіку основні рівні тонкі, X–A–B і області SL/TP прив'язані до часу, FVG/OB позначені від фактичної свічки. Вибрані осцилятори показують закриті M5 у нижній панелі для M1/M5/M15, а на H4 доступний текстовий стан. Поточний макроконтекст та індикатори без історичної серії показуються в інформаційній панелі. Golden Vein 6-періодний використовує дисперсію між VWAP як наближення смуг.
 
 На дашборді розділ статистики систем і сімейств має WR, PF, закритий чистий PnL та MDD за кожним окремо. Одна реальна PAPER-позиція має рівно одного власника-систему та сімейство (без дублювання угод). Відкриті результати враховуються в MDD на знімках. Історична сезонність використовує до 1600 закритих H1, без реконструкції відсутньої історії OI, базису і глобального домінування. Усі нові пороги в zenalgo_config.py — стартові калібрувальні припущення.
+
+### MOON PAPER · 12 пар
+
+ETH uses a single 1600-bar H1 history. BTC is macro only. Market breadth now requires 8 of 12 at the existing 60% threshold. This can change selection even on the first seven instruments. Never remove a symbol with a position still open.
+
+PR65 uses 448 KiB in total and 36 KiB per symbol. A full twelve-symbol envelope fits without increasing individual retention. In the dense test 10 of 31 Five records survived at 256 KiB. The combined build requires all 31. Missing evidence remains UNKNOWN.
+
+The isolated PR probe uses public endpoints and a disposable job directory. It starts with no history. The second cycle is the first eligible OI interval. LOW_COUNT can mean an unavailable minute on a truncated REST page. It is not proof of thin liquidity. Verify sustained WS coverage and scan budgets before owner approval.

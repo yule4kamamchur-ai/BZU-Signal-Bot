@@ -53,7 +53,8 @@ const {chromium}=require('playwright-core'),assert=require('node:assert/strict')
  await page.goto('http://localhost/index.html');
  page.setDefaultTimeout(4500);
  await page.waitForSelector('.ms-row');
- assert.equal(await page.locator('.ms-row').count(),7);
+ assert.deepEqual(await page.locator('.ms-row').evaluateAll(rows=>rows.map(r=>r.dataset.symbol)),
+   'SOL LINK LTC APT ORDI SUI NEAR ETH XRP DOGE BNB AVAX'.split(' ').map(x=>x+'_USDT'));
  await page.waitForSelector('#ms-chart canvas');
  assert.equal(await page.locator('#freshness').isVisible(),false);
  assert.equal(await page.locator('#freshness').textContent(),'');

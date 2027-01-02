@@ -14,8 +14,8 @@ SIZE_LIMIT=4000000
 
 
 def wanted():
-    return {**dict.fromkeys(C.SYMBOLS,C.HISTORY),
-            **dict.fromkeys(('BTC_USDT','ETH_USDT'),C.MACRO_LOOKBACK+1)}
+    return {**dict.fromkeys(('BTC_USDT','ETH_USDT'),C.MACRO_LOOKBACK+1),
+            **dict.fromkeys(C.SYMBOLS,C.HISTORY)}
 
 
 def eligible(parent,now):

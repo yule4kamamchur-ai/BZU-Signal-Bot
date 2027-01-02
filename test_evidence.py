@@ -25,7 +25,7 @@ class Evidence(unittest.TestCase):
             self.assertEqual(data['Detector']['state'],'NO_PAIR')
             self.assertEqual(data['Waves']['frames']['M5']['wave'],mods['Waves']['metrics']['wave'])
             self.assertEqual(data['Mars']['frames']['M5']['ma'],mods['Mars']['metrics']['ma'])
-            self.assertEqual(data['Dominator']['peer_count'],6)
+            self.assertEqual(data['Dominator']['peer_count'],11)
             self.assertLessEqual(abs(data['Platinum']['score']),1)
             self.assertEqual(len(data['Avenger']['ribbon']),6)
             self.assertEqual(len(s['measurements'][k][-1]['ohlcv']),5)

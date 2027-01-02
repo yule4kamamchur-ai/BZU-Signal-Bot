@@ -1,5 +1,5 @@
 """ZenAlgo PAPER defaults. All times in UTC seconds, rates as fractions."""
-SYMBOLS = tuple(s + "_USDT" for s in "SOL LINK LTC APT ORDI SUI NEAR".split())
+SYMBOLS = tuple(s + "_USDT" for s in "SOL LINK LTC APT ORDI SUI NEAR ETH XRP DOGE BNB AVAX".split())
 START = 100.00
 RISK_MIN, RISK_TARGET, RISK_MAX, RISK_CAP = 2., 2.5, 3., 5.
 LEVERAGE, SLOTS = 5, 2
