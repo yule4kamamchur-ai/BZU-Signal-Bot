@@ -135,5 +135,30 @@ class CutoffProof(unittest.TestCase):
         self.assertNotIn(key,state["research"]["open"])
 
 
+    def test_frozen_apt_native_trail_off_byte_parity(self):
+        # Read-only compact receipt from immutable 15bab485e5aaadb3527fbd7031049eea54184d85.
+        # Compare the old calculation and helper on the actual pre-existing
+        # position fields and quote, on copies only. No live replay.
+        import json
+        from zenalgo_fast import apply
+        row = dict(vwap=dict(anchors=dict(D=.3033798784907752)),
+                   atr=.0048214285714285755)
+        p = dict(symbol="APT_USDT", side=-1, opened=1798845902, entry=.3092,
+                 sl=.3061, initial_sl=.3121, tp=.2868, risk=2.4998400000000385,
+                 qty=806.4000000000001, funding=.03593963520000001, entry_fee=0,
+                 spread_cost=.04031999999999556, slippage_cost=.08064000000003589,
+                 stop_reason="PROFIT_LOCK_STOP", mae=-1.2096000000000011,
+                 mfe=7.902719999999981, unrealized=6.737820364799971)
+        q = dict(tick=.0001,fee=0,bid=.3004,ask=.3005)
+        tick = [1798875895237,1798875896583,.3004,.3005]
+        a,b=deepcopy(p),deepcopy(p)
+        old = row["vwap"]["anchors"]["D"] - p["side"]*C.ATR_BUFFER*row["atr"]
+        with patch.dict(os.environ, {FLAG:"0"}):
+            trail = daily_trail(row,p["side"])
+            self.assertEqual(trail,old)
+            self.assertEqual(apply(a,q,tick,old),apply(b,q,tick,trail))
+        self.assertEqual(json.dumps(a,allow_nan=False),json.dumps(b,allow_nan=False))
+
+
 if __name__ == "__main__":
     unittest.main()
