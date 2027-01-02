@@ -145,6 +145,22 @@ def binding_reason(k,h,t,proof,cut,original):
     return 'other_changed_binding'
 
 
+def minute_receipts(stored):
+    """Read #65 and bounded #71. Never mistake unavailable decoding for missing IDs."""
+    if not isinstance(stored,dict):
+        raise ValueError('invalid minute table')
+    if '_minutes_zlib_v1' not in stored:
+        return stored
+    try:
+        from zenalgo_passive_codec import decode
+    except ModuleNotFoundError as exc:
+        if exc.name!='zenalgo_passive_codec':
+            raise
+        raise ValueError('compressed evidence requires the PR71 decoder') from exc
+    from zenalgo_passive_oi import MAX_SYMBOL_BYTES, MAX_MINUTES
+    return decode(stored,MAX_SYMBOL_BYTES,MAX_MINUTES)
+
+
 def evaluate(stream):
     archive=defaultdict(dict)
     scans=defaultdict(dict)
@@ -169,7 +185,7 @@ def evaluate(stream):
             acc['other_four_bound']+=all(v['matches_reported'] for f,v in five['z_provenance'].items() if f!='delta')
             # First sight at a real scan, without inventing an intermediate decision.
             previous=max(scans[k],default=current-120)
-            minutes=proof['oi']['minutes']
+            minutes=minute_receipts(proof['oi']['minutes'])
             for r in h:
                 t=r['at']
                 rec=minutes.get(str(t-60),{})

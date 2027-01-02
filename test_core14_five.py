@@ -76,3 +76,47 @@ class FiveReference(unittest.TestCase):
         self.assertEqual(t['numeric_z'],t['raw_z_matched']+t['raw_z_incomplete'])
         self.assertEqual(t['sample_positions'],sum(t[x] for x in
                          ['between_scans','bound_then_lost','pre_window','still_bound','unbound_at_scan']))
+
+
+class CompressedEvidence(unittest.TestCase):
+    def test_unavailable_decoder_stops_instead_of_counting_absent_receipts(self):
+        from unittest.mock import patch
+        import sys
+        with patch.dict(sys.modules,{'zenalgo_passive_codec':None}):
+            self.assertEqual(f.minute_receipts({}),{})
+            with self.assertRaisesRegex(ValueError,'PR71 decoder'):
+                f.minute_receipts({'_minutes_zlib_v1':'payload'})
+        with self.assertRaises(ValueError):
+            f.minute_receipts(None)
+
+    def test_integrated_first_sight_and_conflict_marker(self):
+        from unittest.mock import patch
+        import os
+        try:
+            import zenalgo_passive_codec as codec
+        except ModuleNotFoundError as exc:
+            if exc.name!='zenalgo_passive_codec':
+                raise
+            self.skipTest('integration with PR71')
+        b,h,q,feed,cut=inputs(0,count=22)
+        state={}
+        with patch.dict(os.environ,{oi.FLAG:'1','MOON_PASSIVE_COMPRESSION_ENABLED':'1'},clear=True):
+            oi.attach(state,SYMBOL,{},b,h,q,feed,cut)
+        minutes=state[oi.KEY][SYMBOL]['minutes']
+        self.assertIn(codec.KEY,minutes)
+        plain=codec.decode(minutes,oi.MAX_SYMBOL_BYTES,oi.MAX_MINUTES)
+
+        def count(stored):
+            bound=dict(native_n=len(h)-1,current_bound=False,matches_reported=False)
+            five=dict(nominal_close=h[-1]['at'],decision_ms=cut,z_provenance=dict(delta=bound))
+            proof=dict(oi=dict(minutes=stored),latest=dict(five=five))
+            # Other symbols are deliberately not bound to this symbol's prints.
+            pairs={k:(proof,h,1,cut,None) for k in oi.C.SYMBOLS}
+            return f.evaluate([(feed.now,f.REV,pairs)])['totals']['first_raw_m1']
+
+        self.assertEqual(count(plain),2)
+        self.assertEqual(count(minutes),2)
+        plain[str(h[-1]['at']-60)]={'status':'CONFLICT'}
+        self.assertEqual(count(codec.encode(plain,oi.MAX_SYMBOL_BYTES)),1)
+        with self.assertRaises(ValueError):
+            count({codec.KEY:'!'})
