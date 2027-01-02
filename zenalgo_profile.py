@@ -67,10 +67,43 @@ def ditch(vol, low, step):
         return [low+a*step, low+b*step]
 
 
+
+def _finite_number(value):
+    return (type(value) in (int, float) and abs(value)<=1e308
+            and math.isfinite(value))
+
+
+def _validate_cached_h1(bars):
+    """Validate the derived-cache input before any mutation.
+
+    Native Market.bars owns the completed-candle/as-of source boundary.
+    This boundary check prevents malformed, duplicate or misordered H1
+    data from being treated as a stable cached prefix or rebuilt profile.
+    """
+    if not bars:
+        raise ValueError("empty cached H1 source")
+    previous=None
+    for b in bars:
+        if (type(b.t) is not int or b.t<0 or b.t%3600 or
+                (previous is not None and b.t!=previous+3600) or
+                not all(_finite_number(v) for v in (b.o,b.h,b.l,b.c,b.v)) or
+                not 0<b.l<=min(b.o,b.c)<=max(b.o,b.c)<=b.h or b.v<0):
+            raise ValueError("invalid cached H1 chronology or OHLCV")
+        previous=b.t
+
+
+def _finite_histograms(vol, delta):
+    return (all(isinstance(values,list) and len(values)==C.BINS and
+                all(_finite_number(v) for v in values)
+                for values in (vol,delta)) and
+            all(v>=0 for v in vol) and math.isfinite(sum(float(v) for v in vol)) and
+            math.isfinite(sum(abs(float(v)) for v in delta)))
+
+
 def _prefix_digest(bars, vol, delta):
     # Bind both the exact OHLCV prefix and its two derived histograms.
     payload = [[[b.t,b.o,b.h,b.l,b.c,b.v] for b in bars],vol,delta]
-    return sha256(json.dumps(payload,separators=(',',':')).encode()).hexdigest()
+    return sha256(json.dumps(payload,separators=(',',':'),allow_nan=False).encode()).hexdigest()
 
 
 def _valid(cache, key, bars):
@@ -78,28 +111,29 @@ def _valid(cache, key, bars):
     if (type(n) is not int or not 0<n<=len(bars) or cache.get("key")!=key
             or type(cache.get("end")) is not int or cache["end"]!=bars[n-1].t):
         return False
-    for field in ("vol","delta"):
-        values=cache.get(field)
-        if (not isinstance(values,list) or len(values)!=C.BINS or
-                any(type(v) not in (int,float) or abs(v)>1e308 or not math.isfinite(v)
-                    or (field=="vol" and v<0) for v in values)):
-            return False
+    if not _finite_histograms(cache.get("vol"),cache.get("delta")):
+        return False
     return cache.get("prefix_v1")==_prefix_digest(bars[:n],cache["vol"],cache["delta"])
 
 
 class Profile:
     """Append only with stable bounds. Rebin the bounded window otherwise."""
     def __init__(self, bars, cache=None):
+        verify = cache is not None and os.getenv('MOON_PROFILE_PREFIX_CHECK_ENABLED') == '1'
+        if verify:
+            # Validate the complete supplied chronological window, not only
+            # the bounded suffix used by the histogram.
+            _validate_cached_h1(bars)
         bars = bars[-C.MAX_REBUILD_BARS:]
         low, high = min(b.l for b in bars), max(b.h for b in bars)
         key = [bars[0].t,low,high,C.BINS]
-        verify = cache is not None and os.getenv('MOON_PROFILE_PREFIX_CHECK_ENABLED') == '1'
         if verify:
             if not isinstance(cache,dict):
                 cache={}
-            if not _valid(cache,key,bars):
-                cache.clear()
-            n=cache.get("n",0)
+            # Never erase a previous derived cache until the replacement is
+            # fully calculated and its numeric fields are validated.
+            valid=_valid(cache,key,bars)
+            n=cache["n"] if valid else 0
         else:
             n = cache["n"] if cache and cache["key"] == key else 0
             if n and (len(bars)<n or bars[n-1].t != cache["end"]):
@@ -112,10 +146,17 @@ class Profile:
         for b in bars[n:]:
             self.add(b)
         if cache is not None:
-            cache.update(key=key,n=len(bars),end=bars[-1].t,vol=self.vol,delta=self.delta)
             if verify:
-                cache['prefix_v1'] = _prefix_digest(bars,self.vol,self.delta)
+                if not _finite_histograms(self.vol,self.delta):
+                    raise ValueError("nonfinite cached H1 histogram")
+                replacement=dict(key=key,n=len(bars),end=bars[-1].t,
+                                 vol=self.vol,delta=self.delta,
+                                 prefix_v1=_prefix_digest(bars,self.vol,self.delta))
+                if not valid:
+                    cache.clear()
+                cache.update(replacement)
             else:
+                cache.update(key=key,n=len(bars),end=bars[-1].t,vol=self.vol,delta=self.delta)
                 cache.pop('prefix_v1',None)
 
     def add(self,b):
@@ -158,14 +199,23 @@ def ladder(levels):
 
 
 def controls(bars, cache):
-    if os.getenv("MOON_PROFILE_PREFIX_CHECK_ENABLED")=="1" and not isinstance(cache,dict):
-        cache={}
+    verify=os.getenv("MOON_PROFILE_PREFIX_CHECK_ENABLED")=="1"
+    if verify:
+        _validate_cached_h1(bars)
+        if not isinstance(cache,dict):
+            cache={}
+        # D/W/M are a single derived projection. Stage each period separately;
+        # failed source/rebuild validation cannot partially replace old caches.
+        target=cache.copy()
+        for unit in "DWM":
+            value=cache.get(unit)
+            target[unit]=value.copy() if isinstance(value,dict) else {}
+    else:
+        target=cache
     out, naked = {}, []
     for unit in "DWM":
         groups = periods(bars,unit)
-        if os.getenv("MOON_PROFILE_PREFIX_CHECK_ENABLED")=="1" and not isinstance(cache.get(unit),dict):
-            cache[unit]={}
-        current = Profile(groups[-1],cache.setdefault(unit,{})).levels()
+        current = Profile(groups[-1],target.setdefault(unit,{})).levels()
         prev = None
         first = utc(groups[0][0])
         full = (first.hour,first.minute)==(0,0) and (
@@ -184,4 +234,6 @@ def controls(bars, cache):
     width = day["VAH"]-day["VAL"]
     out.update(naked=naked, daily_range=ladder(day),
                daily_pct=100*(bars[-1].c-day["VAL"])/width if width else None)
+    if verify:
+        cache.update(target)
     return out
