@@ -230,6 +230,17 @@ def _five(symbol,d,frame,feed,history,cut,quotes,old,budget=20*1024):
                         raw_historical_source_authentication="UNKNOWN",z_provenance=proof)
 
 
+def _bounded_root(root):
+    # Repair even a pre-existing oversized namespace without dropping every pair.
+    # Never present a partial receipt or a stale summary as current.
+    if size({KEY:root})>MAX_TOTAL_BYTES:
+        for key in sorted(root,key=lambda k:(-size(root[k]),k)):
+            root[key]={"latest":unknown("DIAGNOSTIC_TOTAL_BYTE_CAP")}
+            if size({KEY:root})<=MAX_TOTAL_BYTES:
+                break
+    return root
+
+
 def attach(state,symbol,d,frame,feed,decision):
     """Fail passive, publish at most one bounded isolated record per symbol."""
     if not enabled() or symbol not in C.SYMBOLS:
@@ -241,7 +252,10 @@ def attach(state,symbol,d,frame,feed,decision):
         old=root.get(symbol,{})
         # Keep the raw OI/Delta window first. Reserve JSON overhead per key.
         # When the universe expands, budget the rolling Five records fairly.
-        limit=min(MAX_SYMBOL_BYTES,(MAX_TOTAL_BYTES-128)//len(C.SYMBOLS)-32) if max(len(state.get("rows",{})),len(root.keys()|{symbol}))*MAX_SYMBOL_BYTES>MAX_TOTAL_BYTES else MAX_SYMBOL_BYTES
+        active=max(len(state.get("rows",{})),len(root.keys()|{symbol}))
+        limit=MAX_SYMBOL_BYTES
+        if active*MAX_SYMBOL_BYTES>MAX_TOTAL_BYTES:
+            limit=min(limit,(MAX_TOTAL_BYTES-128)//len(C.SYMBOLS)-32)
         cut=int(decision*1000)
         if not clock(cut):
             raise ValueError("decision clock")
@@ -264,12 +278,7 @@ def attach(state,symbol,d,frame,feed,decision):
                 # summary depending on its dropped receipts. Native state is
                 # untouched. Next ordinary scan starts fresh evidence.
                 root[symbol]={"latest":unknown("DIAGNOSTIC_BYTE_CAP")}
-        # A second independent global cap covers symbol-key/namespace overhead.
-        if size({KEY:root})>MAX_TOTAL_BYTES:
-            root[symbol]={"latest":unknown("DIAGNOSTIC_TOTAL_BYTE_CAP")}
-            if size({KEY:root})>MAX_TOTAL_BYTES:
-                root.pop(symbol,None)
-        state[KEY]=root
+        state[KEY]=_bounded_root(root)
     except Exception:
         # No failed proof can stop the native cycle or present stale proof as
         # current. Only this explicitly owned diagnostic namespace can change.
@@ -277,7 +286,5 @@ def attach(state,symbol,d,frame,feed,decision):
         root={k:v for k,v in root.items() if k in C.SYMBOLS and isinstance(v,dict)
               and size(v)<=MAX_SYMBOL_BYTES} if isinstance(root,dict) else {}
         root[symbol]={"latest":unknown("DIAGNOSTIC_ERROR")}
-        if size({KEY:root})>MAX_TOTAL_BYTES:
-            root.pop(symbol,None)
-        state[KEY]=root if size({KEY:root})<=MAX_TOTAL_BYTES else {}
+        state[KEY]=_bounded_root(root)
     return True

@@ -48,3 +48,14 @@ class Universe(TestCase):
         self.assertEqual(set(s[KEY]),set(ORDER))
         print('PR65 bytes peak/pair/end',peak,pair,size({KEY:s[KEY]}),[len(x.get('five',{})) for x in s[KEY].values()])
         self.assertTrue(all('oi' in x for x in s[KEY].values()))
+
+    @patch.dict(os.environ,{FLAG:'1'})
+    def test_oversized_import_preserves_other_pairs(self):
+        for cut in (1798782000,None):
+            s={KEY:{k:{'dummy':'x'*26000} for k in ORDER},'closed':[{'id':1}]}
+            attach(s,ORDER[0],{}, {},None,cut)
+            self.assertLessEqual(size({KEY:s[KEY]}),MAX_TOTAL_BYTES)
+            self.assertEqual(set(s[KEY]),set(ORDER))
+            self.assertEqual(s['closed'],[{'id':1}])
+            self.assertTrue(any('dummy' in v for v in s[KEY].values()))
+            self.assertTrue(any(v.get('latest',{}).get('reason')=='DIAGNOSTIC_TOTAL_BYTE_CAP' for v in s[KEY].values()))

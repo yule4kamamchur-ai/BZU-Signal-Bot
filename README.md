@@ -91,3 +91,11 @@ python3 preview.py "$sample/zenalgo_state.json"
 35 модулів та десять маршрутів доступні в JSON `rows.<pair>.suite`. На графіку основні рівні тонкі, X–A–B і області SL/TP прив'язані до часу, FVG/OB позначені від фактичної свічки. Вибрані осцилятори показують закриті M5 у нижній панелі для M1/M5/M15, а на H4 доступний текстовий стан. Поточний макроконтекст та індикатори без історичної серії показуються в інформаційній панелі. Golden Vein 6-періодний використовує дисперсію між VWAP як наближення смуг.
 
 На дашборді розділ статистики систем і сімейств має WR, PF, закритий чистий PnL та MDD за кожним окремо. Одна реальна PAPER-позиція має рівно одного власника-систему та сімейство (без дублювання угод). Відкриті результати враховуються в MDD на знімках. Історична сезонність використовує до 1600 закритих H1, без реконструкції відсутньої історії OI, базису і глобального домінування. Усі нові пороги в zenalgo_config.py — стартові калібрувальні припущення.
+
+### MOON PAPER · 12 пар
+
+ETH uses a single 1600-bar H1 history. BTC is macro only. Market breadth now requires 8 of 12 at the existing 60% threshold. This can change selection even on the first seven instruments. Never remove a symbol with a position still open.
+
+PR65 keeps the 256 KiB global and 36 KiB individual ceilings. At twelve symbols it budgets 21802 bytes per pair for complete snapshots, prioritising recent OI and tape records over older Five bindings. Truncated windows remain UNKNOWN. In dense stress only 10 of 31 Five records survived. Before activation compare compression and retention on the same stream, or separately approve more space. No limit increase in this branch.
+
+The isolated PR probe uses public endpoints and a disposable job directory. It starts with no history. The second cycle is the first eligible OI interval. LOW_COUNT can mean an unavailable minute on a truncated REST page. It is not proof of thin liquidity. Verify sustained WS coverage and scan budgets before owner approval.
