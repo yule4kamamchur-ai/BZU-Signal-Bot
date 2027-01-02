@@ -16,6 +16,7 @@ from pathlib import Path
 import time
 import fcntl
 import zenalgo_config as C
+from zenalgo_vwap import daily_trail
 import zenalgo_defensive as defensive
 from zenalgo_delta import Bar
 from zenalgo_market import Market
@@ -220,7 +221,7 @@ def cycle(state, feed, manual=None, *, handoff=False):
         def nearest(items):
             return min(items,key=lambda z:abs(z["price"]-q["price"]),default=None)
         d["near"] = dict(vein=vw["vein"],vwap=nearest([dict(name=u,price=x)
-            for u,x in vw["anchors"].items()]+vw["history"]),
+            for u,x in vw["anchors"].items() if x is not None]+vw["history"]),
             npoc=nearest([i for i in profile["naked"] if i["name"]=="nPOC"]))
         d["chart"] = [astuple(b)[:5] for b in bars[-C.CHART_LENGTH:]]
         rows[k] = d
@@ -229,10 +230,10 @@ def cycle(state, feed, manual=None, *, handoff=False):
     closed = set()
     for k,p in list(positions.items()):
         d = rows[k]
-        trail = d["vwap"]["anchors"]["D"]-p["side"]*C.ATR_BUFFER*d["atr"]
+        trail = daily_trail(d,p["side"])
         fast=verified(state,k,feed.now)
         parent=state.get('rows',{}).get(k)
-        prior_trail=parent['vwap']['anchors']['D']-p['side']*C.ATR_BUFFER*parent['atr'] if fast else None
+        prior_trail=daily_trail(parent,p['side']) if fast else None
         if advance(p,k,quotes[k],feed,trail,manual==k,fast,prior_trail):
             if p.get('scenario'):transition(p['scenario'],'CLOSED',p['closed'])
             state["closed"].append(positions.pop(k))

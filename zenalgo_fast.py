@@ -4,6 +4,7 @@ from copy import deepcopy
 from zenalgo_delta import Bar
 from zenalgo_engine import manage
 import zenalgo_config as C
+from zenalgo_vwap import daily_trail
 import zenalgo_defensive as defensive
 
 def quote(tick,at):
@@ -151,7 +152,7 @@ def observe(state,lines,clock,*,monitor_hour=False):
                     yield dict(k=k,at=at,age=at-t,pending_hour=touch,price=x,opened=p['opened'])
                 continue
             d=state['rows'][k]
-            trail=d['vwap']['anchors']['D']-p['side']*C.ATR_BUFFER*d['atr']
+            trail=daily_trail(d,p['side'])
             event=apply(p,d['quote'],tick,trail)
             if event and event['terminal']:del book[k]
             yield dict(k=k,at=at,age=at-t,event=event)
