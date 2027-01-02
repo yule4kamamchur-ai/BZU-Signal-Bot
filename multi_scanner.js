@@ -54,7 +54,7 @@
     const a=item.sizing;
     if(!a)return null;
     return {allocation:a.margin_usdt,notional:a.position_usdt.toFixed(2),effLev:a.leverage,
-      riskUsd:a.risk_usdt.toFixed(2),profitUsd:a.reward_usdt.toFixed(2),netTarget:true};
+      riskUsd:a.risk_usdt.toFixed(2),profitUsd:Number.isFinite(a.reward_usdt)?a.reward_usdt.toFixed(2):null,netTarget:true};
   }
   function decisionView(item,stale){
     const d=latestData.zen.rows[item.symbol], open=item.status==='IN_TRADE', side=item.side;
@@ -166,7 +166,7 @@
         <div${sz.marginUsd!=null?` title="Маржа ${escapeHtml(sz.marginUsd)} USDT"`:''}><small>ПОЗИЦІЯ</small><strong>${sz.notional} USDT</strong></div>
         <div${sz.contractLev?` title="Контрактне плече: ${escapeHtml(String(sz.contractLev))}×"`: ''}><small>ПЛЕЧЕ${sz.allocation>0?' / '+Number(sz.allocation).toFixed(0)+' USDT':''}</small><strong>${sz.effLev!=null?sz.effLev+'×':'—'}</strong>${sz.marginUsd!=null?`<small>Маржа: ${sz.marginUsd} USDT · ${sz.contractLev?'контракт '+sz.contractLev+'×':''}</small>`:''}</div>
         <div><small>${sz.netTarget?'ПОЧ. РИЗИК З ВИТРАТАМИ':'ПОЧАТКОВИЙ РИЗИК'}</small><strong class="ms-dn">−${sz.riskUsd} USDT</strong></div>
-        <div><small>${sz.netTarget?'ЧИСТИЙ ПОТЕНЦІАЛ TP':'ВАЛОВИЙ TP'}</small><strong class="ms-up">+${sz.profitUsd} USDT</strong></div>
+        <div><small>${sz.netTarget?'ЧИСТИЙ ПОТЕНЦІАЛ TP':'ВАЛОВИЙ TP'}</small><strong class="ms-up">${sz.profitUsd==null?'—':'+'+sz.profitUsd+' USDT'}</strong></div>
       </div>` : ''}
     `;
   }
@@ -441,6 +441,22 @@
   }
 
 
+  function paperLines(s){
+    const v=s.paper_summary;
+    const value=x=>Number.isFinite(x)?x.toFixed(4):'—';
+    const switches=Array.isArray(v?.last_flags)?v.last_flags:[];
+    const labels=['SHORT проти BTC','SHORT за LONG_CLOSE','Вимога Δ1'];
+    return [
+      'PAPER · Закриті ('+(s.stats.trades??'—')+') '+value(v?.realized)+' · Відкриті '+value(v?.open_net)+' USDT',
+      'Уже враховано у PnL за останнім сканом · комісії '+value(v?.booked_fees)+
+        ' · funding (витрати зі знаком +) '+value(v?.booked_funding)+' USDT'+
+        (v?.funding_uncertain?' · є незвірені нарахування':''),
+      'Гейти на фінальній перевірці цього скану · '+labels.map((label,i)=>
+        label+' '+(switches[i]===true?'ON':switches[i]===false?'OFF':'?')).join(' · ')+
+        ' · ? немає підтвердження'
+    ];
+  }
+
   function renderMeta(data){
     const s=data.zen,age=Math.max(0,Math.floor(Date.now()/1000)-s.updated);
     $('ms-updated').textContent='Аналіз '+date(s.updated)+' Київ · Вік зрізу '+Math.floor(age/60)+' хв '+age%60+' с · цикл 2 хв · '+data.instruments.length+'/'+s.expected+(age>180?' · ⚠ аналіз затримано':age>=120?' · очікуємо зріз':' · через '+(120-age)+' с');
@@ -449,11 +465,39 @@
     $('equity').textContent=amt(s.stats.equity);
     $('moon-net').textContent=(s.stats.pnl>0?'+':'')+amt(s.stats.pnl);
     $('moon-net').className=tone(s.stats.pnl);
+    const lines=paperLines(s);
+    ['moon-split','moon-costs','moon-gates'].forEach((id,i)=>{
+      const node=$(id);
+      if(node)node.textContent=lines[i];
+    });
     const clock=$('ms-updated');
     clock.classList.toggle('delayed',age>180);
     clock.dataset.analysisTs=String(s.updated);
+    const cohort=$('moon-cohort');
+    if(cohort){
+      const lines=cohortLines(s);
+      cohort.hidden=!lines;
+      ['result','config','scope'].forEach((id,i)=>{
+        const node=$('moon-cohort-'+id);
+        if(node)node.textContent=lines?.[i]??'';
+      });
+    }
     clock.title=snapshotSource?'Джерело аналізу · '+snapshotSource:'';
   }
+  function cohortLines(s){
+    const p=s.paper_cohort;
+    if(!p||p.scan!==s.updated||p.start!==1798796455||
+       ![p.opened,p.closed,p.unknown,p.other].every(n=>Number.isSafeInteger(n)&&n>=0))return null;
+    const flags=Array.isArray(p.flags)&&p.flags.length===3?p.flags:[];
+    const net=p.closed&&Number.isFinite(p.net)?p.net.toFixed(4)+' USDT':'—';
+    return [
+      'PAPER · BTC-only від 01.01.2027 11:40:55 Київ · Закрито '+p.closed+' · Net '+net+' · Відкрито '+p.opened,
+      'Налаштування цього скану · '+['SHORT проти BTC','SHORT за LONG_CLOSE','Вимога Δ1'].map((name,i)=>
+        name+' '+(flags[i]===true?'ON':flags[i]===false?'OFF':'?')).join(' · '),
+      'Ураховано входи з квитанцією BTC-only. У Net тільки закриті угоди. Старі входи виключено. Інші режими '+p.other+' · Без підтвердження '+p.unknown
+    ];
+  }
+
   function renderChartFor(item){
     state=latestData.zen; selected=item.symbol;
     const d=state.rows[selected];

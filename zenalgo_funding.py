@@ -144,6 +144,8 @@ class Recovery:
             p["funding"]+=charge
             p["funding_events"].append(dict(at=at,rate=rate,cost=charge,late=True,
                                             price=price,price_minute=minute))
+            if os.getenv("MOON_FUNDING_SOURCE_ENABLED")=="1":
+                p["funding_events"][-1].update(price_source="M1_OPEN",settlement_price_status="MODELLED")
             # Apply accounting delta after the authoritative replay/fast close.
             if closed is None:
                 p["unrealized"]-=charge

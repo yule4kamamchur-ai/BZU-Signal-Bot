@@ -16,6 +16,7 @@ from pathlib import Path
 import time
 import fcntl
 import zenalgo_config as C
+from zenalgo_vwap import daily_trail
 import zenalgo_defensive as defensive
 from zenalgo_delta import Bar
 from zenalgo_market import Market
@@ -85,7 +86,13 @@ def advance(p,k,q,feed,trail,manual,fast=(),prior_trail=None):
             at,rate = pending.pop(0)
             charge = p["side"]*p["qty"]*b.o*rate
             p["funding"] += charge
-            p["funding_events"].append(dict(at=at,rate=rate,cost=charge))
+            event=dict(at=at,rate=rate,cost=charge)
+            if os.getenv("MOON_FUNDING_SOURCE_ENABLED")=="1":
+                exact=b.t!=feed.now and b.t==at//60*60
+                event.update(price=b.o,price_minute=b.t//60*60,
+                             price_source="CURRENT_QUOTE" if b.t==feed.now else "M1_OPEN",
+                             settlement_price_status="MODELLED" if exact else "UNKNOWN")
+            p["funding_events"].append(event)
         current = b.t==feed.now
         minute=b.t//60*60
         actions=[e for e in fast if e['tick'][0]//60000==minute//60]
@@ -97,6 +104,7 @@ def advance(p,k,q,feed,trail,manual,fast=(),prior_trail=None):
             if (b.l<=old if p['side']>0 else b.h>=old):
                 p.update(sl=old,stop_reason=saved[2])
                 actions=[]
+        original_bar=b
         previous_reason=p['stop_reason']
         if actions and reconcile(p,q,actions,prior_trail,None if current else b):return finish(True)
         if old!=p['sl']:
@@ -109,12 +117,16 @@ def advance(p,k,q,feed,trail,manual,fast=(),prior_trail=None):
         if manage(p,q,b,trail if last_close else None,manual and current,
                   protect=not current):
             return finish(True)
-        mark_excursions(p,b)
+        if b is not original_bar and os.getenv("MOON_EXCURSION_BOUND_ENABLED")=="1":
+            p["excursion_bound"]=dict(minute=b.t,path="UNKNOWN")
+            mark_excursions(p,original_bar)
+        else:
+            mark_excursions(p,b)
     p["checked"] = feed.now
     return finish()
 
 
-def cycle(state, feed, manual=None, *, handoff=False):
+def cycle(state, feed, manual=None, *, handoff=False, report_flags=None):
     if state.get("schema")!=SCHEMA or state["start"]!=C.START or feed.now<=state["updated"]:
         raise ValueError("wrong ledger or non-monotonic cycle")
     positions = state["positions"]
@@ -126,12 +138,19 @@ def cycle(state, feed, manual=None, *, handoff=False):
         data[k] = feed.bars(k,count=C.MACRO_LOOKBACK+1)
     market = macro({k:[x.c for x in bars[-C.MACRO_LOOKBACK-1:]] for k,bars in data.items()})
     defensive_flags=defensive.flags()
+    if report_flags is not None:
+        report_flags.update(defensive_flags)
+    import zenalgo_config_receipt as receipts
+    receipts.begin(state,defensive_flags,feed.now,handoff)
     btc_receipt=(defensive.build_btc_receipt(data['BTC_USDT'],feed.now)
                  if defensive_flags['BLOCK_SHORT_BTC_UP'] else None)
     stable=spot_bars(feed,"USDC_USDT").get(feed.now//60*60-60)
     quotes = feed.quotes()
     rows = {}
     passive_inputs = [] if os.getenv("MOON_PASSIVE_DATA_PROOF_ENABLED") == "1" else None
+    if passive_inputs is not None and os.getenv("MOON_PASSIVE_WS_PRINTS_ENABLED") == "1":
+        from zenalgo_passive_ws import capture
+        capture(feed)
     candles = {}
     bounds = {}
     returns={k:100*(v[-1].c/v[-C.MACRO_LOOKBACK-1].c-1) for k,v in data.items()}
@@ -165,6 +184,8 @@ def cycle(state, feed, manual=None, *, handoff=False):
         frame["market_breadth"]=dict(returns=returns,moni=moni)
 
         prior=state['prior'].get(k)
+        if os.getenv("MOON_PROFILE_PREFIX_CHECK_ENABLED")=="1" and not isinstance(state["profiles"].get(k),dict):
+            state["profiles"][k]={}
         d = analyze(bars,q,prior,market,state["profiles"].setdefault(k,{}),spot,tape,frame)
         state["prior"][k] = dict(price=q["price"],oi=q["oi"],ts=feed.now)
         d["quote"] = q
@@ -220,7 +241,7 @@ def cycle(state, feed, manual=None, *, handoff=False):
         def nearest(items):
             return min(items,key=lambda z:abs(z["price"]-q["price"]),default=None)
         d["near"] = dict(vein=vw["vein"],vwap=nearest([dict(name=u,price=x)
-            for u,x in vw["anchors"].items()]+vw["history"]),
+            for u,x in vw["anchors"].items() if x is not None]+vw["history"]),
             npoc=nearest([i for i in profile["naked"] if i["name"]=="nPOC"]))
         d["chart"] = [astuple(b)[:5] for b in bars[-C.CHART_LENGTH:]]
         rows[k] = d
@@ -229,10 +250,10 @@ def cycle(state, feed, manual=None, *, handoff=False):
     closed = set()
     for k,p in list(positions.items()):
         d = rows[k]
-        trail = d["vwap"]["anchors"]["D"]-p["side"]*C.ATR_BUFFER*d["atr"]
+        trail = daily_trail(d,p["side"])
         fast=verified(state,k,feed.now)
         parent=state.get('rows',{}).get(k)
-        prior_trail=parent['vwap']['anchors']['D']-p['side']*C.ATR_BUFFER*parent['atr'] if fast else None
+        prior_trail=daily_trail(parent,p['side']) if fast else None
         if advance(p,k,quotes[k],feed,trail,manual==k,fast,prior_trail):
             if p.get('scenario'):transition(p['scenario'],'CLOSED',p['closed'])
             state["closed"].append(positions.pop(k))
@@ -260,6 +281,8 @@ def cycle(state, feed, manual=None, *, handoff=False):
         apply_credit(state, feed.now, stats(state)["balance"])
     state.update(expected=len(C.SYMBOLS),slots=C.SLOTS,interval=C.CYCLE_SECONDS,updated=feed.now,rows=rows,stats=stats(state),
                  health=dict(requests=feed.calls,http429=feed.limited,fallback=feed.fallback))
+    if receipts.KEY in state:
+        state["health"][receipts.KEY]=state[receipts.KEY]
     from zenalgo_performance import performance
     state["system_stats"]=performance(state)
     state["system_stats"]["groups"]=dimensions(state["closed"])
@@ -278,11 +301,13 @@ def cycle(state, feed, manual=None, *, handoff=False):
     return state
 
 
-def _defensive_review(state,d,p,at,cycle_now,enabled):
+def _defensive_review(state,d,p,at,cycle_now,enabled,symbol=None):
     """One terminal owner candidate, after all native checks; no duplicate route counts."""
     proof=defensive.evaluate(d,p['side'],at,enabled=enabled)
     proof['evaluated_at']=at
     proof['side']=p['side']
+    from zenalgo_config_receipt import record as record_config
+    record_config(state,d,proof,symbol,cycle_now)
     d['defensive_admission']=proof
     log=state.setdefault('defensive_admissions_v1',dict(since=cycle_now,
         evaluated=0,passed=0,rejected=0,primary={},matched_nonadditive={},missing_diagnostics={}))
@@ -368,7 +393,7 @@ def _admit(state,feed,rows,quotes,bounds,closed,handoff,*,defensive_flags=None):
                     continue
                 if p:
                     if any(defensive_flags.values()):
-                        why=_defensive_review(state,d,p,at,feed.now,defensive_flags)
+                        why=_defensive_review(state,d,p,at,feed.now,defensive_flags,k)
                         if why:
                             d.update(status='WAIT_CONFIRM',reason=why)
                             continue
@@ -426,7 +451,9 @@ def run(root, smoke=False, manual=None, *, handoff=False):
                     restore(root,state['updated'],feed)
             prior=state['updated']
             previous_job=state.get('health',{}).get('job_key')
-            cycle(state,feed,manual,handoff=handoff)
+            panel=os.getenv('MOON_PAPER_COHORT_PANEL_ENABLED')=='1'
+            report_flags={} if panel else None
+            cycle(state,feed,manual,handoff=handoff,report_flags=report_flags)
             if not smoke:
                 job='/'.join(os.getenv(v,'') for v in ('GITHUB_RUN_ID','GITHUB_RUN_ATTEMPT','GITHUB_JOB'))
                 state['health'].update(job_key=job,job_changed=previous_job!=job if previous_job else None,
@@ -440,6 +467,9 @@ def run(root, smoke=False, manual=None, *, handoff=False):
         from zenalgo_adapter import export, journal
         journal(state)
         display, events = export(state)
+        if panel:
+            from zenalgo_paper_cohort import attach
+            attach(display,state,report_flags)
         dump(root/"multi_scanner_state.json",display)
         dump(root/"multi_scanner_events.json",events)
         dump(file,state)

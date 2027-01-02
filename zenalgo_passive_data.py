@@ -256,6 +256,15 @@ def attach(state,symbol,d,frame,feed,decision):
             budget=max(0,min(20*1024,MAX_SYMBOL_BYTES-size(oi)-size(raw)-2048))
             records,five=_five(symbol,d,frame,feed,history,cut,oi.get("quotes",[]),old.get("five",{}),budget)
             root[symbol]=dict(oi=oi,five=records,latest=dict(oi=raw,five=five))
+            if os.getenv('MOON_M1_ORIGIN_ENABLED')=='1' and five.get('decision_ms')==cut:
+                try:
+                    from zenalgo_m1_origin import add
+                    reported=d['suite']['modules']['Five Elements']['metrics']['z'].get('delta')
+                    add(symbol,root[symbol],old,_prefix(history,five['nominal_close']),
+                        d['quote']['contract'],reported,cut,MAX_SYMBOL_BYTES)
+                except Exception:
+                    # Preserve the existing namespace even if optional evidence fails.
+                    root[symbol].pop('m1_origin_v1',None)
             if size(root[symbol])>MAX_SYMBOL_BYTES:
                 # Discard the complete new diagnostic snapshot, including any
                 # summary depending on its dropped receipts. Native state is

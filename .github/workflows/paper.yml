@@ -17,11 +17,23 @@ concurrency:
 permissions:
   contents: read
 env:
+  MOON_RESEARCH_REVISIONS_ENABLED: ${{ vars.MOON_RESEARCH_REVISIONS_ENABLED }}
+  MOON_FUNDING_SOURCE_ENABLED: ${{ vars.MOON_FUNDING_SOURCE_ENABLED }}
+  MOON_ENTRY_REWARD_ENABLED: ${{ vars.MOON_ENTRY_REWARD_ENABLED }}
+  MOON_EXCURSION_BOUND_ENABLED: ${{ vars.MOON_EXCURSION_BOUND_ENABLED }}
+  MOON_ROUTE_RECEIPTS_ENABLED: ${{ vars.MOON_ROUTE_RECEIPTS_ENABLED }}
+  MOON_CONFIG_RECEIPT_ENABLED: ${{ vars.MOON_CONFIG_RECEIPT_ENABLED }}
+  MOON_VWAP_FAILSAFE_ENABLED: ${{ vars.MOON_VWAP_FAILSAFE_ENABLED }}
+  MOON_M1_ORIGIN_ENABLED: ${{ vars.MOON_M1_ORIGIN_ENABLED }}
   MOON_PASSIVE_DATA_PROOF_ENABLED: ${{ vars.MOON_PASSIVE_DATA_PROOF_ENABLED }}
+  MOON_PASSIVE_COMPRESSION_ENABLED: ${{ vars.MOON_PASSIVE_COMPRESSION_ENABLED }}
   MOON_LATE_FUNDING_RECONCILIATION_ENABLED: ${{ vars.MOON_LATE_FUNDING_RECONCILIATION_ENABLED }}
+  MOON_PAPER_COHORT_PANEL_ENABLED: ${{ vars.MOON_PAPER_COHORT_PANEL_ENABLED }}
   REQUIRE_CONFIRMED_M1_DELTA: ${{ (vars.REQUIRE_CONFIRMED_M1_DELTA == '1' || vars.REQUIRE_CONFIRMED_M1_DELTA == 'true') && '1' || '0' }}
   BLOCK_SHORT_LONG_CLOSE: ${{ (vars.BLOCK_SHORT_LONG_CLOSE == '1' || vars.BLOCK_SHORT_LONG_CLOSE == 'true') && '1' || '0' }}
+  MOON_PASSIVE_WS_PRINTS_ENABLED: ${{ vars.MOON_PASSIVE_WS_PRINTS_ENABLED }}
   BLOCK_SHORT_BTC_UP: ${{ (vars.BLOCK_SHORT_BTC_UP == '1' || vars.BLOCK_SHORT_BTC_UP == 'true') && '1' || '0' }}
+  MOON_PROFILE_PREFIX_CHECK_ENABLED: ${{ vars.MOON_PROFILE_PREFIX_CHECK_ENABLED }}
 jobs:
   scan:
     if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || vars.ZENALGO_PAPER != 'OFF')
@@ -52,6 +64,14 @@ jobs:
           fi
           if [ -z "$(git ls-remote origin refs/tags/$tag-state)" ]; then
             git push origin "$(cat runtime/parent):refs/tags/$tag-state"
+          fi
+      - name: Observe desired gates outside PAPER owner
+        if: vars.MOON_CONFIG_RECEIPT_ENABLED == '1'
+        env:
+          GH_TOKEN: ${{ secrets.MOON_CONFIG_READ_TOKEN }}
+        run: |
+          if [ -n "$GH_TOKEN" ]; then
+            nohup python3 research/core16/read_desired.py --watch </dev/null >/dev/null 2>&1 &
           fi
       - name: Simulate one cycle
         env:
@@ -159,6 +179,14 @@ jobs:
             git fetch --depth=1 origin "$ref"
             git show FETCH_HEAD:zenalgo_state.json > runtime/zenalgo_state.json
             git rev-parse FETCH_HEAD > runtime/parent
+          fi
+      - name: Observe desired gates outside PAPER owner
+        if: vars.MOON_CONFIG_RECEIPT_ENABLED == '1'
+        env:
+          GH_TOKEN: ${{ secrets.MOON_CONFIG_READ_TOKEN }}
+        run: |
+          if [ -n "$GH_TOKEN" ]; then
+            nohup python3 research/core16/read_desired.py --watch </dev/null >/dev/null 2>&1 &
           fi
       - name: Continue two-minute analyses
         run: |

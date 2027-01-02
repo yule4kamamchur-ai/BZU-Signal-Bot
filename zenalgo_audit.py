@@ -1,7 +1,9 @@
 """Independent candidate records. No access to the execution ledger for writes."""
+import os
 from collections import Counter
 from statistics import mean
 import zenalgo_config as C
+from zenalgo_vwap import daily_trail
 from zenalgo_engine import manage, size, exit_value
 from zenalgo_suite import SYSTEMS
 from zenalgo_systems import missing_plan
@@ -75,6 +77,11 @@ def research(state,rows,candles,feed):
             continue
         # Funding must be known before carrying a research trade across settlement.
         if p["checked"]//3600!=feed.now//3600:
+            # A revised idea must never add a funding request, even after rollback.
+            if p.get("revision_only"):
+                audit["counts"][p["signal"]["system"]]["incomplete"]+=1
+                del book[key]
+                continue
             try:charges=feed.settlements(k,p["checked"])
             except (ValueError,OSError,KeyError,TypeError):
                 audit["counts"][p["signal"]["system"]]["incomplete"]+=1
@@ -83,7 +90,7 @@ def research(state,rows,candles,feed):
         for b in history:
             while charges and charges[0][0]<=b.t:
                 p["funding"]+=charges.pop(0)[1]*b.o*p["side"]*p["qty"]
-            trail=d['vwap']['anchors']['D']-p['side']*C.ATR_BUFFER*d['atr'] if b is history[-1] else None
+            trail=daily_trail(d,p['side']) if b is history[-1] else None
             if manage(p,q,b,trail):
                 p["closed"]=b.t+60
                 audit["closed"].append(book.pop(key))
@@ -100,7 +107,23 @@ def research(state,rows,candles,feed):
         for a in ideas:
             name=a["system"];key=k+"/"+name
             if a["id"] in seen:continue
-            seen[a["id"]]=feed.now
+            if os.getenv("MOON_RESEARCH_REVISIONS_ENABLED")=="1":
+                trigger=a["trigger"]
+                if type(trigger) is not int or not trigger+60<=feed.now<=trigger+60+C.SIGNAL_AGE:
+                    continue
+                if a.get("reason"):
+                    attempt=a["id"]+"/invalid"
+                    if attempt in seen:
+                        continue
+                    seen[attempt]=feed.now
+                    a["revision"]="INVALID"
+                else:
+                    a["revision"]="REVISED" if a["id"]+"/invalid" in seen else "FIRST"
+                    seen[a["id"]]=feed.now
+            else:
+                if a["id"]+"/invalid" in seen:
+                    continue
+                seen[a["id"]]=feed.now
             count=audit["counts"].setdefault(name,dict(detected=0,confirmed=0,opened=0,rejected=0,incomplete=0,reasons={}))
             count["detected"]+=1
             if a["stage"] not in ("MARKET_DATA","CONFIRMATION"):count["confirmed"]+=1
@@ -110,6 +133,8 @@ def research(state,rows,candles,feed):
                 if p:
                     p.update(symbol=k,opened=feed.now,checked=feed.now,
                              signal={i:a[i] for i in ("system","family","id","session","regime")})
+                    if a.get("revision")=="REVISED":
+                        p["revision_only"]=True
                     book[key]=p;count["opened"]+=1
                 else:a.update(reason="SIZE",stage="RISK",status="BLOCKED")
             if a["reason"]:
