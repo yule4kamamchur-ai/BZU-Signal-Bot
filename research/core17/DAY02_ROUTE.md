@@ -1,0 +1,5 @@
+# Day02 read-only route receipt candidate
+
+Supersedes Draft #83 head 64167111 with narrow diagnostic-only amendments; original Draft unchanged. Default OFF `MOON_ROUTE_RECEIPTS_ENABLED=1` only after separate GO; 0/absent restores original diagnostic projection. Separate terminal owner and ordered plan-check IDs. Plan checks preserve every matching original index/time/reason, latest attempted check is explicit; an actual selected owner veto supersedes previews. Conflicting preview revisions without a price/terminal proof remain AMBIGUOUS_PREVIEW. owner_kind DEFENSIVE or FILL is explicit. `evaluated` can mean a plan check, not terminal owner; count owner evaluations from actual owner receipt/counter, not route rows. Native selection, risk, data gates, history, ledger and active positions unchanged. No new exchange calls.
+
+`research/core17/regression_day02_route.py` pins original source receipts for four LOW_COUNT vetoes and two BTC vetoes, tests selected IDs and alternate reasons, OFF parity, unmodified owner state, same-cycle repeat. Unit tests simulate revised preview and plan-check collisions. No live execution.
