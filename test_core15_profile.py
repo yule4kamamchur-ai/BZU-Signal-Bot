@@ -24,7 +24,7 @@ class Cache(TestCase):
 
     def test_corrected_prefix_and_new_suffix(self):
         with patch.dict(os.environ,{FLAG:'1'}):
-            for field,value in dict(t=3540,h=3,l=1.5,o=2.5,c=2.5,v=12).items():
+            for field,value in dict(h=3,l=1.5,o=2.5,c=2.5,v=12).items():
                 with self.subTest(field=field):
                     cache={}
                     Profile(DATA,cache)
@@ -119,3 +119,98 @@ class Cache(TestCase):
     def test_wrong_symbol_container(self):
         for broken in (None,[],3):
             self.assertEqual(controls(DATA,broken),controls(DATA,{}))
+
+
+    @patch.dict(os.environ,{FLAG:'1'})
+    def test_raw_chronology_and_finite_boundary_preserves_derived_cache(self):
+        valid=[*DATA,Bar(10800,9,9,9,9,12)]
+        damaged=(
+            [],
+            [*DATA,DATA[-1]],
+            [DATA[0],DATA[-1]],
+            list(reversed(DATA)),
+            [DATA[0],replace(DATA[1],t=3540),DATA[2]],
+            [replace(DATA[0],t=True),*DATA[1:]],
+            [DATA[0],replace(DATA[1],v=float('nan')),DATA[2]],
+            [DATA[0],replace(DATA[1],v=float('inf')),DATA[2]],
+            [DATA[0],replace(DATA[1],v=-1),DATA[2]],
+            [DATA[0],replace(DATA[1],h=1),DATA[2]],
+            [DATA[0],replace(DATA[1],o=float('inf')),DATA[2]],
+            [DATA[0],replace(DATA[1],v=10**1000),DATA[2]],
+        )
+        for view in (Profile,controls):
+            cache={}
+            view(DATA,cache)
+            baseline=json.dumps(cache,sort_keys=True)
+            for index,raw in enumerate(damaged):
+                with self.subTest(view=view.__name__,index=index):
+                    with self.assertRaisesRegex(ValueError,'cached H1'):
+                        view(raw,cache)
+                    self.assertEqual(json.dumps(cache,sort_keys=True),baseline)
+            result=view(valid,cache)
+            self.assertEqual(result.levels() if view is Profile else result,
+                             Profile(valid).levels() if view is Profile else controls(valid,{}))
+
+    @patch.dict(os.environ,{FLAG:'1'})
+    def test_aggregate_overflow_is_not_a_partial_dwm_rebuild(self):
+        stable={}
+        controls(DATA,stable)
+        before=json.dumps(stable,sort_keys=True)
+        # D is a valid one-bar projection; W and M aggregate to overflow.
+        # No completed period is published to the old cache on failure.
+        huge=[Bar(82800,10,10,10,10,1e308),Bar(86400,10,10,10,10,1e308)]
+        with self.assertRaisesRegex(ValueError,'nonfinite cached H1 histogram'):
+            controls(huge,stable)
+        self.assertEqual(json.dumps(stable,sort_keys=True),before)
+
+    @patch.dict(os.environ,{FLAG:'1'})
+    def test_top_level_map_warm_cold_and_off_with_nonempty_fixture_ledger(self):
+        import zenalgo
+        from zenalgo_fixture import Fixture
+        from zenalgo_adapter import export
+        import zenalgo_config as C
+
+        def normalize(value):
+            return json.loads(json.dumps(value,sort_keys=True))
+
+        # Genuine simulated PAPER lifecycle fixture, not a production order.
+        # The fixture explicitly yields two entries and one manual closure.
+        with patch.dict(os.environ,{FLAG:'1','BLOCK_SHORT_BTC_UP':'0',
+                                    'BLOCK_SHORT_LONG_CLOSE':'0','REQUIRE_CONFIRMED_M1_DELTA':'0'},clear=True):
+            first=Fixture()
+            with patch("zenalgo_engine.decision",return_value=dict(status="READY",side=1,sl=98,tp=108)):
+                state=zenalgo.cycle(zenalgo.fresh(),first)
+                self.assertEqual(len(state['positions']),2)
+                state=zenalgo.cycle(state,Fixture(first.now+1),C.SYMBOLS[0])
+            self.assertGreaterEqual(len(state['closed']),1)
+        seed=normalize(state)
+        old_closed=normalize(seed['closed'])
+        self.assertGreaterEqual(len(seed['positions']),1)
+        self.assertEqual(seed['ledger'],C.LEDGER)
+
+        def replay(bad,enabled):
+            state=normalize(seed)
+            if bad=='MISSING':
+                state.pop('profiles')
+            elif bad!='WARM':
+                state['profiles']=bad
+            feed=Fixture(first.now+2)
+            with patch.dict(os.environ,{FLAG:enabled,'BLOCK_SHORT_BTC_UP':'1',
+                                        'BLOCK_SHORT_LONG_CLOSE':'0','REQUIRE_CONFIRMED_M1_DELTA':'1'},clear=True), patch.object(feed,'request',wraps=feed.request) as calls:
+                result=zenalgo.cycle(state,feed)
+                result["mode"]="FIXTURE"
+                public=export(result)
+                self.assertEqual(result['ledger'],seed['ledger'])
+                self.assertEqual(normalize(result['closed'][:len(old_closed)]),old_closed)
+                self.assertEqual(len(result['profiles']),len(C.SYMBOLS))
+                for periods in result['profiles'].values():
+                    for item in periods.values():
+                        self.assertEqual('prefix_v1' in item,enabled=='1')
+                        item.pop('prefix_v1',None)
+                return normalize(result),normalize(public),calls.call_args_list
+
+        warm=replay('WARM','1')
+        for variant in ('MISSING',None,[],False,{},3):
+            with self.subTest(map=repr(variant)):
+                self.assertEqual(replay(variant,'1'),warm)
+        self.assertEqual(replay('WARM','0'),warm)
